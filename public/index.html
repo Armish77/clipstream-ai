@@ -213,6 +213,23 @@
         </button>
       </div>
     </div>
+    <div id="heat-card" class="hidden bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h3 class="text-sm font-bold text-stone-900 flex items-center gap-1.5"><i data-lucide="flame" class="w-4 h-4 text-rose-500"></i>Heat across the video</h3>
+          <p class="text-[11px] text-stone-500">Where the sound, the chat and the speech all spiked — those are the moments. Click a numbered peak to jump straight to it.</p>
+        </div>
+        <button id="heat-sort-btn" onclick="toggleHeatSort()" class="px-3 py-1.5 rounded-full text-[11px] font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition">🔥 Hottest first</button>
+      </div>
+      <canvas id="heat-canvas" class="w-full block cursor-pointer" style="height:172px" title="Click a peak to jump to it"></canvas>
+      <div id="heat-note" class="text-[11px] text-stone-500 min-h-[14px]"></div>
+      <div class="flex flex-wrap gap-4 text-[10px] font-semibold text-stone-500">
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block"></span>Heat (combined)</span>
+        <span id="heat-legend-chat" class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-400 inline-block"></span>Live chat</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block"></span>Loudness</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-teal-600 inline-block"></span>Speech</span>
+      </div>
+    </div>
     <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
   </div>
 
@@ -691,6 +708,29 @@
 </div>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- REACTION RECORDER MODAL                                                      -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="reaction-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 max-w-sm w-full space-y-4">
+    <div>
+      <h3 class="text-base font-bold text-stone-900">Record your reaction</h3>
+      <p class="text-[11px] text-stone-500 mt-1">The clip plays and your camera records your face and voice at the same time. In the export, your reaction sits in the top-left corner with your voice mixed in. Tip: wear headphones — otherwise your mic also catches the clip's sound from your speakers.</p>
+    </div>
+    <div class="relative w-full aspect-[9/16] max-h-[50vh] mx-auto bg-black rounded-xl overflow-hidden">
+      <video id="reac-stage" class="w-full h-full object-cover" playsinline></video>
+      <video id="reac-cam" class="absolute top-2 left-2 w-[30%] aspect-[4/3] object-cover rounded-lg border-2 border-white/80 -scale-x-100 bg-stone-800" muted playsinline autoplay></video>
+      <div id="reac-rec-dot" class="hidden absolute top-2 right-2 items-center gap-1 bg-black/60 text-white text-[10px] font-bold px-2 py-1 rounded-full"><span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>REC</div>
+    </div>
+    <div id="reac-msg" class="text-[11px] text-stone-500 min-h-[14px]"></div>
+    <div class="flex gap-2">
+      <button id="reac-start-btn" onclick="startReactionTake()" class="flex-1 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold py-2.5 rounded-xl transition">▶ Start — play clip &amp; record me</button>
+      <button id="reac-stop-btn" onclick="stopReactionTake(true)" class="flex-1 bg-stone-800 hover:bg-stone-700 text-white text-xs font-bold py-2.5 rounded-xl transition hidden">■ Stop &amp; use this take</button>
+      <button onclick="closeReactionRecorder()" class="px-4 py-2.5 rounded-xl border border-brand-border text-stone-600 text-xs font-semibold">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- EXPORT PROGRESS MODAL                                                        -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <div id="export-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
@@ -877,7 +917,7 @@ async function startClipping() {
 
     setTimeout(() => {
       hideProgress();
-      renderClips(data.clips, data.videoTitle);
+      renderClips(data.clips, data.videoTitle, data.heatMap);
     }, 600);
 
   } catch (err) {
@@ -887,9 +927,147 @@ async function startClipping() {
   }
 }
 
+// ── Heat Map ──────────────────────────────────────────────────────────────────
+let currentHeatMap = null;
+let sourceClips = null;
+let heatSortOn = false;
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const hh = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = sec % 60;
+  return hh > 0 ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+}
+
+function drawHeatMap() {
+  const card = document.getElementById('heat-card');
+  const canvas = document.getElementById('heat-canvas');
+  if (!card || !canvas) return;
+  const hm = currentHeatMap;
+  if (!hm || !Array.isArray(hm.series) || !hm.series.length) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  const legendChat = document.getElementById('heat-legend-chat');
+  if (legendChat) legendChat.style.display = hm.hasChat ? '' : 'none';
+
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth || card.clientWidth - 40;
+  const H = 172;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  const padL = 54, padR = 10;
+  const plotW = W - padL - padR;
+  const duration = hm.duration || (hm.series.length * hm.bucketSec);
+  const x = (t) => padL + (t / duration) * plotW;
+  const bw = Math.max(1.5, (hm.bucketSec / duration) * plotW);
+
+  // Heat curve (main row)
+  const heatTop = 14, heatH = 74;
+  const grad = ctx.createLinearGradient(0, heatTop, 0, heatTop + heatH);
+  grad.addColorStop(0, 'rgba(225,29,72,0.55)');
+  grad.addColorStop(1, 'rgba(225,29,72,0.04)');
+  ctx.beginPath();
+  hm.series.forEach((b, i) => {
+    const px = x(b.t), py = heatTop + heatH - b.heat * heatH;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.lineTo(x(duration), heatTop + heatH); ctx.lineTo(x(0), heatTop + heatH); ctx.closePath();
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.fillStyle = '#78716c'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('HEAT', 4, heatTop + heatH / 2 + 3);
+
+  // Signal rows
+  const rows = [];
+  if (hm.hasChat) rows.push(['CHAT', 'chat', '#fb7185']);
+  rows.push(['LOUD', 'loud', '#f59e0b']);
+  rows.push(['SPEECH', 'speech', '#0d9488']);
+  let ry = heatTop + heatH + 10;
+  const rowH = 13, rowGap = 7;
+  for (const [label, key, color] of rows) {
+    ctx.fillStyle = '#78716c'; ctx.font = 'bold 9px sans-serif';
+    ctx.fillText(label, 4, ry + rowH - 3);
+    ctx.fillStyle = color;
+    for (const b of hm.series) {
+      const bh = Math.max(0, b[key]) * rowH;
+      if (bh > 0.5) ctx.fillRect(x(b.t), ry + rowH - bh, bw * 0.85, bh);
+    }
+    ry += rowH + rowGap;
+  }
+
+  // Time axis
+  ctx.fillStyle = '#a8a29e'; ctx.font = '9px sans-serif';
+  for (let i = 0; i <= 4; i++) {
+    const t = (duration / 4) * i;
+    ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
+    ctx.fillText(fmtClock(t), x(t), H - 2);
+  }
+
+  // Peak markers
+  for (const p of hm.peaks || []) {
+    const px = x(p.t), py = heatTop + heatH - p.heat * heatH;
+    ctx.beginPath(); ctx.arc(px, Math.max(10, py - 2), 9, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#e11d48'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(String(p.rank), px, Math.max(10, py - 2) + 3.5);
+  }
+  canvas.onclick = (ev) => heatSeek(ev);
+}
+
+function heatSeek(ev) {
+  const hm = currentHeatMap;
+  if (!hm) return;
+  const canvas = document.getElementById('heat-canvas');
+  const rect = canvas.getBoundingClientRect();
+  const padL = 54, padR = 10;
+  const plotW = rect.width - padL - padR;
+  const duration = hm.duration || 1;
+  let t = ((ev.clientX - rect.left - padL) / plotW) * duration;
+  t = Math.max(0, Math.min(duration, t));
+  let peak = null;
+  for (const p of hm.peaks || []) if (!peak || Math.abs(p.t - t) < Math.abs(peak.t - t)) peak = p;
+  if (peak && Math.abs(peak.t - t) <= Math.max(20, duration * 0.03)) t = peak.t + hm.bucketSec / 2;
+  const note = document.getElementById('heat-note');
+  const idx = generatedClips.findIndex(c => t >= c.startTime && t <= c.endTime);
+  const peakLabel = peak && Math.abs(peak.t - t) < hm.bucketSec ? `Peak #${peak.rank} · ` : '';
+  if (idx >= 0) {
+    const clip = generatedClips[idx];
+    const cardEl = document.getElementById(`clip-card-${idx}`);
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      cardEl.classList.add('ring-2', 'ring-rose-500');
+      setTimeout(() => cardEl.classList.remove('ring-2', 'ring-rose-500'), 2200);
+    }
+    const vid = document.getElementById(`vid-${idx}`);
+    if (vid) { vid.currentTime = Math.max(clip.startTime + 0.1, Math.min(t, clip.endTime - 0.5)); vid.play().catch(() => {}); }
+    if (note) note.textContent = `${peakLabel}${fmtClock(t)} — playing inside Clip ${idx + 1} (heat ${clip.heatScore ?? '—'}).`;
+  } else if (note) {
+    note.textContent = `${peakLabel}${fmtClock(t)} — no clip was picked here. The graph shows it anyway, so you can see what the picker skipped.`;
+  }
+}
+
+function toggleHeatSort() {
+  if (!sourceClips) return;
+  heatSortOn = !heatSortOn;
+  const btn = document.getElementById('heat-sort-btn');
+  if (btn) {
+    btn.textContent = heatSortOn ? '↕ Original order' : '🔥 Hottest first';
+    btn.classList.toggle('bg-rose-600', heatSortOn);
+    btn.classList.toggle('text-white', heatSortOn);
+  }
+  const arr = heatSortOn ? [...sourceClips].sort((a, b) => (b.heatScore ?? -1) - (a.heatScore ?? -1)) : sourceClips;
+  renderClips(arr, document.getElementById('clips-title').textContent);
+}
+
+let heatResizeTimer = null;
+window.addEventListener('resize', () => { clearTimeout(heatResizeTimer); heatResizeTimer = setTimeout(drawHeatMap, 200); });
+
 // ── Render Clips Grid ─────────────────────────────────────────────────────────
-function renderClips(clips, title) {
+function renderClips(clips, title, heatMap) {
   generatedClips = clips;
+  if (heatMap !== undefined) { currentHeatMap = heatMap; sourceClips = clips; heatSortOn = false; const sb = document.getElementById('heat-sort-btn'); if (sb) { sb.textContent = '🔥 Hottest first'; sb.classList.remove('bg-rose-600', 'text-white'); } }
   document.getElementById('clips-title').textContent = title || 'Transcript Highlights';
   document.getElementById('clips-count').textContent = `${clips.length} Clips Ready`;
   document.getElementById('clips-section').classList.remove('hidden');
@@ -907,7 +1085,7 @@ function renderClips(clips, title) {
       : `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${timeHash}" loop playsinline preload="metadata"></video>`;
 
     return `
-    <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4 flex flex-col hover:border-purple-500/50 transition">
+    <div id="clip-card-${idx}" class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4 flex flex-col hover:border-purple-500/50 transition">
 
       <!-- Header -->
       <div class="space-y-1.5">
@@ -920,6 +1098,7 @@ function renderClips(clips, title) {
         <h3 class="text-sm font-bold text-stone-900 line-clamp-1">${escapeHtml(clip.title)}</h3>
         <p class="text-[11px] text-stone-400 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
         ${clip.chatSpike ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="messages-square" class="w-3.5 h-3.5"></i>CHAT SPIKE · ${clip.chatSpike.peakCount} msgs in 10s · ${clip.chatSpike.multiple}× normal</div>` : ''}
+        ${clip.heatScore != null ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold ${clip.heatScore >= 70 ? 'bg-rose-50 text-rose-700 border border-rose-200' : clip.heatScore >= 45 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-100 text-stone-600 border border-stone-200'}"><i data-lucide="flame" class="w-3.5 h-3.5"></i>HEAT ${clip.heatScore}</div>` : ''}
       </div>
 
       <!-- Viral Score (hook / pacing / engagement breakdown) -->
@@ -961,6 +1140,31 @@ function renderClips(clips, title) {
       <!-- Export Button -->
       <div class="space-y-2 pt-2 border-t border-brand-border">
         ${clip.thumbnailUrl ? `<a href="${clip.thumbnailUrl}" download class="block"><img src="${clip.thumbnailUrl}" alt="AI thumbnail for this clip" class="w-full h-36 object-cover rounded-xl border border-brand-border"><span class="block text-center text-[10px] text-stone-500 mt-1">AI thumbnail — click to download</span></a>` : ''}${clip.thumbWideUrl || clip.thumbSquareUrl ? `<div class="flex gap-1.5 justify-center mt-1.5">${clip.thumbWideUrl ? `<a href="${clip.thumbWideUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-stone-500 hover:border-teal-600">Wide 16:9 thumb</a>` : ''}${clip.thumbSquareUrl ? `<a href="${clip.thumbSquareUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-stone-500 hover:border-teal-600">Square 1:1 thumb</a>` : ''}</div>` : ''}
+        <div class="space-y-2 rounded-xl border border-brand-border bg-brand-bg p-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-stone-600">Sticker</span>
+            <button onclick="clearSticker(${idx})" class="text-[10px] text-stone-400 hover:text-rose-600 font-semibold">Clear</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5" id="stk-row-${idx}">
+            ${['💀','😂','💯','👀','❓','❗','🔥','😮','😱','🤯'].map(e => `<button onclick="pickSticker(${idx}, '${e}', this)" class="text-xl w-9 h-9 rounded-lg border border-brand-border bg-white hover:border-rose-400 transition" title="Add this sticker">${e}</button>`).join('')}
+          </div>
+          <div class="flex gap-2">
+            <select onchange="setStickerPos(${idx}, this.value)" class="flex-1 bg-white border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-stone-700">
+              <option value="br">Bottom right</option><option value="tr">Top right</option><option value="tl">Top left</option><option value="bl">Bottom left</option><option value="tc">Top centre</option><option value="bc">Bottom centre</option>
+            </select>
+            <select onchange="setStickerWhen(${idx}, this.value)" class="flex-1 bg-white border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-stone-700">
+              <option value="full">Whole clip</option><option value="start">First 3 seconds</option>
+            </select>
+          </div>
+          <div class="flex items-center justify-between pt-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-stone-600">Your reaction</span>
+            <span id="reac-state-${idx}" class="text-[10px] text-stone-400">Not recorded</span>
+          </div>
+          <button onclick="openReactionRecorder(${idx})" class="w-full py-2 rounded-lg border border-brand-border bg-white hover:border-rose-400 text-[11px] font-bold text-stone-700 transition flex items-center justify-center gap-1.5">
+            <i data-lucide="video" class="w-3.5 h-3.5 text-rose-500"></i><span id="reac-btn-label-${idx}">Record your reaction</span>
+          </button>
+          <p class="text-[10px] text-stone-400">Optional — sticker and reaction are burned into the export, like the editor in the reel you sent.</p>
+        </div>
         <button onclick="exportClip(${idx})" id="expbtn-${idx}" class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-xs py-3 rounded-xl flex items-center justify-center space-x-1.5 active:scale-[.98] transition">
           <i data-lucide="download" class="w-3.5 h-3.5"></i>
           <span>Export 1080×1920 HD with Captions</span>
@@ -973,6 +1177,7 @@ function renderClips(clips, title) {
   }).join('');
 
   lucide.createIcons();
+  drawHeatMap();
 
   // Attach timeupdate listeners and sync real subtitles
   clips.forEach((clip, idx) => {
@@ -1057,6 +1262,134 @@ function seekTo(idx, val) {
 }
 
 // ── Export Single Clip ────────────────────────────────────────────────────────
+// ── Clip extras: sticker + reaction (per-card, optional) ─────────────────────
+const clipExtras = {};
+
+function pickSticker(idx, emoji, btn) {
+  if (!clipExtras[idx]) clipExtras[idx] = {};
+  clipExtras[idx].sticker = emoji;
+  if (!clipExtras[idx].stickerPos) clipExtras[idx].stickerPos = 'br';
+  if (!clipExtras[idx].stickerWhen) clipExtras[idx].stickerWhen = 'full';
+  const row = document.getElementById(`stk-row-${idx}`);
+  if (row) row.querySelectorAll('button').forEach(b => b.classList.remove('ring-2', 'ring-rose-500', 'border-rose-400'));
+  if (btn) btn.classList.add('ring-2', 'ring-rose-500', 'border-rose-400');
+}
+function setStickerPos(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].stickerPos = v; }
+function setStickerWhen(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].stickerWhen = v; }
+function clearSticker(idx) {
+  if (clipExtras[idx]) delete clipExtras[idx].sticker;
+  const row = document.getElementById(`stk-row-${idx}`);
+  if (row) row.querySelectorAll('button').forEach(b => b.classList.remove('ring-2', 'ring-rose-500', 'border-rose-400'));
+}
+// Render the emoji with the browser's own colour emoji font — the exported
+// sticker then looks exactly like the picker, on Windows, Mac or Android.
+function emojiToPng(emoji) {
+  const c = document.createElement('canvas');
+  c.width = 240; c.height = 240;
+  const g = c.getContext('2d');
+  g.font = '200px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(emoji, 120, 128);
+  return c.toDataURL('image/png');
+}
+function buildStickerPayload(idx) {
+  const ex = clipExtras[idx];
+  if (!ex || !ex.sticker) return null;
+  try { return { image: emojiToPng(ex.sticker), position: ex.stickerPos || 'br', when: ex.stickerWhen || 'full' }; }
+  catch { return null; }
+}
+
+// ── Reaction recorder ────────────────────────────────────────────────────────
+let reacIdx = null, reacStream = null, reacRecorder = null, reacChunks = [], reacRecording = false, reacUseTake = false;
+
+async function openReactionRecorder(idx) {
+  const clip = generatedClips[idx];
+  if (!clip || !clip.videoUrl) { alert('Record a reaction after processing a linked video.'); return; }
+  reacIdx = idx;
+  document.getElementById('reaction-modal').classList.remove('hidden');
+  const stage = document.getElementById('reac-stage');
+  stage.src = clip.videoUrl;
+  stage.currentTime = clip.startTime;
+  stage.ontimeupdate = () => {
+    const c = generatedClips[reacIdx];
+    if (c && stage.currentTime >= c.endTime) { stage.pause(); if (reacRecording) stopReactionTake(true); }
+  };
+  const msg = document.getElementById('reac-msg');
+  msg.textContent = 'Starting your camera…';
+  try {
+    reacStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    document.getElementById('reac-cam').srcObject = reacStream;
+    msg.textContent = 'Camera on. Press Start — the clip plays and recording begins together.';
+  } catch (e) {
+    msg.textContent = 'Camera/mic permission was blocked. Allow it from the browser address bar, then reopen this.';
+  }
+}
+
+function startReactionTake() {
+  const msg = document.getElementById('reac-msg');
+  if (!reacStream) { msg.textContent = 'No camera yet — allow camera/mic permission first.'; return; }
+  const clip = generatedClips[reacIdx];
+  if (!clip) return;
+  reacChunks = [];
+  try { reacRecorder = new MediaRecorder(reacStream); }
+  catch { msg.textContent = 'This browser cannot record (MediaRecorder missing) — Chrome works best.'; return; }
+  reacRecorder.ondataavailable = (e) => { if (e.data && e.data.size) reacChunks.push(e.data); };
+  reacRecorder.onstop = uploadReactionTake;
+  const stage = document.getElementById('reac-stage');
+  stage.currentTime = clip.startTime;
+  stage.play().catch(() => {});
+  reacRecorder.start(250);
+  reacRecording = true;
+  reacUseTake = false;
+  document.getElementById('reac-start-btn').classList.add('hidden');
+  document.getElementById('reac-stop-btn').classList.remove('hidden');
+  const dot = document.getElementById('reac-rec-dot');
+  dot.classList.remove('hidden'); dot.classList.add('flex');
+  msg.textContent = 'Recording… react! It stops by itself when the clip ends.';
+}
+
+function stopReactionTake(use) {
+  reacUseTake = !!use;
+  if (reacRecorder && reacRecording) { reacRecording = false; reacRecorder.stop(); }
+  document.getElementById('reac-stage').pause();
+  document.getElementById('reac-start-btn').classList.remove('hidden');
+  document.getElementById('reac-stop-btn').classList.add('hidden');
+  const dot = document.getElementById('reac-rec-dot');
+  dot.classList.add('hidden'); dot.classList.remove('flex');
+}
+
+async function uploadReactionTake() {
+  if (!reacUseTake || reacIdx == null) return;
+  const msg = document.getElementById('reac-msg');
+  const type = (reacRecorder && reacRecorder.mimeType) || 'video/webm';
+  const blob = new Blob(reacChunks, { type });
+  if (!blob.size) { msg.textContent = 'That take was empty — try recording again.'; return; }
+  msg.textContent = 'Uploading your reaction…';
+  try {
+    const res = await fetch('/api/reaction-upload', { method: 'POST', headers: { 'Content-Type': type }, body: blob });
+    const data = await res.json();
+    if (!data.id) throw new Error(data.error || 'upload failed');
+    if (!clipExtras[reacIdx]) clipExtras[reacIdx] = {};
+    clipExtras[reacIdx].reactionId = data.id;
+    const st = document.getElementById(`reac-state-${reacIdx}`);
+    if (st) st.textContent = 'Recorded ✓ — added to the export';
+    const lb = document.getElementById(`reac-btn-label-${reacIdx}`);
+    if (lb) lb.textContent = 'Re-record reaction';
+    msg.textContent = 'Saved ✓ — your reaction will be composited into this clip when you export it.';
+  } catch (e) {
+    msg.textContent = 'Upload failed: ' + e.message;
+  }
+}
+
+function closeReactionRecorder() {
+  if (reacRecording) stopReactionTake(false);
+  const stage = document.getElementById('reac-stage');
+  stage.pause();
+  stage.removeAttribute('src');
+  if (reacStream) { reacStream.getTracks().forEach(t => t.stop()); reacStream = null; }
+  document.getElementById('reaction-modal').classList.add('hidden');
+}
+
 async function exportClip(idx) {
   const clip = generatedClips[idx];
   if (!clip) return;
@@ -1085,7 +1418,9 @@ async function exportClip(idx) {
         hookTitle: chosenTemplate === 'minimal' ? '' : (clip.title || ''),
         removeSilence: !!document.getElementById('opt-silence')?.checked,
         template: document.getElementById('opt-template')?.value || 'full',
-        timedCaptions: clip.timedCaptions || []
+        timedCaptions: clip.timedCaptions || [],
+        sticker: buildStickerPayload(idx),
+        reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null
       })
     });
     const data = await res.json();
@@ -1093,6 +1428,10 @@ async function exportClip(idx) {
 
     if (data.error) { alert('Export error: ' + data.error); return; }
 
+    if (data.reactionApplied) {
+      const s = document.getElementById('drive-status');
+      if (s && !data.driveFile?.url) s.textContent = 'Reaction added to your export ✓';
+    }
     const a = document.createElement('a');
     a.href = data.downloadUrl;
     a.download = data.filename;

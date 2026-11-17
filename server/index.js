@@ -192,6 +192,7 @@ async function processSchedule() {
 // newest segment is fresh) is never touched, and only the app's own media
 // folders are ever cleaned — settings, brand kit and tokens are off-limits.
 const CLEANUP_FILE = path.join(DATA_DIR, 'cleanup.json');
+const REACTIONS_DIR = path.join(DATA_DIR, 'reactions');
 const CLEANUP_DEFAULTS = { enabled: true, sourceHours: 48, exportDays: 30, exportMaxMB: 2048, liveHours: 12, lastRun: null };
 function loadCleanupSettings() { return { ...CLEANUP_DEFAULTS, ...readJsonFile(CLEANUP_FILE, {}) }; }
 function dirStats(dir) {
@@ -1267,6 +1268,131 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
   return output;
 }
 
+// ─── Heat map (multi-signal moment graph) ────────────────────────────────────
+// One pass over the audio with astats reset per bucket gives an RMS loudness
+// series; combined with chat-replay density (when the source has one) and
+// speech density from the transcript it produces the "heat across the video"
+// graph: where the audience and the audio both spiked, there is a moment.
+function measureLoudnessSeries(localPath, bucketSec) {
+  return new Promise((resolve) => {
+    const sr = 16000;
+    const reset = Math.max(1, Math.round(sr * bucketSec));
+    execFile('ffmpeg', ['-i', localPath, '-vn', '-af', `aresample=${sr},astats=metadata=1:reset=${reset},ametadata=print:key=lavfi.astats.Overall.RMS_level`, '-f', 'null', '-'],
+      { timeout: 900000, maxBuffer: 128 * 1024 * 1024 }, (err, stdout, stderr) => {
+        const text = `${stderr || ''}\n${stdout || ''}`;
+        const points = [];
+        let curTime = null;
+        for (const line of text.split('\n')) {
+          const tm = line.match(/pts_time:([0-9.]+)/);
+          if (tm) curTime = parseFloat(tm[1]);
+          const rm = line.match(/lavfi\.astats\.Overall\.RMS_level=(-?[0-9.]+|-inf)/);
+          if (rm && curTime != null) points.push({ t: curTime, db: rm[1] === '-inf' ? -60 : parseFloat(rm[1]) });
+        }
+        resolve(points.length ? points : null);
+      });
+  });
+}
+
+async function computeHeatMap(videoInfo, chatInfo) {
+  const duration = videoInfo.duration || 300;
+  const bucketSec = duration > 10800 ? 30 : 10;
+  const n = Math.max(1, Math.ceil(duration / bucketSec));
+  const r2 = (v) => Math.round(v * 100) / 100;
+
+  const speechRaw = new Array(n).fill(0);
+  for (const cue of videoInfo.rawCues || []) {
+    const words = Array.isArray(cue.words) && cue.words.length ? cue.words.length : String(cue.text || '').split(/\s+/).filter(Boolean).length;
+    if (!words) continue;
+    const mid = ((Number(cue.start) || 0) + (Number(cue.end) || 0)) / 2;
+    speechRaw[Math.min(n - 1, Math.floor(mid / bucketSec))] += words;
+  }
+
+  let loud = new Array(n).fill(0);
+  try {
+    const points = await measureLoudnessSeries(videoInfo.localPath, bucketSec);
+    if (points) {
+      const best = new Array(n).fill(-60);
+      for (const p of points) {
+        const i = Math.min(n - 1, Math.floor(p.t / bucketSec));
+        if (p.db > best[i]) best[i] = p.db;
+      }
+      loud = best.map(db => Math.max(0, Math.min(1, (db + 55) / 50)));
+    }
+  } catch (err) { console.warn('Heat loudness series failed:', err.message); }
+
+  const chatRaw = new Array(n).fill(0);
+  const hasChat = !!(chatInfo && Array.isArray(chatInfo.buckets) && chatInfo.buckets.length);
+  if (hasChat) {
+    const cs = chatInfo.bucketSec || 10;
+    chatInfo.buckets.forEach((count, i) => {
+      const j = Math.min(n - 1, Math.floor((i * cs + cs / 2) / bucketSec));
+      chatRaw[j] += count;
+    });
+  }
+  const norm = (arr) => { const max = Math.max(...arr, 0); return max > 0 ? arr.map(v => v / max) : arr.map(() => 0); };
+  const speech = norm(speechRaw);
+  const chat = norm(chatRaw);
+
+  const series = [];
+  for (let i = 0; i < n; i++) {
+    const heat = hasChat
+      ? 0.45 * loud[i] + 0.35 * chat[i] + 0.20 * speech[i]
+      : 0.70 * loud[i] + 0.30 * speech[i];
+    series.push({ t: i * bucketSec, heat: r2(heat), loud: r2(loud[i]), chat: r2(chat[i]), speech: r2(speech[i]) });
+  }
+
+  const candidates = [];
+  for (let i = 0; i < n; i++) {
+    const h = series[i].heat;
+    if (h < 0.5) continue;
+    if (i > 0 && series[i - 1].heat > h) continue;
+    if (i < n - 1 && series[i + 1].heat > h) continue;
+    candidates.push({ t: series[i].t, heat: h });
+  }
+  candidates.sort((a, b) => b.heat - a.heat);
+  const peaks = [];
+  for (const p of candidates) {
+    if (!peaks.some(c => Math.abs(c.t - p.t) < 45)) peaks.push(p);
+    if (peaks.length >= 12) break;
+  }
+  peaks.forEach((p, i) => { p.rank = i + 1; });
+  peaks.sort((a, b) => a.t - b.t);
+  return { bucketSec, duration, hasChat, series, peaks };
+}
+
+// ─── Reaction composite (second export pass) ────────────────────────────────
+// The recorded reaction (browser camera + mic) is composited onto the
+// finished export as a bordered picture-in-picture at the top-left, with
+// the reaction voice mixed under the clip audio. Doing it as a second
+// pass keeps it independent of which export branch produced the clip
+// (silence-cut, gameplay, logo, complex framing all work the same).
+async function applyReaction(exportPath, reactionFile) {
+  const probe = (args) => new Promise((res, rej) => execFile('ffprobe', args, { timeout: 30000, windowsHide: true }, (e, o) => e ? rej(e) : res(o)));
+  const outDur = parseFloat(await probe(['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', exportPath])) || 0;
+  const hasAudio = async (file) => {
+    try { const s = JSON.parse(await probe(['-v', 'error', '-show_streams', '-of', 'json', file])); return (s.streams || []).some(x => x.codec_type === 'audio'); }
+    catch { return false; }
+  };
+  const [expAudio, reacAudio] = [await hasAudio(exportPath), await hasAudio(reactionFile)];
+  let fc = `[1:v]scale=320:-1,pad=iw+12:ih+12:6:6:white,format=yuv420p[reac];[0:v][reac]overlay=36:36[v]`;
+  let audioMap;
+  if (expAudio && reacAudio) {
+    fc += `;[0:a]aresample=48000[a0];[1:a]aresample=48000[a1];[a0][a1]amix=inputs=2:duration=first:weights=1 0.85:normalize=0[a]`;
+    audioMap = '[a]';
+  } else if (reacAudio) {
+    fc += `;[1:a]aresample=48000[a]`;
+    audioMap = '[a]';
+  } else {
+    audioMap = '0:a?';
+  }
+  const tmpOut = exportPath.replace(/\.mp4$/, '-reac.mp4');
+  const args = ['-y', '-i', exportPath, '-stream_loop', '-1', '-i', reactionFile, '-filter_complex', fc, '-map', '[v]', '-map', audioMap];
+  if (outDur > 0) args.push('-t', String(outDur));
+  args.push('-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmpOut);
+  await new Promise((res, rej) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? rej(new Error('reaction composite ffmpeg failed')) : res()));
+  fs.renameSync(tmpOut, exportPath);
+}
+
 // ─── Generate Smart Vertical Clips ───────────────────────────────────────────
 async function generateSmartClips(videoInfo, captionLang, captionStyle) {
   const duration = videoInfo.duration || 300;
@@ -1299,6 +1425,19 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle) {
     }
     moments.sort((a, b) => a.start - b.start);
   }
+  // Heat map over the whole video (loudness + chat + speech). Best-effort:
+  // the results page draws it when present, and each clip gets a heat score.
+  let heatMap = null;
+  try { heatMap = await computeHeatMap(videoInfo, chatInfo); }
+  catch (err) { console.warn('Heat map failed:', err.message); }
+  globalThis.lastHeatMap = heatMap;
+  const heatAt = (start, end) => {
+    if (!heatMap) return null;
+    let max = 0;
+    for (const b of heatMap.series) if (b.t + heatMap.bucketSec > start && b.t < end && b.heat > max) max = b.heat;
+    return Math.round(max * 100);
+  };
+
   if (!moments.length) throw new Error('Whisper could not find enough speech to create clips from this video.');
 
   const clips = [];
@@ -1333,7 +1472,8 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle) {
       videoUrl: videoInfo.videoUrl,
       realTitle: videoInfo.title,
       reason: moments[i].reason || `Selected from the full transcript at ${sTime.toFixed(1)}s–${eTime.toFixed(1)}s.`,
-      chatSpike: moments[i].chatSpike || null
+      chatSpike: moments[i].chatSpike || null,
+      heatScore: heatAt(sTime, eTime)
     });
     enrichJobs.push({ clip: clips.at(-1), index: i, sTime, clipDur, cuesInSegment, primaryLine });
   }
@@ -1820,6 +1960,7 @@ const server = http.createServer((req, res) => {
           transcriptSource: videoInfo.transcriptSource,
           selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
           chatInfo: globalThis.lastChatInfo || null,
+          heatMap: globalThis.lastHeatMap || null,
           transcriptSource: videoInfo.transcriptSource,
           driveSource: videoInfo.driveSource,
           driveSourceError: videoInfo.driveSourceError,
@@ -1893,6 +2034,7 @@ const server = http.createServer((req, res) => {
           transcriptSource: videoInfo.transcriptSource,
           selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
           chatInfo: globalThis.lastChatInfo || null,
+          heatMap: globalThis.lastHeatMap || null,
           driveSource: null,
           driveSourceError: null,
           clips
@@ -1907,6 +2049,37 @@ const server = http.createServer((req, res) => {
 
   // ─── Export with DYNAMIC SYNCHRONIZED SUBTITLES (libass Subtitles Filter) ──
   // Never stuck on one line! Captions change continuously with spoken dialogue.
+  if (url.pathname === '/api/reaction-upload' && req.method === 'POST') {
+    const chunks = [];
+    let size = 0;
+    let tooBig = false;
+    req.on('data', c => {
+      size += c.length;
+      if (size > 200 * 1024 * 1024) { tooBig = true; chunks.length = 0; return; }
+      if (!tooBig) chunks.push(c);
+    });
+    req.on('end', () => {
+      if (tooBig) {
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Reaction video is too large (200 MB max).' }));
+        return;
+      }
+      try {
+        const type = req.headers['content-type'] || '';
+        const ext = type.includes('mp4') ? 'mp4' : 'webm';
+        fs.mkdirSync(REACTIONS_DIR, { recursive: true });
+        const id = `reac-${Date.now()}`;
+        fs.writeFileSync(path.join(REACTIONS_DIR, `${id}.${ext}`), Buffer.concat(chunks));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
   if (url.pathname === '/api/export-high-res' && req.method === 'POST') {
     let body = '';
     req.on('data', c => body += c);
@@ -1963,6 +2136,29 @@ const server = http.createServer((req, res) => {
         const hookColor = hexToAssColor(brand.color);
         const logoPath = brand.logo && fs.existsSync(BRAND_LOGO_PATH) ? BRAND_LOGO_PATH : null;
         const template = p.template === 'gameplay' ? 'gameplay' : 'full';
+        // Sticker (reel-style editor extra): the browser renders the chosen
+        // emoji to a PNG with its own colour emoji font and sends it as a
+        // data URL — that guarantees the exact colour emoji on any OS,
+        // which ffmpeg drawtext cannot do with colour emoji fonts.
+        let reactionFile = null;
+        if (typeof p.reactionId === 'string' && /^reac-[0-9]+$/.test(p.reactionId)) {
+          for (const ext of ['webm', 'mp4']) {
+            const f = path.join(REACTIONS_DIR, `${p.reactionId}.${ext}`);
+            if (fs.existsSync(f)) { reactionFile = f; break; }
+          }
+        }
+        let stickerPath = null, stickerPos = 'br', stickerWhen = 'full';
+        if (p.sticker && typeof p.sticker.image === 'string' && p.sticker.image.startsWith('data:image/png;base64,')) {
+          try {
+            const buf = Buffer.from(p.sticker.image.split(',')[1] || '', 'base64');
+            if (buf.length > 100 && buf.length < 600 * 1024) {
+              stickerPath = path.join(EXPORTS_DIR, `sticker-${exportId}.png`);
+              fs.writeFileSync(stickerPath, buf);
+            }
+          } catch { stickerPath = null; }
+          if (['tl', 'tr', 'bl', 'br', 'tc', 'bc'].includes(p.sticker.position)) stickerPos = p.sticker.position;
+          if (p.sticker.when === 'start') stickerWhen = 'start';
+        }
         // No export zoom: an auto punch-in (first zoompan, then a smooth
         // expression scale) was tried and the user asked for it removed
         // outright on 2026-11-17 — exports keep the plain framed picture.
@@ -1981,6 +2177,11 @@ const server = http.createServer((req, res) => {
         if (template === 'gameplay') ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop());
         if (logoPath) ffmpegArgs.push('-i', logoPath);
         const logoIdx = template === 'gameplay' ? 2 : 1;
+        if (stickerPath) ffmpegArgs.push('-i', stickerPath);
+        const stickerIdx = logoIdx + (logoPath ? 1 : 0);
+        const stickerXY = { tl: '40:40', tr: 'W-w-40:40', bl: '40:H-h-40', br: 'W-w-40:H-h-40', tc: '(W-w)/2:40', bc: '(W-w)/2:H-h-40' }[stickerPos];
+        const preLogo = stickerPath ? 'vpreS' : 'vpre';
+        const stickerStep = stickerPath ? `;[${stickerIdx}:v]scale=200:-1[stk];[vpre][stk]overlay=${stickerXY}${stickerWhen === 'start' ? ":enable='lt(t,3.2)'" : ''}[vpreS]` : '';
         if (silencePlan) {
           // Single-pass select/aselect cut. The old per-keep trim+concat
           // drifted: every join re-based video on frame boundaries while
@@ -1998,19 +2199,23 @@ const server = http.createServer((req, res) => {
             ? silencePlan.removed.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
             : '0';
           let chain = `[0:v]fps=${srcFps},select='not(${removedExpr})',setpts=N/${srcFps}/TB,${framing.graph},ass='${escapedAssPath}'[vpre];[0:a]aselect='not(${removedExpr})',asetpts=N/SR/TB,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`;
-          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          chain += stickerStep;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '[aout]');
         } else if (template === 'gameplay') {
           let chain = `[0:v]scale=1080:1180:force_original_aspect_ratio=increase,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase,crop=1080:740[bot];[top][bot]vstack=inputs=2[vstk];[vstk]ass='${escapedAssPath}'[vpre]`;
-          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          chain += stickerStep;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
         } else if (framing.complex) {
           let chain = `${framing.graph};[v0]ass=filename='${escapedAssPath}'[vpre]`;
-          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          chain += stickerStep;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
-        } else if (logoPath) {
+        } else if (logoPath || stickerPath) {
           let chain = `[0:v]${framing.graph},ass='${escapedAssPath}'[vpre]`;
-          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          chain += stickerStep;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
         } else {
           ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
@@ -2021,6 +2226,7 @@ const server = http.createServer((req, res) => {
         execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, async (err) => {
           // Clean up temp srt
           try { if (fs.existsSync(assPath)) fs.unlinkSync(assPath); } catch {}
+          try { if (stickerPath && fs.existsSync(stickerPath)) fs.unlinkSync(stickerPath); } catch {}
 
           if (err) {
             console.error('Captioned FFmpeg export failed:', err.message);
@@ -2028,10 +2234,15 @@ const server = http.createServer((req, res) => {
             res.end(JSON.stringify({ error: 'Captioned export failed. No silent captionless fallback was created.' }));
             return;
           }
+          let reactionApplied = false;
+          if (reactionFile) {
+            try { await applyReaction(outputPath, reactionFile); reactionApplied = true; }
+            catch (e) { console.warn('Reaction overlay failed; export kept without it:', e.message); }
+          }
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); } catch (e) { driveError = e.message; console.warn('Drive clip sync:', e.message); }
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode }));
+          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, reactionApplied }));
         });
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });

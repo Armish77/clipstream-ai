@@ -173,8 +173,8 @@ export async function getChatCandidates(sourceUrl, duration, workDir) {
     if (!offsets || offsets.length < 50) return null;
     const buckets = bucketize(offsets, duration);
     const { baseline, spikes } = findSpikes(buckets, duration);
-    if (!spikes.length) return { source: twitchId ? 'twitch' : 'youtube', totalMessages: offsets.length, baseline, spikes: [] };
-    return { source: twitchId ? 'twitch' : 'youtube', totalMessages: offsets.length, baseline, spikes };
+    if (!spikes.length) return { source: twitchId ? 'twitch' : 'youtube', totalMessages: offsets.length, baseline, spikes: [], buckets, bucketSec: BUCKET_SECONDS };
+    return { source: twitchId ? 'twitch' : 'youtube', totalMessages: offsets.length, baseline, spikes, buckets, bucketSec: BUCKET_SECONDS };
   } catch (err) {
     console.warn('Chat spike analysis unavailable:', err.message);
     return null;
