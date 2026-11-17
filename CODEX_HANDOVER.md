@@ -1,0 +1,81 @@
+# ClipStream AI — Handover Prompt (paste this into Codex to take over)
+
+You are taking over development of **ClipStream AI**, a working local web app owned by Juned. It turns long videos and live streams into 9:16 vertical clips (1080×1920) with word-by-word karaoke captions in English or Roman Hinglish. Read this whole brief before changing anything — the app is real, in daily use, and every feature below already works. Your job is to continue it, not rewrite it.
+
+## Where the code lives and how it runs
+
+- Project folder on the owner's Windows PC: `C:\Users\armis\.gemini\antigravity\scratch\clipstream-ai`
+- GitHub (private, source of truth): `github.com/Armish77/clipstream-ai`, branch `main`
+- Run it: double-click `start.bat`, or `node server/index.js` from the project folder → http://localhost:3001 (keep the server window open; `EADDRINUSE :::3001` means it is already running)
+- Updates reach the PC by `git pull` + restart. Always deliver changes as commits to this repo.
+- Secrets live ONLY in the project's local `.env` (Google OAuth client id/secret, optionally `GEMINI_API_KEY`). Never print, commit, or ask the owner to paste a secret into chat.
+
+## Architecture (no framework, no build step)
+
+- `server/index.js` — the whole backend: a Node raw-HTTP ESM monolith (~2,700 lines). VOD processing, exports, Drive OAuth/upload, scheduler, cleanup, storage APIs, brand kit, heat map, caption engine.
+- `server/live.js` — live clipping engine (rolling ffmpeg segment buffer, loudness peak watcher, live transcription, Twitch chat surge detection, two AI judges, spoken "clip it" trigger, Auto-Watch, restart recovery with a true segment-duration time map).
+- `server/chatspikes.js` — Chat Spike Finder for VODs: pulls Twitch VOD chat replay / YouTube livestream chat replay via yt-dlp, buckets messages per 10s, finds spikes ≥ ~2.2× the median, and also returns the raw buckets for the heat map.
+- `server/asr_worker.py` — faster-whisper worker (Python). Default model **large-v3**, fallback chain large-v3 → small → base, CUDA float16 first then CPU int8, `local_files_only` preferred, beam_size 5, VAD on, word timestamps, forced `language="hi"` in Hinglish mode, and an ffprobe audio/video `start_time` offset correction so captions land on the video clock. It returns `{language, model, segments}` — the model name is shown in the UI summary so a silent fallback is visible.
+- `server/face_worker.py` — face-aware framing analysis (runs once per clip during processing, cached in `framingCache`, reused identically by preview and export).
+- `server/mcp.js` — standalone MCP server exposing the app (10 tools, stdio, no dependencies).
+- `public/index.html` — the entire UI in one file (Tailwind via CDN + custom CSS variables). Pages: Clip a VOD, Live Clipping, My Clips, Studio.
+- `data/` — JSON state (brand kit, schedule, workspaces, cleanup settings, live sessions, Google token, reactions). Excluded from git; never hard-delete it.
+- `src/` is a leftover Vite scaffold — ignore it. The real app is `server/` + `public/`.
+
+## The VOD pipeline (all real, end-to-end)
+
+1. Input: YouTube/Twitch/Kick/Drive/Dropbox/Loom/Rumble/direct video links, or an uploaded MP4/MOV/WebM (up to 2 GB).
+2. Download with yt-dlp (≤1080p). Prefer the video's own caption track; otherwise local Whisper via `asr_worker.py`.
+3. Moment selection: Gemini (`GEMINI_API_KEY`, model `gemini-2.5-flash`) if configured, else a local transcript + loudness scorer. Clip count scales with duration: `targetClipCount = clamp(round(duration/360), 3, 10)`. Picker windows anchor on sentence boundaries; laughter/reaction-only windows are down-scored so clips don't all start on a laugh; each clip's start extends back to the previous sentence (≤8s) for context.
+4. Chat-spike moments (from `chatspikes.js`) merge in as extra clips starting 20s before the spike, badged CHAT SPIKE.
+5. Per clip: karaoke captions, face-aware framing, Viral Score (Hook 40% / Pacing 35% / Engagement 25%), best-frame thumbnail (plus 16:9 and 1:1 versions), and a **Heat score**.
+
+## Caption engine (this was rebuilt carefully — respect its rules)
+
+- Styles (ASS): hormozi, mrbeast, neon, clean, twowords (max 2 words per cue), whitecard, podcast — plus 6 one-tap Templates in the caption popup that set style + layout + silence removal together.
+- Karaoke cues: whole-line conversion first, then word timing is restored (1:1 word mapping or char-weighted split). Cue groups capped (≤4 words / ≤26 chars), every cue's end capped at the next cue's start so two lines never overlap, long lines wrap into two balanced lines by estimated pixel width with per-event font shrink as backstop.
+- Hinglish conversion order: clean the text (strip `[...]` sound tags like [हंसी], ♪ spans) → AI conversion if an API key exists (`aiToHinglish`, context-aware) → syllable-based Devanagari→Roman engine (`devanagariToHinglish` with schwa deletion and Hinglish spelling conventions) → **`restoreEnglishLoanwords`**: ~85 common English words restored to real English spelling (JIM→GYM, TEEM→TEAM, GEM→GAME, KAIMRA→CAMERA…). Words that are also real Hindi are deliberately excluded (बस = BAS "enough" not BUS, बीच = BEECH "middle" not BEACH). If you extend the map, measure the engine's actual output form first — it deletes schwas, so dictionary keys must match what the engine really produces.
+- Silence removal is a **single-pass** `select`/`aselect` filter (per-keep trim+concat drifted captions ~11ms per join — do not revert to it). Caption lead is 0. Exports are loudnormed to I=-14. **No export zoom** — the owner asked for it removed; do not re-add.
+
+## Export
+
+- ffmpeg 1080×1920, H.264 CRF 18, faststart; hook title box (brand colour) for the first ~3.2s unless the Clean Minimal template is chosen; brand logo overlay (top-right) if a logo is set in the Studio brand kit.
+- Templates: full-frame speaker crop (default — the owner explicitly wants the whole frame filled by a crop following the speaker; NO blurred-fill bands, NO stacked panels as default) and an opt-in gameplay split (speaker top, looping filler bottom; the filler input MUST stay bounded with `-t` on input and output or the render runs forever).
+- **Stickers**: the browser renders the chosen emoji to a PNG with its own colour emoji font and POSTs a data URL; the server overlays it in the export filter chain (all branches route through a `preLogo` label). Do not switch this to ffmpeg drawtext — colour emoji fonts don't render through drawtext.
+- **Your Reaction**: browser records camera+mic (MediaRecorder) while the clip plays → `POST /api/reaction-upload` stores `data/reactions/reac-<ts>.webm|mp4` → export runs a second pass (`applyReaction`) compositing it as a white-bordered 320px PiP at the top-left with the voice mixed in (amix weights 1 : 0.85), looped/trimmed to the export's real duration. If the composite fails, the plain export is kept and `reactionApplied:false` is reported.
+- Finished exports upload to the owner's Google Drive via the app's own OAuth and get anyone-with-link share URLs.
+
+## Heat Map (newest feature)
+
+- Server `computeHeatMap`: one ffmpeg `astats` pass (RMS per 10s bucket, 30s for >3h videos) + chat-replay density + speech density from cues. Heat = 0.45·loudness + 0.35·chat + 0.20·speech (0.70/0.30 without chat). Peaks: local maxima ≥ 0.5, ≥45s apart, top 12, ranked.
+- UI: canvas graph on the results page (heat curve + Chat/Loudness/Speech rows + numbered peak markers). Clicking a peak scrolls to and plays the containing clip, or says no clip was picked there. Clip cards show a HEAT badge; a "🔥 Hottest first" toggle re-sorts the grid.
+
+## Live clipping
+
+- Paste a live link (YouTube incl. channel/@handle → /live, Twitch, Kick; TikTok/IG/Facebook/X are rejected by design). Real recording into a rolling buffer, per-second loudness with a Peak Sensitivity slider (default 60 ≈ +62% jump over the trailing ~3-minute level; 100 ≈ +30%, 0 ≈ +110%), Twitch chat surges, scheduled AI check every 3 minutes, auto-clips capped at 4/hour with a 2-minute minimum gap, manual "Clip last 45s", Auto-Watch that polls watched channels every minute and auto-starts when they go live, judge-verdicts panel, and **Stream Recap** (montages a session's best clips into one vertical video — this is the product's differentiator). Sessions persist and resume after a server restart.
+
+## Studio page
+
+- Brand kit (name, colour, logo — drives hook box colour + export overlay), Scheduler (YouTube posting is real via resumable upload; requires YouTube Data API v3 enabled in the owner's Google Cloud project + reconnecting Google in-app for the `youtube.upload` scope; Instagram/TikTok can only be "manual" reminders — platform app reviews block local apps), Workspaces (organisation only), MCP server, and **Smart Auto Cleanup** (auto-deletes old sources/exports/buffers on thresholds in `data/cleanup.json`; never touches recording sessions or schedule-queued clips).
+- While processing, the progress card shows rotating pro tips and a "Hook Judge" mini-game.
+- Payment gateway and team accounts are intentionally NOT built — deferred until publish time. Do not add them unasked.
+
+## Design identity (do not drift)
+
+- PeakCut-style sidebar **layout**, but ClipStream's own colours: ink-slate sidebar, slate-50 content, white cards, teal brand (#0D9488 / #14B8A6). Live nav + Start Live are red by design. The owner explicitly rejected copying PeakCut's orange palette and rejects the generic neon "vibe coding" look. Keep the UI simple — he is not a developer.
+
+## Owner's working rules (important)
+
+1. **Test before you deliver.** Run the changed code yourself (start the server, hit the endpoints, render a test export, check frames/audio) and fix what breaks *before* saying it's done. Never ship untested.
+2. **Verify honestly.** A pasted terminal output proves commands ran, not that a feature works. Only a screenshot of the running UI or a real exported clip proves it on his PC.
+3. **One-paste updates.** He hates manual steps. Every delivery = commit to the repo + one PowerShell paste for him (`git pull`, kill port 3001, `node server/index.js`). Build Windows paths from `$env:USERPROFILE` (his profile folder is `C:\Users\armis` — no "h").
+4. **Secrets stay local.** API keys and OAuth secrets go in his `.env` by his hand only.
+5. Keep explanations plain and short, with the actual numbers. He asks what controls mean — answer with what to set them to.
+
+## Current state and what's pending (as of 17 Nov 2026)
+
+- Latest commits on `main`: `fa077f6` initial repo snapshot → `85595ddf` caption engine rebuild → `80ce2c9a` Whisper large-v3 → `51687bd1` heat map + stickers + reaction → `fc343596` modal scroll fix (caption/reaction popups now `max-h-[92vh] overflow-y-auto` — they were taller than the screen with the Generate button unreachable) → `f9740014` loanword restoration + beam 5 + model name in summary.
+- Owner still needs to: run the pull, process a video, and confirm (a) the results page shows the Heat graph, (b) the summary line reads "local Whisper large-v3", (c) Hinglish captions keep English words in English.
+- `GEMINI_API_KEY` in his `.env`: obtained by him but the setup step was never confirmed. If it's absent, moment selection uses the local scorer and Hinglish uses the rules engine — both work, AI is just better.
+- Big test planned: Thursday 19 Nov 2026, a 24-hour GTA VI livestream on YouTube's channel — prep is adding `youtube.com/youtube` to Auto-Watch and setting Peak Sensitivity to 40–50.
+- Known limits: very noisy audio (crowd + music) still produces some wrong words even with large-v3; the app runs only on his PC (no remote access to it — all changes go through git); Google Drive for Desktop on his PC had a paused sync with 77 errors (unrelated to the app's own Drive upload, which works).
