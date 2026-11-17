@@ -71,6 +71,29 @@ def main():
             except Exception:
                 return WhisperModel(name, device="cpu", compute_type="int8")
 
+        def load_cpu_whisper(name):
+            try:
+                return WhisperModel(name, device="cpu", compute_type="int8", local_files_only=True)
+            except Exception:
+                return WhisperModel(name, device="cpu", compute_type="int8")
+
+        def transcribe_all(active_model, active_task, active_language):
+            segments_iter, detected = active_model.transcribe(
+                audio_path, task=active_task, beam_size=5, word_timestamps=True, vad_filter=True,
+                language=active_language,
+            )
+            result = []
+            for segment in segments_iter:
+                words = []
+                for word in segment.words or []:
+                    value = (word.word or "").strip()
+                    if value:
+                        words.append({"text": value, "start": round(float(word.start), 3), "end": round(float(word.end), 3)})
+                text = (segment.text or "").strip()
+                if text:
+                    result.append({"start": round(float(segment.start), 3), "end": round(float(segment.end), 3), "text": text, "words": words})
+            return detected, result
+
         try:
             model = load_whisper(model_name)
             loaded_model = model_name
@@ -92,20 +115,18 @@ def main():
         # Any other caption_mode is a Whisper language code (es, fr, de, ja,
         # ...): transcribe in that language. english/hinglish keep auto-detect.
         language = "hi" if caption_mode == "hinglish" else (None if caption_mode == "english" else caption_mode)
-        segments_iter, info = model.transcribe(
-            audio_path, task=task, beam_size=5, word_timestamps=True, vad_filter=True,
-            language=language,
-        )
-        segments = []
-        for segment in segments_iter:
-            words = []
-            for word in segment.words or []:
-                value = (word.word or "").strip()
-                if value:
-                    words.append({"text": value, "start": round(float(word.start), 3), "end": round(float(word.end), 3)})
-            text = (segment.text or "").strip()
-            if text:
-                segments.append({"start": round(float(segment.start), 3), "end": round(float(segment.end), 3), "text": text, "words": words})
+        try:
+            info, segments = transcribe_all(model, task, language)
+        except Exception as device_error:
+            # CTranslate2 can defer CUDA library checks until the generator is
+            # consumed. Retry the same cached model on CPU if that happens.
+            actual_model = loaded_model.replace(" (fallback)", "")
+            try:
+                model = load_cpu_whisper(actual_model)
+                loaded_model = f"{actual_model} (CPU fallback)"
+                info, segments = transcribe_all(model, task, language)
+            except Exception as cpu_error:
+                raise RuntimeError(f"Whisper failed on its first device and CPU retry: {cpu_error}") from device_error
 
     offset = av_offset_seconds(video_path)
     if abs(offset) > 0.05:
