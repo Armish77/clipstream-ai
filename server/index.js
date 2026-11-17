@@ -481,52 +481,168 @@ function parseVTT(content) {
   return cues;
 }
 
-// ─── Rule-Based Devanagari to Hinglish Transliteration Engine ─────────────────
-const VOWELS = {
-  'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ऋ': 'ri',
-  'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', 'अं': 'an', 'अः': 'ah'
-};
-const MATRAS = {
-  'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'ृ': 'ri',
-  'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ं': 'n', 'ँ': 'n', 'ः': 'h'
-};
-const CONSONANTS = {
-  'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'n', 'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'n',
-  'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
-  'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
-  'ष': 'sh', 'स': 's', 'ह': 'h', 'क्ष': 'ksh', 'त्र': 'tr', 'ज्ञ': 'gy', 'ड़': 'r', 'ढ़': 'rh'
-};
-const HALANT = '्';
+// ─── Caption text cleaning ───────────────────────────────────────────────────
+// Downloadable captions and ASR both emit sound annotations like [हंसी],
+// [संगीत], [music], (applause). They are not speech; left in, conversion
+// mangles them into on-screen garbage (an earlier build turned the laughter
+// tag [हंसी] into "[HNSEE]"). Strip them before any conversion.
+function cleanCaptionText(text) {
+  if (!text) return '';
+  return String(text)
+    .replace(/\[[^\]]{0,40}\]/g, ' ')
+    .replace(/♪[^♪]*♪/g, ' ')
+    .replace(/[♪🎵🎶]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-function devanagariToHinglish(text) {
-  let out = '', i = 0, n = text.length;
-  while (i < n) {
-    let char = text[i];
-    if (char < '\u0900' || char > '\u097F') { out += char; i++; continue; }
-    if (VOWELS[char]) { out += VOWELS[char]; i++; continue; }
-    if (CONSONANTS[char]) {
-      let c = CONSONANTS[char]; i++;
-      if (i < n) {
-        let next = text[i];
-        if (next === HALANT) { out += c; i++; }
-        else if (MATRAS[next]) { out += c + MATRAS[next]; i++; }
-        else if (next === ' ' || next === '\n' || next === '.' || next === ',' || next === '!' || next === '?') { out += c; }
-        else { out += c + 'a'; }
-      } else { out += c; }
+// ─── Devanagari → Roman Hinglish transliteration ─────────────────────────────
+// Syllable-based engine with Hindi schwa deletion. Replaces the old
+// character-by-character mapper, which dropped the inherent vowel before
+// anusvara (हंसी → "hnsee"), ignored nukta (ज़रूर → "jaroor"), mapped
+// ड़ to "r" (लड़का → "larak") and shortened long vowels (ता → "ta").
+const DEV_VOWELS = { 'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ऋ': 'ri', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au' };
+const DEV_MATRAS = { 'ा': 'aa', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'ृ': 'ri', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au' };
+const DEV_CONS = {
+  'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng', 'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'n',
+  'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
+  'प': 'p', 'फ': 'f', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
+  'ष': 'sh', 'स': 's', 'ह': 'h', 'ड़': 'd', 'ढ़': 'dh'
+};
+const DEV_NUKTA = { 'क': 'q', 'ख': 'kh', 'ग': 'g', 'ज': 'z', 'ड': 'd', 'ढ': 'dh', 'फ': 'f', 'य': 'y' };
+const DEV_DIGITS = { '०': '0', '१': '1', '२': '2', '३': '3', '४': '4', '५': '5', '६': '6', '७': '7', '८': '8', '९': '9' };
+const DEV_HALANT = '्', DEV_NUKTA_CH = '़', DEV_ANUSVARA = 'ं', DEV_CHANDRA = 'ँ', DEV_VISARGA = 'ः';
+
+function devWordToHinglish(word) {
+  const syllables = [];
+  let cur = null;
+  const flush = () => { if (cur) { syllables.push(cur); cur = null; } };
+  const chars = [...word];
+  let i = 0;
+  while (i < chars.length) {
+    const ch = chars[i];
+    if (DEV_VOWELS[ch]) {
+      flush();
+      const s = { cons: [], vowel: DEV_VOWELS[ch], full: true, coda: '' };
+      syllables.push(s);
+      i++;
+      if (chars[i] === DEV_ANUSVARA || chars[i] === DEV_CHANDRA) { s.coda = 'n'; i++; }
+      else if (chars[i] === DEV_VISARGA) { s.coda = 'h'; i++; }
       continue;
     }
+    if (DEV_CONS[ch]) {
+      let roman = DEV_CONS[ch];
+      if (chars[i + 1] === DEV_NUKTA_CH) { roman = DEV_NUKTA[ch] || roman; i++; }
+      if (!cur) cur = { cons: [], vowel: null, full: false, coda: '' };
+      cur.cons.push(roman);
+      i++;
+      const next = chars[i];
+      if (next === DEV_HALANT) { i++; continue; }
+      if (DEV_MATRAS[next]) { cur.vowel = DEV_MATRAS[next]; cur.full = true; i++; }
+      else cur.vowel = 'a';
+      if (chars[i] === DEV_ANUSVARA || chars[i] === DEV_CHANDRA) { cur.coda = 'n'; i++; }
+      else if (chars[i] === DEV_VISARGA) { cur.coda = 'h'; i++; }
+      flush();
+      continue;
+    }
+    if (ch === DEV_ANUSVARA || ch === DEV_CHANDRA) { const t = cur || syllables[syllables.length - 1]; if (t) t.coda = 'n'; i++; continue; }
+    if (ch === DEV_VISARGA) { const t = cur || syllables[syllables.length - 1]; if (t) t.coda = 'h'; i++; continue; }
+    if (DEV_DIGITS[ch]) { flush(); syllables.push({ cons: [], vowel: null, raw: DEV_DIGITS[ch], full: true, coda: '' }); i++; continue; }
     i++;
   }
-  return out.replace(/\s+/g, ' ').trim().toUpperCase();
+  flush();
+  for (const s of syllables) {
+    const joined = s.cons.join('|');
+    if (joined === 'k|sh') s.cons = ['ksh'];
+    else if (joined === 't|r') s.cons = ['tr'];
+    else if (joined === 'j|n' || joined === 'g|y') s.cons = ['gy'];
+  }
+  // Schwa deletion: a medial inherent 'a' drops when the next syllable
+  // carries a full vowel (नमकीन → namkeen, लड़का → ladka) or the previous
+  // syllable carries one (मेहनत → mehnat). Never word-initial, never two in
+  // a row, never if it would fuse 4+ consonants between vowels.
+  const drop = new Array(syllables.length).fill(false);
+  for (let k = 1; k < syllables.length - 1; k++) {
+    const s = syllables[k];
+    if (s.vowel !== 'a' || s.raw || !s.cons.length) continue;
+    if (!syllables[k + 1].full && !syllables[k - 1].full) continue;
+    if (drop[k - 1]) continue;
+    if (s.cons.length + syllables[k + 1].cons.length > 3) continue;
+    drop[k] = true;
+  }
+  let out = '';
+  syllables.forEach((s, idx) => {
+    if (s.raw) { out += s.raw; return; }
+    out += s.cons.join('');
+    if (s.vowel && !drop[idx]) {
+      const isFinal = idx === syllables.length - 1;
+      let v = s.vowel;
+      if (!(v === 'a' && isFinal)) {
+        // Roman Hinglish writes a word-final long aa as a single a
+        // (लड़का → ladka, खाना → khana), and shortens aa before a
+        // vowel-only syllable (जाओ → jao, but आओ stays aao).
+        if (v === 'aa' && isFinal) v = 'a';
+        else if (v === 'aa' && s.cons.length && syllables[idx + 1] && !syllables[idx + 1].cons.length && syllables[idx + 1].vowel) v = 'a';
+        out += v;
+      }
+    }
+    out += s.coda || '';
+  });
+  return out;
+}
+
+function devanagariToHinglish(text) {
+  const converted = String(text).replace(/[\u0900-\u097F]+/g, (run) => devWordToHinglish(run));
+  return converted.replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+// ─── AI Hinglish conversion (Gemini / OpenAI-compatible when a key exists) ───
+// A language model writes the Hinglish Indian creators actually use; the
+// syllable engine above is the offline fallback. Same key + endpoints as
+// AI clip selection. Any failure or implausible result returns null.
+async function aiToHinglish(text) {
+  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
+  if (!apiKey) return null;
+  const prompt = `Convert this Hindi (Devanagari) transcript line into Roman Hinglish — Hindi written in English letters, exactly the way Indian creators write video captions (examples: तैयार हो जाओ → taiyaar ho jao; लड़का बहुत खुश है → ladka bahut khush hai; सब हंस रहे हैं → sab hans rahe hain). Keep any English words exactly as they are. Keep the same words in the same order — do not add, remove or translate words. Reply with ONLY the converted line, no quotes, no explanation.\n\n${text}`;
+  try {
+    let responseText;
+    if (process.env.GEMINI_API_KEY) {
+      const model = process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash';
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0 } }),
+        signal: AbortSignal.timeout(20000)
+      });
+      if (!response.ok) return null;
+      responseText = (await response.json()).candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
+    } else {
+      const model = process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini';
+      const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
+      const response = await fetch(endpoint, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model, temperature: 0, messages: [{ role: 'user', content: prompt }] }),
+        signal: AbortSignal.timeout(20000)
+      });
+      if (!response.ok) return null;
+      responseText = (await response.json()).choices?.[0]?.message?.content;
+    }
+    const line = String(responseText || '').replace(/^["'\s]+|["'\s]+$/g, '').split('\n')[0].trim();
+    if (!line || /[\u0900-\u097F]/.test(line)) return null;
+    const srcWords = text.split(/\s+/).filter(Boolean).length;
+    const outWords = line.split(/\s+/).filter(Boolean).length;
+    if (!srcWords || outWords < srcWords * 0.5 || outWords > srcWords * 1.8) return null;
+    return line.toUpperCase();
+  } catch { return null; }
 }
 
 // ─── Translate Hindi to English (Google API) ──────────────────────────────────
 function translateToEnglish(text) {
   return new Promise((resolve) => {
-    if (!text || !text.trim()) return resolve('');
-    if (!/[\u0900-\u097F]/.test(text)) return resolve(text.trim().toUpperCase());
+    text = cleanCaptionText(text);
+    if (!text) return resolve('');
+    if (!/[\u0900-\u097F]/.test(text)) return resolve(text.toUpperCase());
 
-    const encoded = encodeURIComponent(text.trim());
+    const encoded = encodeURIComponent(text);
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encoded}`;
 
     https.get(url, (res) => {
@@ -561,17 +677,16 @@ async function convertSubtitle(text, targetLang) {
 }
 async function convertSubtitleUncached(text, targetLang) {
   if (!text) return '';
+  const cleaned = cleanCaptionText(text);
+  if (!cleaned) return '';
   if (targetLang === 'hinglish') {
-    if (/[\u0900-\u097F]/.test(text)) {
-      return devanagariToHinglish(text);
-    }
-    return text.trim().toUpperCase();
-  } else {
-    if (/[\u0900-\u097F]/.test(text)) {
-      return await translateToEnglish(text);
-    }
-    return text.trim().toUpperCase();
+    if (!/[\u0900-\u097F]/.test(cleaned)) return cleaned.toUpperCase();
+    const ai = await aiToHinglish(cleaned);
+    if (ai) return ai;
+    return devanagariToHinglish(cleaned);
   }
+  if (/[\u0900-\u097F]/.test(cleaned)) return await translateToEnglish(cleaned);
+  return cleaned.toUpperCase();
 }
 
 // ─── Word Wrap for Subtitles (Never cut off screen) ───────────────────────────
@@ -1095,8 +1210,21 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
     const cueEnd = Math.min(clipEnd, Number(cue.end) || cueStart);
     if (cueEnd <= cueStart) continue;
     let timedWords = [];
-    if (Array.isArray(cue.words) && cue.words.length && (captionLang === 'hinglish' || !/[\u0900-\u097f]/.test(cue.text || ''))) {
-      for (const w of cue.words) {
+    const rawWords = (Array.isArray(cue.words) ? cue.words : []).filter(w => cleanCaptionText(w.text));
+    if (captionLang === 'hinglish' || /[\u0900-\u097F]/.test(cue.text || '')) {
+      // Segment-level conversion: converting word-by-word loses context and
+      // mangles spellings, so convert the whole line once, then put the
+      // timing back — 1:1 when the word count survived conversion,
+      // otherwise a character-weighted split across the cue's span.
+      const phrase = await convertSubtitle(cue.text, captionLang);
+      const phraseWords = phrase.split(/\s+/).filter(Boolean);
+      if (rawWords.length && phraseWords.length === rawWords.length) {
+        timedWords = rawWords.map((w, i) => ({ text: phraseWords[i], start: Number(w.start), end: Number(w.end) }));
+      } else {
+        timedWords = splitCaptionWords(phrase, cueStart, cueEnd);
+      }
+    } else if (rawWords.length) {
+      for (const w of rawWords) {
         const text = await convertSubtitle(w.text, captionLang);
         if (text) timedWords.push({ text, start: Number(w.start), end: Number(w.end) });
       }

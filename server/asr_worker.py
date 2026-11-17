@@ -39,7 +39,7 @@ def av_offset_seconds(video_path):
 
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
-    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL", "base")
+    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or ("small" if caption_mode == "hinglish" else "base")
     try:
         from faster_whisper import WhisperModel
     except Exception as exc:
@@ -56,21 +56,36 @@ def main():
         if extract.returncode:
             raise RuntimeError("FFmpeg audio extraction failed: " + extract.stderr[-1200:])
 
+        def load_whisper(name):
+            # GPU first when one is usable (a laptop RTX card transcribes
+            # several times faster than CPU); any failure falls through to
+            # CPU silently. Prefer the local cache: it avoids the Hugging
+            # Face download path entirely (which some hub versions break
+            # even for cached models) and makes repeat runs offline-fast.
+            try:
+                return WhisperModel(name, device="cuda", compute_type="float16", local_files_only=True)
+            except Exception:
+                pass
+            try:
+                return WhisperModel(name, device="cpu", compute_type="int8", local_files_only=True)
+            except Exception:
+                return WhisperModel(name, device="cpu", compute_type="int8")
+
         try:
-            model = WhisperModel(model_name, device="cpu", compute_type="int8")
+            model = load_whisper(model_name)
             loaded_model = model_name
         except Exception as requested_error:
             if model_name == "base":
                 raise RuntimeError("Whisper could not load its base model. Check the network connection for the first download.") from requested_error
             try:
-                model = WhisperModel("base", device="cpu", compute_type="int8")
+                model = load_whisper("base")
                 loaded_model = "base (fallback)"
             except Exception as fallback_error:
                 raise RuntimeError("Whisper model is not cached and could not be downloaded. Connect to the internet once, or set CLIPSTREAM_ASR_MODEL to an installed model.") from fallback_error
         task = "translate" if caption_mode == "english" else "transcribe"
         # Any other caption_mode is a Whisper language code (es, fr, de, ja,
         # ...): transcribe in that language. english/hinglish keep auto-detect.
-        language = None if caption_mode in ("english", "hinglish") else caption_mode
+        language = "hi" if caption_mode == "hinglish" else (None if caption_mode == "english" else caption_mode)
         segments_iter, info = model.transcribe(
             audio_path, task=task, beam_size=2, word_timestamps=True, vad_filter=True,
             language=language,
