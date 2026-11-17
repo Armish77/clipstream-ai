@@ -1,0 +1,1972 @@
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { exec, execFile } from 'child_process';
+import { createHash, randomBytes } from 'crypto';
+import https from 'https';
+import { createLiveManager } from './live.js';
+import { getChatCandidates } from './chatspikes.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const DOWNLOADS_DIR = path.join(PUBLIC_DIR, 'downloads');
+const EXPORTS_DIR = path.join(PUBLIC_DIR, 'exports');
+const DATA_DIR = path.join(ROOT_DIR, 'data');
+const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
+const DRIVE_FOLDER_NAME = 'ClipStream AI';
+const oauthStates = new Map();
+let driveFolderId = null;
+
+// Load private local settings without exposing them through the public static directory.
+const envFile = path.join(ROOT_DIR, '.env');
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (match && !process.env[match[1]]) process.env[match[1]] = match[2].replace(/^['"]|['"]$/g, '');
+  }
+}
+
+const PYTHON_EXE = process.env.CLIPSTREAM_PYTHON ||
+  (fs.existsSync('C:\\clipper\\.venv\\Scripts\\python.exe') ? 'C:\\clipper\\.venv\\Scripts\\python.exe' : 'python');
+function runPythonJson(scriptPath, args, timeout = 3600000) {
+  return new Promise((resolve, reject) => execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
+    timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+  }, (err, stdout, stderr) => {
+    if (err) return reject(new Error((stderr || err.message).slice(-2400)));
+    try { resolve(JSON.parse(stdout)); }
+    catch (parseError) { reject(new Error(`Local media worker returned invalid JSON: ${parseError.message}`)); }
+  }));
+}
+
+[DOWNLOADS_DIR, EXPORTS_DIR].forEach(dir => {
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+});
+
+function driveOAuthClient() {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const redirectUri = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3001/drive/callback';
+  if (!clientId || !clientSecret) throw new Error('Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the server environment first.');
+  return { clientId, clientSecret, redirectUri };
+}
+
+async function driveAccessToken() {
+  if (!fs.existsSync(DRIVE_TOKEN_FILE)) return null;
+  const credentials = driveOAuthClient();
+  const tokens = JSON.parse(fs.readFileSync(DRIVE_TOKEN_FILE, 'utf8'));
+  if (tokens.access_token && Number(tokens.expires_at) > Date.now() + 60000) return tokens.access_token;
+  if (!tokens.refresh_token) throw new Error('Google Drive authorization expired. Connect Drive again.');
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: credentials.clientId, client_secret: credentials.clientSecret, refresh_token: tokens.refresh_token, grant_type: 'refresh_token' })
+  });
+  const renewed = await response.json();
+  if (!response.ok) throw new Error(renewed.error_description || 'Could not refresh Google Drive authorization.');
+  const saved = { ...tokens, ...renewed, refresh_token: renewed.refresh_token || tokens.refresh_token, expires_at: Date.now() + Number(renewed.expires_in || 3600) * 1000 };
+  fs.writeFileSync(DRIVE_TOKEN_FILE, JSON.stringify(saved, null, 2));
+  return saved.access_token;
+}
+
+async function driveUpload(filePath, mimeType = 'video/mp4') {
+  const token = await driveAccessToken();
+  if (!token) return null;
+  const request = async (url, options = {}) => {
+    const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) } });
+    if (!response.ok) throw new Error(`Google Drive API error (${response.status}): ${(await response.text()).slice(0, 300)}`);
+    return response;
+  };
+  if (!driveFolderId) {
+    const query = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+    const listed = await (await request(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id)&pageSize=1`)).json();
+    driveFolderId = listed.files?.[0]?.id;
+    if (!driveFolderId) {
+      const made = await (await request('https://www.googleapis.com/drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' }) })).json();
+      driveFolderId = made.id;
+    }
+  }
+  const size = fs.statSync(filePath).size;
+  const init = await request('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,webViewLink,size', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Upload-Content-Type': mimeType, 'X-Upload-Content-Length': String(size) },
+    body: JSON.stringify({ name: path.basename(filePath), parents: [driveFolderId] })
+  });
+  const sessionUrl = init.headers.get('location');
+  if (!sessionUrl) throw new Error('Google Drive did not return a resumable upload URL.');
+  const chunkSize = 8 * 1024 * 1024;
+  let uploaded = 0;
+  let result = null;
+  while (uploaded < size) {
+    const end = Math.min(size, uploaded + chunkSize);
+    const chunk = Buffer.allocUnsafe(end - uploaded);
+    const fd = fs.openSync(filePath, 'r');
+    try { fs.readSync(fd, chunk, 0, chunk.length, uploaded); } finally { fs.closeSync(fd); }
+    const response = await fetch(sessionUrl, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Length': String(chunk.length), 'Content-Range': `bytes ${uploaded}-${end - 1}/${size}` }, body: chunk });
+    if (response.status !== 308 && !response.ok) throw new Error(`Google Drive upload failed (${response.status}): ${(await response.text()).slice(0, 300)}`);
+    uploaded = end;
+    if (response.status !== 308) result = await response.json();
+  }
+  return { id: result?.id, name: result?.name || path.basename(filePath), url: result?.webViewLink || `https://drive.google.com/file/d/${result?.id}/view` };
+}
+
+// ─── Brand kit, share links, scheduler, workspaces (ScaleReach parity) ──────
+const BRAND_FILE = path.join(DATA_DIR, 'brand.json');
+const BRAND_LOGO_PATH = path.join(DATA_DIR, 'brand-logo.png');
+const SCHEDULE_FILE = path.join(DATA_DIR, 'schedule.json');
+const WORKSPACES_FILE = path.join(DATA_DIR, 'workspaces.json');
+function readJsonFile(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
+function writeJsonFile(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 2)); }
+function loadBrand() { return readJsonFile(BRAND_FILE, { name: '', color: '#0D9488', logo: false }); }
+function hexToAssColor(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return '&H00FFFFFF&';
+  const n = parseInt(m[1], 16);
+  const h2 = v => v.toString(16).padStart(2, '0').toUpperCase();
+  return `&H00${h2(n & 255)}${h2((n >> 8) & 255)}${h2((n >> 16) & 255)}&`;
+}
+// Public share link for an exported clip, through the user's own Drive:
+// upload (or reuse) the file, open it to anyone-with-the-link, return the URL.
+async function driveShareLink(filePath) {
+  const file = await driveUpload(filePath).catch(() => null);
+  if (!file?.id) return null;
+  const token = await driveAccessToken();
+  if (!token) return null;
+  const response = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}/permissions`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'reader', type: 'anyone' })
+  });
+  if (!response.ok) throw new Error(`Drive share failed (${response.status})`);
+  return file.url;
+}
+// Real YouTube upload through the app's Google connection (needs the
+// youtube.upload scope — added to the connect flow; until Google verifies
+// the app, YouTube may keep uploads from it private).
+async function youtubeUpload(filePath, meta) {
+  const token = await driveAccessToken();
+  if (!token) throw new Error('Google is not connected. Connect Google first.');
+  const size = fs.statSync(filePath).size;
+  const init = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Upload-Content-Type': 'video/mp4', 'X-Upload-Content-Length': String(size) },
+    body: JSON.stringify({ snippet: { title: String(meta.title || 'ClipStream clip').slice(0, 100), description: String(meta.description || ''), tags: ['shorts', 'clipstream'], categoryId: '22' }, status: { privacyStatus: 'public', selfDeclaredMadeForKids: false } })
+  });
+  if (!init.ok) throw new Error(`YouTube upload could not start (${init.status}): ${(await init.text()).slice(0, 200)}`);
+  const sessionUrl = init.headers.get('location');
+  const response = await fetch(sessionUrl, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Length': String(size) }, body: fs.readFileSync(filePath) });
+  if (!response.ok) throw new Error(`YouTube upload failed (${response.status}): ${(await response.text()).slice(0, 200)}`);
+  const video = await response.json();
+  return { id: video.id, url: `https://youtube.com/shorts/${video.id}`, privacy: video.status?.privacyStatus || 'public' };
+}
+const scheduleInFlight = new Set();
+async function processSchedule() {
+  const items = readJsonFile(SCHEDULE_FILE, []);
+  let changed = false;
+  for (const item of items) {
+    if (item.status !== 'queued' || scheduleInFlight.has(item.id) || new Date(item.at).getTime() > Date.now()) continue;
+    const filePath = path.join(EXPORTS_DIR, path.basename(item.filename || ''));
+    changed = true;
+    if (!fs.existsSync(filePath)) { item.status = 'failed'; item.result = 'The clip file is missing from exports.'; continue; }
+    if (item.platform === 'youtube') {
+      scheduleInFlight.add(item.id);
+      try {
+        const r = await youtubeUpload(filePath, item);
+        item.status = 'posted'; item.result = r.url; item.privacy = r.privacy;
+      } catch (err) { item.status = 'failed'; item.result = String(err.message).slice(0, 240); }
+      finally { scheduleInFlight.delete(item.id); }
+    } else {
+      // Instagram/TikTok posting APIs sit behind platform app reviews that a
+      // local app cannot pass; the honest behaviour is a due reminder.
+      item.status = 'manual';
+      item.result = 'Due now. Auto-posting to this platform needs its app review, so download the clip and post it.';
+    }
+  }
+  if (changed) writeJsonFile(SCHEDULE_FILE, items);
+  return items;
+}
+// ── Smart auto cleanup ─────────────────────────────────────────────────────
+// Keeps the folders that fill up (downloaded sources, live buffers, exports)
+// from eating the disk — and from churning Drive sync. Conservative by
+// design: nothing younger than 10 minutes is touched, a clip a queued post
+// still needs is protected, a live session that is still recording (its
+// newest segment is fresh) is never touched, and only the app's own media
+// folders are ever cleaned — settings, brand kit and tokens are off-limits.
+const CLEANUP_FILE = path.join(DATA_DIR, 'cleanup.json');
+const CLEANUP_DEFAULTS = { enabled: true, sourceHours: 48, exportDays: 30, exportMaxMB: 2048, liveHours: 12, lastRun: null };
+function loadCleanupSettings() { return { ...CLEANUP_DEFAULTS, ...readJsonFile(CLEANUP_FILE, {}) }; }
+function dirStats(dir) {
+  let files = 0, bytes = 0;
+  if (!fs.existsSync(dir)) return { files, bytes };
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { const s = dirStats(p); files += s.files; bytes += s.bytes; }
+    else { try { const st = fs.statSync(p); files++; bytes += st.size; } catch {} }
+  }
+  return { files, bytes };
+}
+function newestMtimeMs(dir) {
+  let newest = 0;
+  if (!fs.existsSync(dir)) return 0;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) newest = Math.max(newest, newestMtimeMs(p));
+    else { try { newest = Math.max(newest, fs.statSync(p).mtimeMs); } catch {} }
+  }
+  return newest;
+}
+function storageStats() {
+  const sources = { files: 0, bytes: 0 };
+  const live = { dirs: 0, bytes: 0 };
+  if (fs.existsSync(DOWNLOADS_DIR)) {
+    for (const e of fs.readdirSync(DOWNLOADS_DIR, { withFileTypes: true })) {
+      const p = path.join(DOWNLOADS_DIR, e.name);
+      if (e.isDirectory() && e.name.startsWith('live-')) { live.dirs++; live.bytes += dirStats(p).bytes; }
+      else if (!e.isDirectory()) { try { const st = fs.statSync(p); sources.files++; sources.bytes += st.size; } catch {} }
+    }
+  }
+  const exportsStats = dirStats(EXPORTS_DIR);
+  return { sources, live, exports: exportsStats, totalBytes: sources.bytes + live.bytes + exportsStats.bytes };
+}
+let cleanupRunning = false;
+function runCleanup() {
+  if (cleanupRunning) return { skipped: 'already running', removed: 0, freedBytes: 0 };
+  cleanupRunning = true;
+  const settings = loadCleanupSettings();
+  const now = Date.now();
+  const GRACE_MS = 10 * 60 * 1000;
+  let removed = 0, freedBytes = 0;
+  const drop = (p, isDir) => {
+    try {
+      const size = isDir ? dirStats(p).bytes : fs.statSync(p).size;
+      if (isDir) fs.rmSync(p, { recursive: true, force: true }); else fs.unlinkSync(p);
+      removed++; freedBytes += size;
+    } catch {}
+  };
+  try {
+    // 1) Downloaded / uploaded source videos past their retention.
+    if (settings.sourceHours > 0 && fs.existsSync(DOWNLOADS_DIR)) {
+      const cutoff = now - settings.sourceHours * 3600 * 1000;
+      for (const e of fs.readdirSync(DOWNLOADS_DIR, { withFileTypes: true })) {
+        if (e.isDirectory()) continue;
+        const p = path.join(DOWNLOADS_DIR, e.name);
+        try { const st = fs.statSync(p); if (st.mtimeMs < cutoff && now - st.mtimeMs > GRACE_MS) drop(p, false); } catch {}
+      }
+    }
+    // 2) Live buffers: a session folder whose newest segment is stale is a
+    //    dead session (a recording one writes every ~30s). Stale per-clip
+    //    work folders inside still-active sessions go too.
+    if (settings.liveHours > 0 && fs.existsSync(DOWNLOADS_DIR)) {
+      const cutoff = now - settings.liveHours * 3600 * 1000;
+      for (const e of fs.readdirSync(DOWNLOADS_DIR, { withFileTypes: true })) {
+        if (!e.isDirectory() || !e.name.startsWith('live-')) continue;
+        const dir = path.join(DOWNLOADS_DIR, e.name);
+        if (newestMtimeMs(dir) < cutoff) { drop(dir, true); continue; }
+        for (const w of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (w.isDirectory() && w.name.startsWith('work-')) {
+            const wp = path.join(dir, w.name);
+            if (newestMtimeMs(wp) < now - 3600 * 1000) drop(wp, true);
+          }
+        }
+      }
+    }
+    // 3) Exports: subtitle sidecars after a day, age retention for clips and
+    //    thumbnails, then a size cap oldest-first — never a clip a queued
+    //    scheduled post still needs.
+    if (fs.existsSync(EXPORTS_DIR)) {
+      const protectedNames = new Set(readJsonFile(SCHEDULE_FILE, []).filter(i => i.status === 'queued').map(i => path.basename(i.filename || '')));
+      const entries = fs.readdirSync(EXPORTS_DIR).map(name => {
+        const p = path.join(EXPORTS_DIR, name);
+        try { const st = fs.statSync(p); return st.isFile() ? { name, p, size: st.size, mtimeMs: st.mtimeMs } : null; } catch { return null; }
+      }).filter(Boolean);
+      const alive = new Set(entries.map(e => e.name));
+      const dropFile = (e) => { if (!alive.has(e.name)) return; alive.delete(e.name); drop(e.p, false); };
+      for (const e of entries) if (e.name.endsWith('.ass') && now - e.mtimeMs > 24 * 3600 * 1000) dropFile(e);
+      if (settings.exportDays > 0) {
+        const cutoff = now - settings.exportDays * 86400 * 1000;
+        for (const e of entries) {
+          if (protectedNames.has(e.name)) continue;
+          if (e.mtimeMs < cutoff && now - e.mtimeMs > GRACE_MS && (e.name.endsWith('.mp4') || e.name.startsWith('thumb-'))) dropFile(e);
+        }
+      }
+      if (settings.exportMaxMB > 0) {
+        let total = entries.filter(e => alive.has(e.name)).reduce((a, e) => a + e.size, 0);
+        const cap = settings.exportMaxMB * 1024 * 1024;
+        const mp4s = entries.filter(e => e.name.endsWith('.mp4') && alive.has(e.name) && !protectedNames.has(e.name) && now - e.mtimeMs > GRACE_MS).sort((a, b) => a.mtimeMs - b.mtimeMs);
+        for (const e of mp4s) { if (total <= cap) break; total -= e.size; dropFile(e); }
+      }
+    }
+    const result = { at: new Date().toISOString(), removed, freedBytes };
+    writeJsonFile(CLEANUP_FILE, { ...settings, lastRun: result });
+    if (removed) console.log(`🧹 Cleanup: removed ${removed} files, freed ${(freedBytes / 1048576).toFixed(1)} MB`);
+    return result;
+  } finally { cleanupRunning = false; }
+}
+// Silence removal for exports: find dead air (>0.9s under -38dB) in the clip
+// window, keep a 0.15s breath at each silence, and remap the (clip-relative)
+// caption timings onto the tightened cut. Returns null-safe via rejection —
+// the export falls back to the plain render whenever a plan is not usable.
+function planSilenceRemoval(inputVideo, startTime, duration, captions) {
+  return new Promise((resolve, reject) => {
+    execFile('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', inputVideo],
+      { timeout: 30000, windowsHide: true }, (probeErr, probeOut) => {
+        if (probeErr || !String(probeOut).trim()) return reject(new Error('no audio stream'));
+        execFile('ffmpeg', ['-ss', String(startTime), '-t', String(duration), '-i', inputVideo, '-af', 'silencedetect=noise=-38dB:d=0.9', '-f', 'null', '-'],
+          { timeout: 120000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+            if (err) return reject(err);
+            const silences = [];
+            let open = null;
+            for (const line of String(stderr || '').split('\n')) {
+              const s = /silence_start: ([\d.]+)/.exec(line);
+              const e = /silence_end: ([\d.]+)/.exec(line);
+              if (s) open = parseFloat(s[1]);
+              if (e && open !== null) { silences.push([open, parseFloat(e[1])]); open = null; }
+            }
+            if (open !== null) silences.push([open, duration]);
+            if (!silences.length) return reject(new Error('no long silences found'));
+            const removed = silences.map(([s, e]) => [Math.min(e, s + 0.15), e]).filter(([s, e]) => e - s > 0.25);
+            if (!removed.length) return reject(new Error('silences too short to matter'));
+            const keeps = [];
+            let cursor = 0;
+            for (const [s, e] of removed) { if (s > cursor) keeps.push({ start: cursor, end: s }); cursor = Math.max(cursor, e); }
+            if (cursor < duration) keeps.push({ start: cursor, end: duration });
+            const clean = keeps.filter(k => k.end - k.start >= 0.35);
+            const keptTotal = clean.reduce((a, k) => a + (k.end - k.start), 0);
+            if (!clean.length || keptTotal < 8 || clean.length > 40) return reject(new Error('silence plan not usable'));
+            const mapT = (t) => {
+              let acc = 0;
+              for (const k of clean) { if (t <= k.start) break; if (t < k.end) return acc + (t - k.start); acc += k.end - k.start; }
+              return acc;
+            };
+            const remapped = [];
+            for (const cue of captions) {
+              const ns = mapT(Number(cue.start) || 0);
+              const ne = mapT(Number(cue.end) || 0);
+              if (ne - ns >= 0.2) remapped.push({ ...cue, start: ns, end: ne });
+            }
+            if (!remapped.length) return reject(new Error('no captions survive the cut'));
+            // `removed` rides along: the export cuts with single-pass
+            // select/aselect over these intervals (drift-free joins).
+            resolve({ keeps: clean, captions: remapped, removed: removed.filter(([s, e]) => e > s) });
+          });
+      });
+  });
+}
+// Filler loop for the split-screen (gameplay) template: the user's own
+// public/assets/gameplay.mp4 wins; otherwise a generated animated loop.
+async function ensureFillerLoop() {
+  const userFile = path.join(PUBLIC_DIR, 'assets', 'gameplay.mp4');
+  if (fs.existsSync(userFile)) return userFile;
+  const generated = path.join(DATA_DIR, 'filler-loop.mp4');
+  if (fs.existsSync(generated)) return generated;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  await new Promise((resolve, reject) => {
+    execFile('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'gradients=s=1080x740:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008', '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', generated],
+      { timeout: 120000, windowsHide: true }, err => err ? reject(err) : resolve());
+  });
+  return generated;
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html',
+  '.css': 'text/css',
+  '.js': 'application/javascript',
+  '.json': 'application/json',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.vtt': 'text/vtt',
+  '.zip': 'application/zip'
+};
+
+// ─── Live SSE Broadcast ──────────────────────────────────────────────────────
+const sseClients = new Set();
+function broadcastSSE(type, data) {
+  const payload = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const client of sseClients) client.write(payload);
+}
+// Real live clipping lives in server/live.js (rolling-buffer recording,
+// loudness peak detection, captioned exports) and broadcasts over this SSE bus.
+
+// ─── Extract YouTube ID ───────────────────────────────────────────────────────
+function extractYouTubeId(url) {
+  if (!url) return null;
+  const m = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/|live\/))([\w-]{11})/);
+  return m ? m[1] : null;
+}
+
+// ─── VTT Parser ───────────────────────────────────────────────────────────────
+function parseVTT(content) {
+  const cues = [];
+  if (!content) return cues;
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const timeRegex = /(?:(\d{2}):)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(?:(\d{2}):)?(\d{2}):(\d{2})[.,](\d{3})/;
+  const tagTimeRegex = /<((?:\d{2}:)?\d{2}:\d{2}[.,]\d{3})>/g;
+  const stampToSeconds = (stamp) => {
+    const parts = stamp.replace(',', '.').split(':').map(Number);
+    return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+  };
+  // YouTube VTT carries real per-word timings as inline <00:00:01.200> tags.
+  // Keep them: guessing word timing by evenly splitting a cue drifts off lip sync.
+  const finalizeCue = (cue) => {
+    const chunks = cue.timedChunks || [];
+    delete cue.timedChunks;
+    if (chunks.length) {
+      const words = [];
+      for (let i = 0; i < chunks.length; i++) {
+        const chunkStart = chunks[i].start;
+        const chunkEnd = i + 1 < chunks.length ? chunks[i + 1].start : cue.end;
+        const tokens = chunks[i].text.split(/\s+/).filter(Boolean);
+        if (!tokens.length || !(chunkEnd > chunkStart)) continue;
+        const weights = tokens.map(t => Math.max(2, t.length + 1));
+        const total = weights.reduce((a, b) => a + b, 0);
+        let cursor = chunkStart;
+        tokens.forEach((text, j) => {
+          const next = j === tokens.length - 1 ? chunkEnd : cursor + (chunkEnd - chunkStart) * weights[j] / total;
+          words.push({ text, start: Math.round(cursor * 1000) / 1000, end: Math.round(next * 1000) / 1000 });
+          cursor = next;
+        });
+      }
+      if (words.length) cue.words = words;
+    }
+    return cue;
+  };
+
+  let currentCue = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith('WEBVTT') || line.startsWith('NOTE') || line.startsWith('Kind:') || line.startsWith('Language:')) {
+      continue;
+    }
+    const match = line.match(timeRegex);
+    if (match) {
+      if (currentCue && currentCue.text) cues.push(finalizeCue(currentCue));
+      const startH = parseInt(match[1] || '0', 10);
+      const startM = parseInt(match[2], 10);
+      const startS = parseInt(match[3], 10);
+      const startMs = parseInt(match[4], 10);
+      const startTime = startH * 3600 + startM * 60 + startS + startMs / 1000;
+
+      const endH = parseInt(match[5] || '0', 10);
+      const endM = parseInt(match[6], 10);
+      const endS = parseInt(match[7], 10);
+      const endMs = parseInt(match[8], 10);
+      const endTime = endH * 3600 + endM * 60 + endS + endMs / 1000;
+
+      currentCue = { start: startTime, end: endTime, text: '', timedChunks: [] };
+    } else if (currentCue) {
+      const noCTags = line.replace(/<\/?c[^>]*>/g, '');
+      let foundTag = false;
+      for (const tagMatch of noCTags.matchAll(tagTimeRegex)) {
+        if (!foundTag) {
+          // Only text before the first tag is untimed; later "before" text is
+          // the previous tag's chunk, already captured below.
+          const before = noCTags.slice(0, tagMatch.index).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+          if (before) currentCue.text += (currentCue.text ? ' ' : '') + before;
+        }
+        const chunkText = (noCTags.slice(tagMatch.index + tagMatch[0].length).split('<')[0] || '').replace(/&nbsp;/g, ' ').trim();
+        if (chunkText) currentCue.timedChunks.push({ start: stampToSeconds(tagMatch[1]), text: chunkText });
+        foundTag = true;
+      }
+      if (!foundTag) {
+        const cleanLine = line.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+        if (cleanLine) {
+          currentCue.text += (currentCue.text ? ' ' : '') + cleanLine;
+        }
+      } else {
+        const timedText = currentCue.timedChunks.map(c => c.text).join(' ');
+        if (timedText) currentCue.text = currentCue.text ? `${currentCue.text} ${timedText}`.replace(/\s+/g, ' ').trim() : timedText;
+      }
+    }
+  }
+  if (currentCue && currentCue.text) cues.push(finalizeCue(currentCue));
+  return cues;
+}
+
+// ─── Rule-Based Devanagari to Hinglish Transliteration Engine ─────────────────
+const VOWELS = {
+  'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ऋ': 'ri',
+  'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', 'अं': 'an', 'अः': 'ah'
+};
+const MATRAS = {
+  'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'ृ': 'ri',
+  'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ं': 'n', 'ँ': 'n', 'ः': 'h'
+};
+const CONSONANTS = {
+  'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'n', 'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'n',
+  'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
+  'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
+  'ष': 'sh', 'स': 's', 'ह': 'h', 'क्ष': 'ksh', 'त्र': 'tr', 'ज्ञ': 'gy', 'ड़': 'r', 'ढ़': 'rh'
+};
+const HALANT = '्';
+
+function devanagariToHinglish(text) {
+  let out = '', i = 0, n = text.length;
+  while (i < n) {
+    let char = text[i];
+    if (char < '\u0900' || char > '\u097F') { out += char; i++; continue; }
+    if (VOWELS[char]) { out += VOWELS[char]; i++; continue; }
+    if (CONSONANTS[char]) {
+      let c = CONSONANTS[char]; i++;
+      if (i < n) {
+        let next = text[i];
+        if (next === HALANT) { out += c; i++; }
+        else if (MATRAS[next]) { out += c + MATRAS[next]; i++; }
+        else if (next === ' ' || next === '\n' || next === '.' || next === ',' || next === '!' || next === '?') { out += c; }
+        else { out += c + 'a'; }
+      } else { out += c; }
+      continue;
+    }
+    i++;
+  }
+  return out.replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+// ─── Translate Hindi to English (Google API) ──────────────────────────────────
+function translateToEnglish(text) {
+  return new Promise((resolve) => {
+    if (!text || !text.trim()) return resolve('');
+    if (!/[\u0900-\u097F]/.test(text)) return resolve(text.trim().toUpperCase());
+
+    const encoded = encodeURIComponent(text.trim());
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encoded}`;
+
+    https.get(url, (res) => {
+      let data = '';
+      res.on('data', chunk => data += chunk);
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed && parsed[0]) {
+            const eng = parsed[0].map(x => x[0] || '').join('').trim();
+            if (eng) return resolve(eng.toUpperCase());
+          }
+          resolve(devanagariToHinglish(text));
+        } catch {
+          resolve(devanagariToHinglish(text));
+        }
+      });
+    }).on('error', () => resolve(devanagariToHinglish(text)));
+  });
+}
+
+// ─── Convert Subtitle (Hinglish or English) ───────────────────────────────────
+const subtitleCache = new Map();
+async function convertSubtitle(text, targetLang) {
+  if (!text) return '';
+  const cacheKey = `${targetLang}|${text}`;
+  if (subtitleCache.has(cacheKey)) return subtitleCache.get(cacheKey);
+  const converted = await convertSubtitleUncached(text, targetLang);
+  if (subtitleCache.size > 5000) subtitleCache.clear();
+  subtitleCache.set(cacheKey, converted);
+  return converted;
+}
+async function convertSubtitleUncached(text, targetLang) {
+  if (!text) return '';
+  if (targetLang === 'hinglish') {
+    if (/[\u0900-\u097F]/.test(text)) {
+      return devanagariToHinglish(text);
+    }
+    return text.trim().toUpperCase();
+  } else {
+    if (/[\u0900-\u097F]/.test(text)) {
+      return await translateToEnglish(text);
+    }
+    return text.trim().toUpperCase();
+  }
+}
+
+// ─── Word Wrap for Subtitles (Never cut off screen) ───────────────────────────
+function wrapCaptionText(text, maxLineChars = 32) {
+  if (!text) return '';
+  const words = text.split(/\s+/);
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    if ((cur + ' ' + w).trim().length <= maxLineChars) {
+      cur = (cur + ' ' + w).trim();
+    } else {
+      if (cur) lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.join('\n');
+}
+
+// ─── Format Seconds to SRT Timestamp (00:00:00,000) ──────────────────────────
+function formatSRTTime(sec) {
+  const s = Math.max(0, sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const wholeSec = Math.floor(s % 60);
+  const ms = Math.floor((s - Math.floor(s)) * 1000);
+  const pad = (n, len = 2) => String(n).padStart(len, '0');
+  return `${pad(h)}:${pad(m)}:${pad(wholeSec)},${pad(ms, 3)}`;
+}
+
+function formatAssTime(seconds) {
+  const csTotal = Math.max(0, Math.round(Number(seconds) * 100));
+  const hours = Math.floor(csTotal / 360000);
+  const minutes = Math.floor((csTotal % 360000) / 6000);
+  const secs = Math.floor((csTotal % 6000) / 100);
+  const centis = csTotal % 100;
+  return `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
+}
+
+// The four caption styles the UI offers. Until now they changed only the
+// preview; the export always burned the same style. They now drive the real
+// ASS render too (PeakCut parity check, 2026-11-17): size, outline and the
+// active-word colour differ per style. Colours are ASS &HAABBGGRR.
+const ASS_STYLES = {
+  hormozi: { size: 66, outline: 4, shadow: 1, active: '&H0000FFFF&' },
+  mrbeast: { size: 88, outline: 7, shadow: 2, active: '&H0000FFFF&' },
+  neon: { size: 62, outline: 3, shadow: 2, active: '&H00FFFF00&' },
+  clean: { size: 54, outline: 2, shadow: 1, active: '&H00FFCC66&' },
+  // Instagram-derived styles (reviewed 2026-11-17): twowords shows only a
+  // 2-word window around the spoken word — the fastest-reading Reels format;
+  // whitecard puts dark text on a white box (tips/tutorials); podcast is
+  // heavy caps with an amber active word for interviews.
+  twowords: { size: 92, outline: 5, shadow: 1, active: '&H0000FFFF&', maxWords: 2 },
+  whitecard: { size: 56, outline: 10, shadow: 0, active: '&H0088940D&', primary: '&H00000000&', outlineCol: '&H00FFFFFF&', back: '&H00FFFFFF&', borderStyle: 3 },
+  podcast: { size: 76, outline: 5, shadow: 1, active: '&H0000CCFF&' },
+};
+function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookText = '', hookColorAss = '&H00FFFFFF&') {
+  const st = ASS_STYLES[styleName] || ASS_STYLES.hormozi;
+  const marginV = contextFit ? 680 : 300;
+  const capPrimary = st.primary || '&H00FFFFFF&';
+  const capOutline = st.outlineCol || '&H00000000&';
+  const capBack = st.back || '&H00000000&';
+  const capBorder = st.borderStyle || 1;
+  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Cap,Arial,${st.size},${capPrimary},${capPrimary},${capOutline},${capBack},-1,0,0,0,100,100,0,0,${capBorder},${st.outline},${st.shadow},2,60,60,${marginV},1\nStyle: Hook,Arial,52,&H00000000,&H00000000,${hookColorAss},&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,50,50,140,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
+  const escape = value => String(value || '').replace(/\\/g, '\\\\').replace(/[{}]/g, '\\$&').replace(/\r?\n/g, ' ');
+  const events = [];
+  // Hook overlay (PeakCut + ScaleReach parity): the clip's hook as dark text
+  // in a white box near the top for the first ~3 seconds. Until now the hook
+  // only appeared on the thumbnail, never inside the video.
+  const hook = String(hookText || '').replace(/\s+/g, ' ').trim().slice(0, 72).toUpperCase();
+  if (hook) {
+    let hookDisplay = escape(hook);
+    if (hook.length > 34) {
+      let line1 = '', line2 = '';
+      for (const w of hook.split(' ')) {
+        if ((`${line1} ${w}`).trim().length <= 34 || !line1) line1 = (`${line1} ${w}`).trim();
+        else line2 = (`${line2} ${w}`).trim();
+      }
+      if (line2) hookDisplay = `${escape(line1)}\\N${escape(line2)}`;
+    }
+    events.push(`Dialogue: 1,0:00:00.00,0:00:03.20,Hook,,0,0,0,,{\\fad(160,240)}${hookDisplay}`);
+  }
+  // Caption lines must never run off the frame (Juned's exported clip,
+  // 2026-11-17: a long Hinglish sentence overflowed both edges). WrapStyle 2
+  // does not auto-wrap, so estimate each line's rendered width and split
+  // long lines into two balanced lines; if one line still overflows (very
+  // long words), shrink that event's font until it fits.
+  const estWidth = (text, size) => {
+    let w = 0;
+    for (const ch of String(text)) {
+      if (ch === ' ') w += 0.30;
+      else if (ch >= 'A' && ch <= 'Z') w += 0.66;
+      else if (ch >= 'a' && ch <= 'z') w += 0.54;
+      else if (ch >= '0' && ch <= '9') w += 0.58;
+      else w += 0.36;
+    }
+    return w * size;
+  };
+  const MAX_LINE_W = 920; // 1080 frame minus 60px margins each side, with slack
+  for (const cue of cues) {
+    const words = String(cue.text || '').split(/\s+/).filter(Boolean);
+    if (!words.length || !(cue.end > cue.start)) continue;
+    const active = Math.max(0, Math.min(words.length - 1, Number(cue.activeIndex) || 0));
+    // Windowed styles (Two Words): show only the group of words around the
+    // spoken one instead of the whole phrase.
+    let shown = words, shownActive = active;
+    if (st.maxWords && words.length > st.maxWords) {
+      const startIdx = Math.floor(active / st.maxWords) * st.maxWords;
+      shown = words.slice(startIdx, startIdx + st.maxWords);
+      shownActive = active - startIdx;
+    }
+    // Split into two balanced lines when the single line would overflow.
+    let groups = [shown];
+    if (shown.length > 1 && estWidth(shown.join(' '), st.size) > MAX_LINE_W) {
+      let best = 1, bestDiff = Infinity;
+      for (let i = 1; i < shown.length; i++) {
+        const w1 = estWidth(shown.slice(0, i).join(' '), st.size);
+        const w2 = estWidth(shown.slice(i).join(' '), st.size);
+        if (Math.abs(w1 - w2) < bestDiff) { bestDiff = Math.abs(w1 - w2); best = i; }
+      }
+      groups = [shown.slice(0, best), shown.slice(best)];
+    }
+    let offset = 0, fsOverride = '';
+    const rendered = groups.map(group => {
+      const line = group.map((word, index) => (offset + index) === shownActive
+        ? `{\\c${st.active}}${escape(word)}{\\c${capPrimary}}`
+        : escape(word)).join(' ');
+      const w = estWidth(group.join(' '), st.size);
+      if (w > MAX_LINE_W) {
+        const scaled = Math.max(30, Math.floor(st.size * MAX_LINE_W / w));
+        fsOverride = `{\\fs${scaled}}`;
+      }
+      offset += group.length;
+      return line;
+    });
+    events.push(`Dialogue: 0,${formatAssTime(cue.start)},${formatAssTime(cue.end)},Cap,,0,0,0,,${fsOverride}${rendered.join('\\N')}`);
+  }
+  return header + events.join('\n') + '\n';
+}
+
+function cropPathExpression(points, cropWidth, sourceWidth, duration) {
+  const maximum = Math.max(0, sourceWidth - cropWidth);
+  let values = points.filter(p => Number.isFinite(p.t) && Number.isFinite(p.cx)).sort((a, b) => a.t - b.t);
+  if (!values.length) return String(Math.floor(maximum / 2));
+  // Smooth small detector jitter before forming the moving crop.
+  values = values.map((p, i, all) => {
+    const near = all.slice(Math.max(0, i - 2), Math.min(all.length, i + 3));
+    const center = near.map(x => x.cx).sort((a, b) => a - b)[Math.floor(near.length / 2)];
+    return { t: p.t, x: Math.max(0, Math.min(maximum, center - cropWidth / 2)) };
+  });
+  if (values.length > 56) {
+    const step = values.length / 56;
+    values = Array.from({ length: 56 }, (_, i) => values[Math.floor(i * step)]);
+  }
+  if (values[0].t > 0) values.unshift({ t: 0, x: values[0].x });
+  if (values.at(-1).t < duration) values.push({ t: duration, x: values.at(-1).x });
+  let expr = values.at(-1).x.toFixed(1);
+  for (let i = values.length - 2; i >= 0; i--) {
+    const a = values[i], b = values[i + 1];
+    const span = Math.max(0.02, b.t - a.t);
+    const lerp = `(${a.x.toFixed(1)}+(${(b.x - a.x).toFixed(1)})*(t-${a.t.toFixed(2)})/${span.toFixed(2)})`;
+    expr = `if(lt(t\\,${b.t.toFixed(2)})\\,${lerp}\\,${expr})`;
+  }
+  return `max(0\\,min(iw-${cropWidth}\\,${expr}))`;
+}
+
+// Framing is analysed once per clip during processing (so the preview crop
+// matches what export will do) and cached here; export reuses the cached
+// result instead of analysing a second time. Key: path|start|duration.
+const framingCache = new Map();
+
+async function buildVerticalFilter(videoPath, start, duration) {
+  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 180000);
+  const width = Number(analysis.width), height = Number(analysis.height);
+  if (!width || !height) throw new Error('Video dimensions could not be read for reframing.');
+  if (width < height * 0.60) {
+    return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'portrait fill', complex: false };
+  }
+  const cropWidth = Math.max(2, Math.floor((height * 9 / 16) / 2) * 2);
+  if (width <= cropWidth) {
+    return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'portrait fill', complex: false };
+  }
+  const samples = analysis.samples || [];
+  // The old 'portrait context' blurred-band mode for wide group shots was
+  // removed at the user's request (2026-11-15): exports now always fill the
+  // 9:16 frame with a face-tracking crop, even for group scenes.
+  const singlePoints = [];
+  for (const sample of samples) {
+    const faces = sample.faces || [];
+    if (faces.length) {
+      const groupFits = faces.length > 1 && (faces.at(-1).cx - faces[0].cx) <= cropWidth * 0.68;
+      const cx = groupFits ? (faces[0].cx + faces.at(-1).cx) / 2 : faces.reduce((best, face) => face.w * face.h > best.w * best.h ? face : best).cx;
+      singlePoints.push({ t: sample.t, cx });
+    }
+  }
+  if (singlePoints.length >= 2) {
+    const expr = cropPathExpression(singlePoints, cropWidth, width, duration);
+    const centers = singlePoints.map(p => p.cx).sort((a, b) => a - b);
+    return { graph: `crop=w=${cropWidth}:h=${height}:x='${expr}':y=0,scale=1080:1920:flags=lanczos`, mode: 'face tracking', complex: false, previewCenters: [centers[Math.floor(centers.length / 2)] / width * 100] };
+  }
+  return { graph: `crop=w=${cropWidth}:h=${height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center fallback', complex: false };
+}
+
+// How many clips a video of this length should produce: roughly one per
+// six minutes, never fewer than 3, never more than 10. A fixed large count
+// dilutes the peaks — fewer, better-chosen moments each earn their place
+// (user direction, 2026-11-17).
+function targetClipCount(duration) {
+  return Math.max(3, Math.min(10, Math.round((Number(duration) || 0) / 360)));
+}
+
+// ─── Semantic Narrative Intelligence: Deep Semantic Viral Moments ────────────
+// Analyzes the full script and dialogues to identify highest-retention hooks
+function analyzeLocalNarrativeMoments(duration, rawCues, limit = 3) {
+  if (!rawCues?.length) return [];
+  const clipLen = Math.min(45, Math.max(20, Math.floor(duration / 8)));
+  const windows = [];
+  // Windows anchor on sentence (cue) boundaries, never the bare clock: a
+  // clip that starts mid-sentence — or mid-laugh — drops the viewer into a
+  // moment with no context.
+  let anchor = 0;
+  while (anchor < rawCues.length) {
+    const start = rawCues[anchor].start;
+    if (start + 12 > duration) break;
+    const cues = [];
+    for (let j = anchor; j < rawCues.length && rawCues[j].start < start + clipLen; j++) cues.push(rawCues[j]);
+    const end = cues.length ? cues[cues.length - 1].end : start;
+    if (cues.length >= 3 && end - start >= 12) {
+      const text = cues.map(c => c.text).join(' ').toLowerCase();
+      const hook = /\b(why|how|what if|here's why|kyun|kaise|socho|guess what|wait|imagine)\b/.test(text);
+      const turn = /\b(but|however|until|turns out|suddenly|actually|lekin|phir|magar|sach)\b/.test(text);
+      const payoff = /[.!?]/.test(cues.at(-1)?.text || '') || /\b(because|therefore|that's why|isliye|result|finally|end mein)\b/.test(text);
+      const reaction = /\[(laugh|applause|cheer|music)|laughing|laughter|applause|cheering|हंसी|हँस|तालिय/.test(text);
+      const excitement = Math.min(1, ((text.match(/!/g) || []).length) / 3);
+      const words = text.match(/[\p{L}\p{N}']+/gu) || [];
+      const uniqueRatio = new Set(words).size / Math.max(1, words.length);
+      // Laughter/applause is a payoff signal, not a moment by itself: it
+      // scores fully only when the window also carries narrative substance
+      // (a hook, a turn or a payoff). Reaction alone earns almost nothing,
+      // and a window DOMINATED by reaction cues (a laugh track with a few
+      // spoken lines around it) is halved outright — density and word
+      // variety from those few lines must not carry it into the picks.
+      const substance = hook || turn || payoff;
+      let score = (hook ? 2 : 0) + (turn ? 2 : 0) + (payoff ? 1 : 0) + (reaction ? (substance ? 2 : 0.25) : 0) + excitement + Math.min(2, uniqueRatio * 2) + Math.min(2, cues.length / 10);
+      const reactionCues = cues.filter(c => /\[(laugh|applause|cheer)|laughing|laughter|applause|cheering|हंसी|हँस|तालिय/i.test(c.text || '')).length;
+      if (reactionCues > cues.length * 0.4) score *= 0.5;
+      windows.push({ start, end: Math.min(end, start + clipLen + 8), score, cues, text: cues.map(c => c.text).join(' ') });
+    }
+    // Advance the anchor ~5 seconds of speech.
+    let next = anchor + 1;
+    while (next < rawCues.length && rawCues[next].start < start + 5) next++;
+    anchor = next;
+  }
+  windows.sort((a, b) => b.score - a.score);
+  const chosen = [];
+  for (const w of windows) {
+    const clash = chosen.some(x => (Math.min(x.end, w.end) - Math.max(x.start, w.start)) > (w.end - w.start) * 0.1 || Math.abs(x.start - w.start) < 30);
+    if (!clash) chosen.push(w);
+    if (chosen.length === limit) break;
+  }
+  // Context lead-in: extend each chosen clip back to include the sentence
+  // before it (up to ~8s back), so the moment opens with its setup line
+  // instead of dropping the viewer into the middle of the reaction.
+  for (const w of chosen) {
+    const idx = rawCues.findIndex(c => c.start === w.start);
+    if (idx > 0) {
+      const prev = rawCues[idx - 1];
+      if (w.start - prev.start <= 8) w.start = prev.start;
+    }
+  }
+  return chosen.sort((a, b) => a.start - b.start);
+}
+
+// Duration of a local media file in seconds, via ffprobe when present and
+// an ffmpeg header parse otherwise. Returns 0 when neither works.
+function probeDurationSeconds(filePath) {
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath],
+      { timeout: 30000, windowsHide: true }, (err, stdout) => {
+        const fromProbe = Number(String(stdout || '').trim());
+        if (!err && Number.isFinite(fromProbe) && fromProbe > 0) return resolve(fromProbe);
+        execFile('ffmpeg', ['-i', filePath], { timeout: 30000, windowsHide: true }, (err2, stdout2, stderr2) => {
+          const match = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(String(stderr2 || stdout2 || ''));
+          resolve(match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : 0);
+        });
+      });
+  });
+}
+
+// Run an async fn over items with bounded concurrency, preserving order.
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() { while (next < items.length) { const i = next++; results[i] = await fn(items[i], i); } }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return results;
+}
+
+// Measure a window's peak loudness with ffmpeg volumedetect (audio only, so
+// it is fast). Returns max_volume in dB (closer to 0 = louder) or null.
+// Results are cached: the re-ranker and the viral scorer often measure the
+// same window twice, and every measurement is a full ffmpeg run.
+const volumeCache = new Map();
+async function measureWindowVolume(localPath, start, durationSec) {
+  const key = `${localPath}|${start}|${durationSec}`;
+  if (volumeCache.has(key)) return volumeCache.get(key);
+  const value = await measureWindowVolumeRaw(localPath, start, durationSec);
+  if (volumeCache.size > 200) volumeCache.clear();
+  volumeCache.set(key, value);
+  return value;
+}
+function measureWindowVolumeRaw(localPath, start, durationSec) {
+  return new Promise((resolve) => {
+    execFile('ffmpeg', ['-ss', String(start), '-t', String(durationSec), '-i', localPath, '-vn', '-af', 'volumedetect', '-f', 'null', '-'],
+      { timeout: 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+        const match = /max_volume:\s*(-?[\d.]+) dB/.exec(String(stderr || stdout || ''));
+        resolve(match ? Number(match[1]) : null);
+      });
+  });
+}
+
+// Local fallback ranking: take the transcript scorer's top candidates and
+// re-rank them by real audio loudness — but loudness is only a tiebreaker
+// now (capped at +1.5). Letting it dominate picked any loud burst, which in
+// comedy/talk videos means clip after clip starting on audience laughter.
+async function rerankLocalMoments(duration, cues, localPath) {
+  const target = targetClipCount(duration);
+  const candidates = analyzeLocalNarrativeMoments(duration, cues, target + 5);
+  if (!localPath || candidates.length <= target) return candidates.slice(0, target);
+  const scored = await mapLimit(candidates, 3, async (c) => {
+    const maxDb = await measureWindowVolume(localPath, c.start, c.end - c.start);
+    const loudBonus = maxDb === null ? 0 : Math.max(0, Math.min(1.5, (maxDb + 28) / 28 * 1.5));
+    return { ...c, score: c.score + loudBonus };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  globalThis.lastClipSelectionEngine = 'local transcript + loudness scorer';
+  return scored.slice(0, target).sort((a, b) => a.start - b.start);
+}
+
+// Viral score with a ScaleReach-style breakdown (v4), computed only from
+// signals this app actually measures: hook and turn wording in the opening
+// seconds, speech pacing from the transcript, and the clip's real peak
+// loudness plus audience-reaction markers. Nothing is invented: a clip with
+// no loudness reading gets a neutral engagement score.
+function computeViralScore(segmentText, wordsCount, clipDur, maxDb) {
+  const text = String(segmentText || '').toLowerCase();
+  let hook = 35;
+  if (/\b(why|how|what if|here's why|kyun|kaise|socho|guess what|wait|imagine)\b/.test(text)) hook += 30;
+  if (/\b(but|however|until|turns out|suddenly|actually|lekin|phir|magar|sach)\b/.test(text)) hook += 20;
+  if (/^(no|stop|listen|look|secret|truth)\b/.test(text.trim())) hook += 15;
+  hook = Math.min(100, hook);
+  const wps = clipDur > 0 ? wordsCount / clipDur : 0;
+  const pacing = Math.round(wps <= 0 ? 40 : Math.max(15, 100 - Math.abs(wps - 2.6) * 45));
+  let engagement = maxDb === null || maxDb === undefined ? 50 : Math.round(Math.max(5, Math.min(100, (maxDb + 30) / 26 * 100)));
+  if (/\[(laugh|applause|cheer)|laughing|laughter|applause|हंसी|हँस|तालिय/.test(text)) engagement = Math.min(100, engagement + 15);
+  const overall = Math.round(hook * 0.4 + pacing * 0.35 + engagement * 0.25);
+  return { overall, hook, pacing, engagement };
+}
+
+// Best-frame thumbnail for a clip (v4): one frame from inside the clip run
+// through the same framing graph as the export, with the hook title burned
+// across the bottom when a usable font exists. Any failure returns null and
+// the clip simply has no thumbnail.
+async function makeClipThumbnail(videoPath, framing, seekTime, titleText, outPath, toSize = '540:960') {
+  const baseGraph = (framing?.graph || 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920').replaceAll('1080:1920', toSize);
+  const runThumb = (args) => new Promise((resolve) => {
+    execFile('ffmpeg', args, { timeout: 60000, windowsHide: true }, (err) => resolve(!err && fs.existsSync(outPath)));
+  });
+  const fontCandidates = ['C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'];
+  const font = fontCandidates.find(f => fs.existsSync(f));
+  let titleFilter = '';
+  if (font && titleText) {
+    const safeText = String(titleText).toUpperCase().replace(/[':\\%]/g, '').slice(0, 42);
+    const escapedFont = font.replace(/\\/g, '/').replace(/:/g, '\\:');
+    titleFilter = `,drawtext=fontfile='${escapedFont}':text='${safeText}':fontcolor=white:fontsize=26:borderw=2:bordercolor=black:x=(w-text_w)/2:y=h-64`;
+  }
+  // Best frame, not a random one: scan ~5s around the seek point and let
+  // ffmpeg's thumbnail filter pick the sharpest, most detailed frame. The
+  // old single fixed frame was often a motion-blurred pan.
+  const winStart = Math.max(0, seekTime - 2.5);
+  if (await runThumb(['-y', '-ss', String(winStart), '-t', '5', '-i', videoPath, '-frames:v', '1', '-vf', `fps=6,thumbnail=n=30,${baseGraph}${titleFilter}`, '-q:v', '3', outPath])) return true;
+  // Fallbacks: single frame at the seek point, with then without the title.
+  if (await runThumb(['-y', '-ss', String(seekTime), '-i', videoPath, '-frames:v', '1', '-vf', `${baseGraph}${titleFilter}`, '-q:v', '3', outPath])) return true;
+  if (titleFilter) return runThumb(['-y', '-ss', String(seekTime), '-i', videoPath, '-frames:v', '1', '-vf', baseGraph, '-q:v', '3', outPath]);
+  return false;
+}
+
+async function analyzeWithAI(duration, cues, localPath) {
+  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
+  if (!apiKey || !cues.length) {
+    globalThis.lastClipSelectionEngine = 'local transcript scorer';
+    return rerankLocalMoments(duration, cues, localPath);
+  }
+  const transcript = cues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n');
+  const chunks = [];
+  // Keep every part of a long video's transcript in scope; ask one candidate per time block.
+  const maxChars = 24000;
+  for (let i = 0; i < transcript.length; i += maxChars) chunks.push(transcript.slice(i, i + maxChars));
+  let output = [];
+  try {
+  const perChunk = await mapLimit(chunks, 3, async (chunkText, i) => {
+    const found = [];
+    const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
+    let responseText;
+    if (process.env.GEMINI_API_KEY) {
+      const model = process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash';
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } })
+      });
+      if (!response.ok) throw new Error(`Gemini request failed (${response.status})`);
+      responseText = (await response.json()).candidates?.[0]?.content?.parts?.[0]?.text;
+    } else {
+      const model = process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini';
+      const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model, temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'user', content: prompt }] }) });
+      if (!response.ok) throw new Error(`AI request failed (${response.status})`);
+      responseText = (await response.json()).choices?.[0]?.message?.content;
+    }
+    const parsed = JSON.parse(responseText || '{}');
+    for (const clip of (parsed.clips || []).slice(0, 1)) {
+      const start = Math.max(0, Number(clip.start));
+      const end = Math.min(duration, Number(clip.end));
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 15 || end - start > 60) continue;
+      const clipCues = cues.filter(c => c.end > start && c.start < end);
+      if (clipCues.length) found.push({ start, end, cues: clipCues, score: 0, title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
+    }
+    return found;
+  });
+  output = perChunk.flat();
+  const unique = output.sort((a, b) => a.start - b.start).filter((x, i, a) => i === 0 || x.start - a[i - 1].end > 8);
+  if (unique.length) {
+    globalThis.lastClipSelectionEngine = process.env.GEMINI_API_KEY ? `Gemini ${process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash'}` : `OpenAI-compatible ${process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini'}`;
+    return unique.slice(0, targetClipCount(duration));
+  }
+  } catch (err) { console.warn('AI clip selection failed; using transcript scorer:', err.message); }
+  globalThis.lastClipSelectionEngine = 'local transcript scorer (AI unavailable)';
+  return rerankLocalMoments(duration, cues, localPath);
+}
+
+// ─── Fetch Real Video & Captions via yt-dlp ───────────────────────────────────
+async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
+  const parsed = new URL(inputUrl);
+  const host = parsed.hostname.toLowerCase();
+  // v4: any public HTTPS link yt-dlp can read is welcome (YouTube, Twitch,
+  // Kick, Google Drive, Dropbox, Loom, Rumble, direct video files and more),
+  // matching the input reach of tools like ScaleReach. Local and private
+  // network addresses stay blocked.
+  const privateHost = host === 'localhost' || host.endsWith('.local') || /^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^0\./.test(host);
+  if (parsed.protocol !== 'https:' || privateHost) {
+    throw new Error('Use a public HTTPS video link (YouTube, Twitch, Kick, Drive, Dropbox, Loom, Rumble or a direct video file).');
+  }
+  const fallbackId = extractYouTubeId(inputUrl) || `vid_${createHash('md5').update(inputUrl).digest('hex').slice(0, 8)}`;
+  const run = (args, timeout = 300000) => new Promise((resolve, reject) => execFile('python', ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
+  const info = await run(['--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', inputUrl], 90000);
+  const lines = info.split(/\r?\n/);
+  const actualId = (lines[0] || fallbackId).replace(/[^\w-]/g, '').slice(0, 120) || fallbackId;
+  const title = lines[1] || 'Video';
+  const duration = Number(lines[2]) || 0;
+  const finalVideo = path.join(DOWNLOADS_DIR, `${actualId}.mp4`);
+  const subtitlePrefix = path.join(DOWNLOADS_DIR, actualId);
+  try {
+    await run(['--extractor-args', 'youtube:player_client=android,web', '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-warnings', '-o', `${subtitlePrefix}.%(ext)s`, inputUrl], 120000);
+  } catch (err) { console.warn('No downloadable captions:', err.message); }
+  let rawCues = [];
+  const preferred = captionLang === 'hinglish' ? '.hi.' : captionLang === 'english' ? '.en.' : `.${captionLang}.`;
+  const secondary = captionLang === 'english' ? '.hi.' : '.en.';
+  const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt')).sort((a, b) => (a.includes(preferred) ? -1 : a.includes(secondary) ? 1 : 0) - (b.includes(preferred) ? -1 : b.includes(secondary) ? 1 : 0));
+  for (const file of subtitleFiles) {
+    rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, file), 'utf8'));
+    if (rawCues.length) break;
+  }
+  if (!fs.existsSync(finalVideo) || fs.statSync(finalVideo).size < 100000) {
+    console.log(`Downloading source video ${actualId}...`);
+    await run(['--js-runtimes', 'node', '--remote-components', 'ejs:github', '-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '--merge-output-format', 'mp4', '--no-playlist', '--force-overwrites', '-o', finalVideo, inputUrl], 600000);
+  }
+  if (!fs.existsSync(finalVideo)) throw new Error('yt-dlp did not produce an MP4 file. Check that FFmpeg is installed and the URL is publicly accessible.');
+  let transcriptSource = 'downloaded captions';
+  if (!rawCues.length) {
+    console.log(`No public caption track for ${actualId}; transcribing locally with faster-whisper...`);
+    const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [finalVideo, captionLang], 60 * 60 * 1000);
+    rawCues = asr.segments || [];
+    transcriptSource = `local Whisper (${asr.language || 'auto-detected'})`;
+    if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
+  }
+  // Sync the source to Drive in the background. Awaiting a full-video upload
+  // here made users stare at "processing" for many extra minutes even though
+  // their clips were already ready.
+  driveUpload(finalVideo)
+    .then(file => console.log(`Google Drive source sync complete: ${file?.name || finalVideo}`))
+    .catch(err => console.warn('Google Drive source sync:', err.message));
+  return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null };
+}
+
+function splitCaptionWords(text, start, end) {
+  const tokens = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length || end <= start) return [];
+  const weights = tokens.map(token => Math.max(2, token.length + 1));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let cursor = start;
+  return tokens.map((text, index) => {
+    const next = index === tokens.length - 1 ? end : cursor + (end - start) * weights[index] / sum;
+    const word = { text, start: cursor, end: next };
+    cursor = next;
+    return word;
+  });
+}
+
+// Whisper word timestamps mark the moment a word starts, and downloaded
+// captions are timed to the video — both are already on the lips. An earlier
+// version shifted every cue 0.22s earlier on the assumption captions lagged,
+// which put words on screen BEFORE they were spoken. No lead shift.
+const CAPTION_LEAD_SECONDS = 0;
+
+async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
+  const words = [];
+  for (const cue of cues) {
+    const cueStart = Math.max(clipStart, Number(cue.start) || 0);
+    const cueEnd = Math.min(clipEnd, Number(cue.end) || cueStart);
+    if (cueEnd <= cueStart) continue;
+    let timedWords = [];
+    if (Array.isArray(cue.words) && cue.words.length && (captionLang === 'hinglish' || !/[\u0900-\u097f]/.test(cue.text || ''))) {
+      for (const w of cue.words) {
+        const text = await convertSubtitle(w.text, captionLang);
+        if (text) timedWords.push({ text, start: Number(w.start), end: Number(w.end) });
+      }
+    } else {
+      const phrase = await convertSubtitle(cue.text, captionLang);
+      timedWords = splitCaptionWords(phrase, cueStart, cueEnd);
+    }
+    words.push(...timedWords.filter(w => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > clipStart && w.start < clipEnd));
+  }
+  words.sort((a, b) => a.start - b.start);
+  const clean = words.filter((w, i) => !(i && w.text.toLowerCase() === words[i - 1].text.toLowerCase() && Math.abs(w.start - words[i - 1].start) < 0.25));
+  const output = [];
+  for (let i = 0; i < clean.length;) {
+    const group = [clean[i]];
+    let chars = clean[i].text.length;
+    while (group.length < 4 && i + group.length < clean.length) {
+      const next = clean[i + group.length];
+      if (next.start - group.at(-1).end > 0.9 || chars + 1 + next.text.length > 26) break;
+      group.push(next);
+      chars += next.text.length + 1;
+    }
+    const line = group.map(w => w.text).join(' ');
+    for (let j = 0; j < group.length; j++) {
+      const word = group[j];
+      const nextStart = group[j + 1]?.start;
+      const end = Math.max(word.start + 0.08, Math.min(word.end + 0.18, nextStart ?? word.end + 0.18, clipEnd));
+      const shiftedStart = Math.max(0, word.start - CAPTION_LEAD_SECONDS - clipStart);
+      const shiftedEnd = Math.max(shiftedStart + 0.08, end - CAPTION_LEAD_SECONDS - clipStart);
+      output.push({ start: shiftedStart, end: shiftedEnd, text: line, activeIndex: j });
+    }
+    i += group.length;
+  }
+  // Hard guarantee: no cue may extend past the next cue's start. The last
+  // word of a group previously kept its raw word end + 0.18s, which could
+  // overlap the next group and draw two caption lines at once.
+  for (let i = 0; i + 1 < output.length; i++) {
+    const cap = output[i + 1].start;
+    if (output[i].end > cap) output[i].end = Math.max(output[i].start + 0.08, cap);
+  }
+  return output;
+}
+
+// ─── Generate Smart Vertical Clips ───────────────────────────────────────────
+async function generateSmartClips(videoInfo, captionLang, captionStyle) {
+  const duration = videoInfo.duration || 300;
+  const moments = await analyzeWithAI(duration, videoInfo.rawCues || [], videoInfo.localPath);
+
+  // Chat-spike moments: for a Twitch VOD or a YouTube video that was a
+  // livestream, the chat replay is a second audience signal on top of the
+  // transcript. Where chat exploded, there is a moment — and the clip starts
+  // 20 seconds before the spike, because chat reacts after the moment.
+  // Best-effort: no readable chat replay, no change to the clips.
+  let chatInfo = null;
+  if (videoInfo.sourceUrl) {
+    try { chatInfo = await getChatCandidates(videoInfo.sourceUrl, duration, DOWNLOADS_DIR); }
+    catch (err) { console.warn('Chat spike analysis failed:', err.message); }
+  }
+  globalThis.lastChatInfo = chatInfo;
+  if (chatInfo?.spikes?.length) {
+    for (const spike of chatInfo.spikes) {
+      const overlap = moments.find(m => Math.min(m.end, spike.end) - Math.max(m.start, spike.start) > (spike.end - spike.start) * 0.3);
+      if (overlap) { overlap.chatSpike = spike; continue; }
+      if (moments.length >= targetClipCount(duration) + 2) break;
+      moments.push({
+        start: spike.start, end: spike.end,
+        cues: (videoInfo.rawCues || []).filter(c => c.end > spike.start && c.start < spike.end),
+        score: 0,
+        title: 'Chat spike moment',
+        reason: `Chat exploded here — ${spike.peakCount} messages in 10 seconds (${spike.multiple}× the stream's usual ${spike.baseline}). Clip starts 20s before the spike, because chat reacts after the moment.`,
+        chatSpike: spike,
+      });
+    }
+    moments.sort((a, b) => a.start - b.start);
+  }
+  if (!moments.length) throw new Error('Whisper could not find enough speech to create clips from this video.');
+
+  const clips = [];
+  const enrichJobs = [];
+  for (let i = 0; i < moments.length; i++) {
+    const sTime = moments[i].start;
+    const eTime = moments[i].end;
+    const clipDur = eTime - sTime;
+
+    const cuesInSegment = videoInfo.rawCues.filter(c => (c.start < eTime && c.end > sTime));
+
+    const timedCaptions = await makeKaraokeCues(cuesInSegment, sTime, eTime, captionLang);
+
+    if (!timedCaptions.length) continue;
+
+    const primaryLine = timedCaptions[0]?.text || "VIRAL HIGHLIGHT";
+
+    clips.push({
+      id: `clip-${videoInfo.id}-${i + 1}`,
+      clipNumber: i + 1,
+      title: moments[i].title || `Clip ${i + 1} — ${videoInfo.title.slice(0, 36)}`,
+      hookType: "STORY_HOOK",
+      duration: clipDur,
+      startTime: sTime,
+      endTime: eTime,
+      viralScore: null,
+      captionText: primaryLine,
+      timedCaptions: timedCaptions,
+      previewMode: 'center fallback',
+      captionLang,
+      captionStyle,
+      videoUrl: videoInfo.videoUrl,
+      realTitle: videoInfo.title,
+      reason: moments[i].reason || `Selected from the full transcript at ${sTime.toFixed(1)}s–${eTime.toFixed(1)}s.`,
+      chatSpike: moments[i].chatSpike || null
+    });
+    enrichJobs.push({ clip: clips.at(-1), index: i, sTime, clipDur, cuesInSegment, primaryLine });
+  }
+
+  // Enrichment is the slow part of processing — framing analysis (Python),
+  // a loudness run and a thumbnail render (ffmpeg) per clip — and every clip
+  // is independent. Run two clips at a time; inside a clip, the loudness
+  // score and the thumbnail run side by side once framing is known. Framing
+  // still runs once per clip during processing (v3) and is cached so the
+  // export reuses the identical crop.
+  await mapLimit(enrichJobs, 2, async (job) => {
+    const { clip, index, sTime, clipDur, cuesInSegment, primaryLine } = job;
+    let framing = null;
+    try {
+      framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur);
+      framingCache.set(`${videoInfo.localPath}|${sTime}|${clipDur}`, framing);
+      clip.previewMode = framing.mode;
+      clip.previewCenters = framing.previewCenters || [];
+    } catch (frameError) {
+      console.warn('Framing analysis failed for one clip; preview uses centre crop:', frameError.message);
+    }
+    await Promise.all([
+      (async () => {
+        // Viral score (v4, ScaleReach-style): from the clip's real hook
+        // wording, pacing and peak loudness.
+        try {
+          const maxDb = await measureWindowVolume(videoInfo.localPath, sTime, clipDur);
+          const segText = cuesInSegment.map(c => c.text).join(' ');
+          const wordCount = (segText.match(/[\p{L}\p{N}']+/gu) || []).length;
+          const vs = computeViralScore(segText, wordCount, clipDur, maxDb);
+          clip.viralScore = vs.overall;
+          clip.scoreBreakdown = { hook: vs.hook, pacing: vs.pacing, engagement: vs.engagement };
+        } catch (scoreError) {
+          console.warn('Viral score failed for one clip:', scoreError.message);
+        }
+      })(),
+      (async () => {
+        try {
+          const thumbName = `thumb-${videoInfo.id}-${index + 1}.jpg`;
+          const thumbPath = path.join(EXPORTS_DIR, thumbName);
+          const hookTitle = (moments[index].title || primaryLine || 'CLIP').slice(0, 42);
+          if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, thumbPath)) {
+            clip.thumbnailUrl = `/exports/${thumbName}`;
+            // Per-platform formats (ScaleReach parity): vertical for Shorts/
+            // Reels, wide for YouTube, square for feeds.
+            const wideName = `thumb-${videoInfo.id}-${index + 1}-wide.jpg`;
+            if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, path.join(EXPORTS_DIR, wideName), '1280:720')) clip.thumbWideUrl = `/exports/${wideName}`;
+            const sqName = `thumb-${videoInfo.id}-${index + 1}-square.jpg`;
+            if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, path.join(EXPORTS_DIR, sqName), '1080:1080')) clip.thumbSquareUrl = `/exports/${sqName}`;
+          }
+        } catch (thumbError) {
+          console.warn('Thumbnail failed for one clip:', thumbError.message);
+        }
+      })(),
+    ]);
+  });
+
+  return clips;
+}
+
+// ─── Live Clipping Manager ───────────────────────────────────────────────────
+// The live words judge: the same moment picker the VOD flow uses (Gemini when
+// a key is set, the local transcript + loudness scorer otherwise), run on one
+// live transcript window. Cues arrive in stream time; the picker works in
+// window-relative time, so shift in and shift the moments back out.
+async function judgeLiveWindow(cues, windowStart) {
+  const rel = cues.map(c => ({ ...c, start: Math.max(0, c.start - windowStart), end: Math.max(0, c.end - windowStart) }));
+  const duration = rel.reduce((max, c) => Math.max(max, c.end), 0);
+  if (duration < 10 || rel.length < 3) return [];
+  const moments = await analyzeWithAI(duration, rel, null);
+  return moments.slice(0, 2).map(m => ({
+    ...m,
+    start: m.start + windowStart,
+    end: m.end + windowStart,
+  }));
+}
+
+const live = createLiveManager({
+  downloadsDir: DOWNLOADS_DIR,
+  exportsDir: EXPORTS_DIR,
+  dataDir: DATA_DIR,
+  asrWorkerPath: path.join(__dirname, 'asr_worker.py'),
+  runPythonJson,
+  buildVerticalFilter,
+  buildKaraokeAss,
+  makeKaraokeCues,
+  driveUpload,
+  broadcast: broadcastSSE,
+  judgeLiveWindow,
+});
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(obj));
+}
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Request body must be JSON.')); } });
+    req.on('error', reject);
+  });
+}
+
+// ─── HTTP Server ──────────────────────────────────────────────────────────────
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+
+  // Google Drive uses the user's Google One/Drive quota via a narrow OAuth scope.
+  if (url.pathname === '/api/drive/status' && req.method === 'GET') {
+    let youtube = false;
+    try { const t = JSON.parse(fs.readFileSync(DRIVE_TOKEN_FILE, 'utf8')); youtube = String(t.scope || '').includes('youtube.upload'); } catch {}
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ connected: fs.existsSync(DRIVE_TOKEN_FILE), youtube }));
+    return;
+  }
+  if (url.pathname === '/api/drive/connect' && req.method === 'GET') {
+    try {
+      const auth = driveOAuthClient();
+      const state = randomBytes(24).toString('hex');
+      oauthStates.set(state, Date.now() + 10 * 60 * 1000);
+      const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authUrl.search = new URLSearchParams({ client_id: auth.clientId, redirect_uri: auth.redirectUri, response_type: 'code', scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/youtube.upload', access_type: 'offline', prompt: 'consent', state }).toString();
+      res.writeHead(302, { Location: authUrl.toString() }); res.end();
+    } catch (err) {
+      res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(err.message);
+    }
+    return;
+  }
+  if (url.pathname === '/drive/callback' && req.method === 'GET') {
+    (async () => {
+      const state = url.searchParams.get('state') || '';
+      const expires = oauthStates.get(state);
+      oauthStates.delete(state);
+      if (url.searchParams.get('error')) throw new Error(`Google declined the request: ${url.searchParams.get('error')}`);
+      if (!expires || expires < Date.now() || !url.searchParams.get('code')) throw new Error('Google authorization expired. Connect Drive again.');
+      const auth = driveOAuthClient();
+      const response = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code: url.searchParams.get('code'), client_id: auth.clientId, client_secret: auth.clientSecret, redirect_uri: auth.redirectUri, grant_type: 'authorization_code' })
+      });
+      const tokens = await response.json();
+      if (!response.ok) throw new Error(tokens.error_description || 'Google did not issue an access token.');
+      tokens.expires_at = Date.now() + Number(tokens.expires_in || 3600) * 1000;
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(DRIVE_TOKEN_FILE, JSON.stringify(tokens, null, 2));
+      res.writeHead(302, { Location: '/?drive=connected' }); res.end();
+    })().catch(err => { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(`Drive connection failed: ${err.message}`); });
+    return;
+  }
+
+  if (url.pathname === '/api/exports' && req.method === 'GET') {
+    const files = fs.readdirSync(EXPORTS_DIR).filter(f => f.endsWith('.mp4'))
+      .map(name => { const st = fs.statSync(path.join(EXPORTS_DIR, name)); return { name, size: st.size, mtime: st.mtimeMs }; })
+      .sort((a, b) => b.mtime - a.mtime);
+    sendJson(res, 200, { files });
+    return;
+  }
+
+  // ── Storage / smart auto cleanup ───────────────────────────────────────────
+  if (url.pathname === '/api/storage' && req.method === 'GET') {
+    sendJson(res, 200, { stats: storageStats(), settings: loadCleanupSettings() });
+    return;
+  }
+  if (url.pathname === '/api/storage/settings' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const s = loadCleanupSettings();
+        if (typeof p.enabled === 'boolean') s.enabled = p.enabled;
+        const clamp = (v, max) => Math.max(0, Math.min(max, Math.round(Number(v))));
+        if (p.sourceHours !== undefined && Number.isFinite(Number(p.sourceHours))) s.sourceHours = clamp(p.sourceHours, 24 * 365);
+        if (p.exportDays !== undefined && Number.isFinite(Number(p.exportDays))) s.exportDays = clamp(p.exportDays, 3650);
+        if (p.exportMaxMB !== undefined && Number.isFinite(Number(p.exportMaxMB))) s.exportMaxMB = clamp(p.exportMaxMB, 1024 * 1024);
+        if (p.liveHours !== undefined && Number.isFinite(Number(p.liveHours))) s.liveHours = clamp(p.liveHours, 24 * 365);
+        writeJsonFile(CLEANUP_FILE, s);
+        sendJson(res, 200, { ok: true, settings: s });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    });
+    return;
+  }
+  if (url.pathname === '/api/storage/cleanup' && req.method === 'POST') {
+    const result = runCleanup();
+    sendJson(res, 200, { ok: true, result, stats: storageStats(), settings: loadCleanupSettings() });
+    return;
+  }
+
+  // ── Brand kit ──────────────────────────────────────────────────────────────
+  if (url.pathname === '/api/brand' && req.method === 'GET') {
+    const brand = loadBrand();
+    sendJson(res, 200, { ...brand, logoUrl: brand.logo ? '/api/brand/logo' : null });
+    return;
+  }
+  if (url.pathname === '/api/brand/logo' && req.method === 'GET') {
+    if (!fs.existsSync(BRAND_LOGO_PATH)) { sendJson(res, 404, { error: 'No logo saved.' }); return; }
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' });
+    res.end(fs.readFileSync(BRAND_LOGO_PATH));
+    return;
+  }
+  if (url.pathname === '/api/brand' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const brand = loadBrand();
+        if (typeof p.name === 'string') brand.name = p.name.slice(0, 60);
+        if (typeof p.color === 'string' && /^#[0-9a-f]{6}$/i.test(p.color)) brand.color = p.color;
+        if (p.clearLogo) { brand.logo = false; try { fs.unlinkSync(BRAND_LOGO_PATH); } catch {} }
+        else if (typeof p.logoDataUrl === 'string' && p.logoDataUrl.startsWith('data:image/')) {
+          const buf = Buffer.from(p.logoDataUrl.split(',')[1] || '', 'base64');
+          if (buf.length > 2 * 1024 * 1024) throw new Error('Logo is too large (2 MB max).');
+          fs.mkdirSync(DATA_DIR, { recursive: true });
+          fs.writeFileSync(BRAND_LOGO_PATH, buf);
+          brand.logo = true;
+        }
+        writeJsonFile(BRAND_FILE, brand);
+        sendJson(res, 200, { ok: true, brand });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    });
+    return;
+  }
+
+  // ── Share links (through the user's Drive) ─────────────────────────────────
+  if (url.pathname === '/api/share' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const filePath = path.join(EXPORTS_DIR, path.basename(String(p.filename || '')));
+        if (!p.filename || !fs.existsSync(filePath)) throw new Error('That clip file is not in exports.');
+        const link = await driveShareLink(filePath);
+        if (!link) throw new Error('Connect Google in the app first — share links are created through your Drive.');
+        sendJson(res, 200, { url: link });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    });
+    return;
+  }
+
+  // ── Scheduler ──────────────────────────────────────────────────────────────
+  if (url.pathname === '/api/schedule' && req.method === 'GET') {
+    sendJson(res, 200, { items: readJsonFile(SCHEDULE_FILE, []) });
+    return;
+  }
+  if (url.pathname === '/api/schedule' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const filePath = path.join(EXPORTS_DIR, path.basename(String(p.filename || '')));
+        if (!p.filename || !fs.existsSync(filePath)) throw new Error('That clip file is not in exports.');
+        const at = new Date(p.at);
+        if (isNaN(at.getTime())) throw new Error('Pick a valid date and time.');
+        const items = readJsonFile(SCHEDULE_FILE, []);
+        const item = { id: `sched-${Date.now()}`, filename: path.basename(p.filename), title: String(p.title || p.filename).slice(0, 100), description: String(p.description || ''), platform: ['youtube', 'instagram', 'tiktok'].includes(p.platform) ? p.platform : 'youtube', at: at.toISOString(), status: 'queued', result: null, createdAt: new Date().toISOString() };
+        items.push(item);
+        writeJsonFile(SCHEDULE_FILE, items);
+        sendJson(res, 200, { ok: true, item });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    });
+    return;
+  }
+  if (url.pathname === '/api/schedule/remove' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const items = readJsonFile(SCHEDULE_FILE, []).filter(i => i.id !== p.id);
+        writeJsonFile(SCHEDULE_FILE, items);
+        sendJson(res, 200, { ok: true });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    });
+    return;
+  }
+  if (url.pathname === '/api/schedule/post-now' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const items = readJsonFile(SCHEDULE_FILE, []);
+        const item = items.find(i => i.id === p.id);
+        if (!item) throw new Error('Scheduled item not found.');
+        item.at = new Date().toISOString();
+        if (item.status !== 'posted') item.status = 'queued';
+        writeJsonFile(SCHEDULE_FILE, items);
+        const after = await processSchedule();
+        sendJson(res, 200, { ok: true, item: after.find(i => i.id === p.id) || item });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    });
+    return;
+  }
+
+  // ── Workspaces (organisation; member accounts arrive with publishing) ──────
+  if (url.pathname === '/api/workspaces' && req.method === 'GET') {
+    sendJson(res, 200, readJsonFile(WORKSPACES_FILE, { active: 'default', list: [{ id: 'default', name: 'Default' }] }));
+    return;
+  }
+  if (url.pathname === '/api/workspaces' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const ws = readJsonFile(WORKSPACES_FILE, { active: 'default', list: [{ id: 'default', name: 'Default' }] });
+        if (p.action === 'add' && String(p.name || '').trim()) {
+          ws.list.push({ id: `ws-${Date.now()}`, name: String(p.name).trim().slice(0, 40) });
+        } else if (p.action === 'activate' && ws.list.some(w => w.id === p.id)) {
+          ws.active = p.id;
+        } else if (p.action === 'tag' && p.filename) {
+          ws.tags = ws.tags || {};
+          ws.tags[path.basename(String(p.filename))] = p.workspaceId || ws.active;
+        }
+        writeJsonFile(WORKSPACES_FILE, ws);
+        sendJson(res, 200, { ok: true, workspaces: ws });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    });
+    return;
+  }
+
+  // SSE Live Events
+  if (url.pathname === '/api/live/stream-events') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
+    res.write('event: connected\ndata: {"status":"connected"}\n\n');
+    sseClients.add(res);
+    req.on('close', () => sseClients.delete(res));
+    return;
+  }
+
+  // ─── Live Clipping API (real — see server/live.js) ───────────────────────
+  if (url.pathname === '/api/live/sessions' && req.method === 'GET') {
+    sendJson(res, 200, { success: true, sessions: live.listSessions() });
+    return;
+  }
+  if (url.pathname === '/api/live/status' && req.method === 'GET') {
+    const session = live.getSession(url.searchParams.get('sessionId') || '');
+    if (!session) { sendJson(res, 404, { error: 'Live session not found.' }); return; }
+    sendJson(res, 200, { success: true, session });
+    return;
+  }
+  if (url.pathname === '/api/live/clips' && req.method === 'GET') {
+    sendJson(res, 200, { success: true, clips: live.listClips(url.searchParams.get('sessionId') || undefined) });
+    return;
+  }
+  if (url.pathname === '/api/live/start' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try {
+        const session = await live.start(payload);
+        sendJson(res, 200, { success: true, session });
+      } catch (err) {
+        const clientError = /public HTTPS|not a live stream|Paste/i.test(err.message);
+        sendJson(res, clientError ? 422 : 503, { error: err.message });
+      }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/stop' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, session: await live.stop(payload.sessionId) }); }
+      catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/clip' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, clip: await live.manualClip(payload.sessionId, payload.seconds) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/clip-peak' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, clip: await live.clipPeak(payload.sessionId, payload.peakId) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
+  if (url.pathname === '/api/live/watch' && req.method === 'GET') {
+    try { sendJson(res, 200, { success: true, watchlist: live.listWatch() }); }
+    catch (err) { sendJson(res, 500, { error: err.message }); }
+    return;
+  }
+  if (url.pathname === '/api/live/watch' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, watch: live.addWatch(payload.url) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/watch/remove' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, ...live.removeWatch(payload.id) }); }
+      catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/recap' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, clip: await live.makeRecap(payload.sessionId) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/requests' && req.method === 'GET') {
+    try { sendJson(res, 200, { success: true, ...live.listRequests() }); }
+    catch (err) { sendJson(res, 500, { error: err.message }); }
+    return;
+  }
+  if (url.pathname === '/api/live/requests' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, request: live.addRequest(payload) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/requests/paid' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, request: live.setRequestPaid(payload.id) }); }
+      catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/requests/clip' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, ...(await live.clipRequest(payload.id)) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/requests/dismiss' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, ...live.dismissRequest(payload.id) }); }
+      catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
+  // Backward compatibility: the old endpoint only set a UI flag and never
+  // recorded anything. Point callers at the real endpoint instead of faking it.
+  if (url.pathname === '/api/live/connect' && req.method === 'POST') {
+    sendJson(res, 410, { error: 'This endpoint was UI scaffolding and has been removed. Use POST /api/live/start to begin real live clipping.' });
+    return;
+  }
+
+  // Process Video (VOD)
+  if (url.pathname === '/api/process-video' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const inputUrl = (payload.url || '').trim();
+        const captionLang = payload.captionLang || 'hinglish';
+        const captionStyle = payload.captionStyle || 'hormozi';
+
+        if (!inputUrl) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Paste a public HTTPS link from YouTube, Twitch, or Kick.' }));
+          return;
+        }
+
+        const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang);
+
+        if (videoInfo.downloadFailed || !videoInfo.videoUrl) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Could not download video. Please check URL.' }));
+          return;
+        }
+
+        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle);
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          videoTitle: videoInfo.title,
+          videoUrl: videoInfo.videoUrl,
+          totalDuration: videoInfo.duration,
+          transcriptSource: videoInfo.transcriptSource,
+          selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
+          chatInfo: globalThis.lastChatInfo || null,
+          transcriptSource: videoInfo.transcriptSource,
+          driveSource: videoInfo.driveSource,
+          driveSourceError: videoInfo.driveSourceError,
+          clips
+        }));
+      } catch (err) {
+        const clientError = /public HTTPS|usable transcript|captions|duration/i.test(err.message);
+        res.writeHead(clientError ? 422 : 500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // Process an uploaded video file (v4): the raw request body is the file.
+  // Query params carry captionLang and captionStyle. The file is transcribed
+  // locally with Whisper, then flows through the same clip pipeline as a VOD.
+  if (url.pathname === '/api/process-upload' && req.method === 'POST') {
+    const captionLang = url.searchParams.get('captionLang') || 'hinglish';
+    const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
+    const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
+    const uploadId = `upload-${Date.now()}`;
+    const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
+    const out = fs.createWriteStream(savedPath);
+    let received = 0;
+    let tooBig = false;
+    req.on('data', (chunk) => {
+      received += chunk.length;
+      if (received > 2 * 1024 * 1024 * 1024) { tooBig = true; req.destroy(); return; }
+      out.write(chunk);
+    });
+    req.on('error', () => { try { out.destroy(); } catch {} });
+    out.on('error', () => {});
+    req.on('end', async () => {
+      out.end();
+      await new Promise((resolve) => out.on('finish', resolve));
+      if (tooBig) {
+        try { fs.unlinkSync(savedPath); } catch {}
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'That file is over the 2 GB upload limit.' }));
+        return;
+      }
+      try {
+        if (!fs.existsSync(savedPath) || fs.statSync(savedPath).size < 10000) throw new Error('The uploaded file looks empty or unreadable.');
+        const duration = await probeDurationSeconds(savedPath);
+        if (!duration) throw new Error('Could not read that video file. Try an MP4, MOV or WebM export.');
+        const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
+        const rawCues = asr.segments || [];
+        if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
+        const videoInfo = {
+          id: uploadId,
+          title: rawName.replace(/\.[^.]+$/, '') || 'Uploaded video',
+          duration,
+          videoUrl: `/downloads/${uploadId}.mp4`,
+          rawCues,
+          localPath: savedPath,
+          transcriptSource: `local Whisper (${asr.language || 'auto-detected'}) · uploaded file`,
+          driveSource: null,
+          driveSourceError: null
+        };
+        driveUpload(savedPath)
+          .then(file => console.log(`Google Drive source sync complete: ${file?.name || savedPath}`))
+          .catch(err => console.warn('Google Drive source sync:', err.message));
+        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          videoTitle: videoInfo.title,
+          videoUrl: videoInfo.videoUrl,
+          totalDuration: videoInfo.duration,
+          transcriptSource: videoInfo.transcriptSource,
+          selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
+          chatInfo: globalThis.lastChatInfo || null,
+          driveSource: null,
+          driveSourceError: null,
+          clips
+        }));
+      } catch (err) {
+        res.writeHead(422, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // ─── Export with DYNAMIC SYNCHRONIZED SUBTITLES (libass Subtitles Filter) ──
+  // Never stuck on one line! Captions change continuously with spoken dialogue.
+  if (url.pathname === '/api/export-high-res' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const startTime = Number(p.startTime);
+        const duration  = Number(p.duration);
+        if (!Number.isFinite(startTime) || !Number.isFinite(duration) || startTime < 0 || duration < 15 || duration > 60) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Clip timestamps are invalid. Select a 15–60 second transcript highlight.' }));
+          return;
+        }
+        const timedCaptions = p.timedCaptions || [];
+        if (!Array.isArray(timedCaptions) || !timedCaptions.length) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'This clip has no real timed transcript captions, so it cannot be exported with a fake title substitute.' }));
+          return;
+        }
+
+        const relPath = (p.videoUrl || '').replace(/^\/+/, '');
+        const inputVideo = path.resolve(PUBLIC_DIR, relPath);
+
+        if (!inputVideo.startsWith(`${DOWNLOADS_DIR}${path.sep}`) || !fs.existsSync(inputVideo)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Source video not found.' }));
+          return;
+        }
+
+        const exportId = Date.now();
+        const filename = `viral-clip-${exportId}.mp4`;
+        const outputPath = path.join(EXPORTS_DIR, filename);
+        const assPath = path.join(EXPORTS_DIR, `sub-${exportId}.ass`);
+
+        // Escape backslashes for FFmpeg subtitles filter on Windows
+        const escapedAssPath = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+        // Reuse the framing analysed during processing when available, so
+        // the export crop is exactly the crop the preview showed.
+        let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}`);
+        if (!framing) {
+          try {
+            framing = await buildVerticalFilter(inputVideo, startTime, duration);
+          } catch (frameError) {
+            console.warn('Face analysis unavailable; using a centered crop:', frameError.message);
+            framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'center fallback', complex: false };
+          }
+        }
+        // Brand kit, templates and tightening (ScaleReach parity): the brand
+        // colour drives the hook box, the logo overlays every export, the
+        // gameplay template stacks a filler loop under the speaker panel,
+        // and silence removal tightens dead air with the captions remapped
+        // onto the shorter cut.
+        const brand = loadBrand();
+        const hookColor = hexToAssColor(brand.color);
+        const logoPath = brand.logo && fs.existsSync(BRAND_LOGO_PATH) ? BRAND_LOGO_PATH : null;
+        const template = p.template === 'gameplay' ? 'gameplay' : 'full';
+        // No export zoom: an auto punch-in (first zoompan, then a smooth
+        // expression scale) was tried and the user asked for it removed
+        // outright on 2026-11-17 — exports keep the plain framed picture.
+        let silencePlan = null;
+        if (p.removeSilence && template === 'full' && !framing.complex) {
+          try { silencePlan = await planSilenceRemoval(inputVideo, startTime, duration, timedCaptions); }
+          catch (e) { console.warn('Silence removal skipped:', e.message); }
+        }
+        const captionsForAss = silencePlan ? silencePlan.captions : timedCaptions;
+        // Put context-fit captions over the lower edge of the full-frame panel.
+        fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || 'hormozi', p.hookTitle || '', hookColor), 'utf8');
+        const ffmpegArgs = ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo];
+        // The filler loops forever, so bound it on input AND output: unbound,
+        // the vstack framesync kept generating frames past the clip window
+        // (a 16s test rendered 17+ minutes before the timeout killed it).
+        if (template === 'gameplay') ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop());
+        if (logoPath) ffmpegArgs.push('-i', logoPath);
+        const logoIdx = template === 'gameplay' ? 2 : 1;
+        if (silencePlan) {
+          // Single-pass select/aselect cut. The old per-keep trim+concat
+          // drifted: every join re-based video on frame boundaries while
+          // audio stayed sample-exact, so captions crept ~11ms earlier per
+          // join (measured 0.13s over 12 joins on a synthetic beep test,
+          // 2026-11-17). Selecting frames/samples in one pass and renumbering
+          // both streams from their own counters keeps one shared timeline.
+          let srcFps = 30;
+          try {
+            const fpsOut = await new Promise((res, rej) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate', '-of', 'csv=p=0', inputVideo], { timeout: 30000, windowsHide: true }, (e, o) => e ? rej(e) : res(o)));
+            const [n, d] = String(fpsOut).trim().split('/').map(Number);
+            if (n > 0 && d > 0 && n / d >= 10 && n / d <= 120) srcFps = Math.round((n / d) * 1000) / 1000;
+          } catch { /* keep 30fps default */ }
+          const removedExpr = silencePlan.removed.length
+            ? silencePlan.removed.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
+            : '0';
+          let chain = `[0:v]fps=${srcFps},select='not(${removedExpr})',setpts=N/${srcFps}/TB,${framing.graph},ass='${escapedAssPath}'[vpre];[0:a]aselect='not(${removedExpr})',asetpts=N/SR/TB,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '[aout]');
+        } else if (template === 'gameplay') {
+          let chain = `[0:v]scale=1080:1180:force_original_aspect_ratio=increase,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase,crop=1080:740[bot];[top][bot]vstack=inputs=2[vstk];[vstk]ass='${escapedAssPath}'[vpre]`;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
+        } else if (framing.complex) {
+          let chain = `${framing.graph};[v0]ass=filename='${escapedAssPath}'[vpre]`;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
+        } else if (logoPath) {
+          let chain = `[0:v]${framing.graph},ass='${escapedAssPath}'[vpre]`;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[vpre][logo]overlay=W-w-34:34[vout]` : `;[vpre]null[vout]`;
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
+        } else {
+          ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
+        }
+        ffmpegArgs.push('-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
+
+        console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
+        execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, async (err) => {
+          // Clean up temp srt
+          try { if (fs.existsSync(assPath)) fs.unlinkSync(assPath); } catch {}
+
+          if (err) {
+            console.error('Captioned FFmpeg export failed:', err.message);
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Captioned export failed. No silent captionless fallback was created.' }));
+            return;
+          }
+          let driveFile = null, driveError = null;
+          try { driveFile = await driveUpload(outputPath); } catch (e) { driveError = e.message; console.warn('Drive clip sync:', e.message); }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode }));
+        });
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // Static file serving
+  let safePath = path.normalize(url.pathname).replace(/^(\.\.[\\/\\\\])+/, '');
+  if (safePath === '/' || safePath === '\\') safePath = '/index.html';
+  let filePath = path.join(PUBLIC_DIR, safePath);
+  if (!fs.existsSync(filePath)) filePath = path.join(PUBLIC_DIR, 'index.html');
+
+  const stat = fs.statSync(filePath);
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+
+  // Media files carry unique per-job names, so the browser may cache them
+  // hard (instant replays and reloads). The HTML shell must never be cached,
+  // or an app update would not show up on the next visit.
+  const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=86400';
+  const isMedia = ext === '.mp4' || ext === '.webm';
+
+  if (isMedia) {
+    const range = req.headers.range;
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+      const chunksize = end - start + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': chunksize,
+        'Content-Type': contentType,
+        'Cache-Control': cacheControl
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+  }
+
+  res.writeHead(200, {
+    'Content-Length': stat.size,
+    'Content-Type': contentType,
+    'Cache-Control': cacheControl,
+    ...(isMedia ? { 'Accept-Ranges': 'bytes' } : {})
+  });
+  fs.createReadStream(filePath).pipe(res);
+});
+
+const PORT = process.env.PORT || 3001;
+setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
+setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
+setInterval(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } } }, 6 * 3600 * 1000);
+server.listen(PORT, () => console.log(`🚀 ClipStream AI Engine live on http://localhost:${PORT}`));
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    live.shutdown();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

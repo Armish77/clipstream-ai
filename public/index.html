@@ -1,0 +1,1806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClipStream AI — Video Clipper</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              DEFAULT: '#0D9488', 500: '#14B8A6', 600: '#0D9488',
+              press: '#0F766E', ink: '#FFFFFF', soft: '#F0FDFA',
+              line: '#99F6E4', deep: '#115E59',
+              neon: '#0F766E', gold: '#D97706',
+              bg: '#F8FAFC', card: '#FFFFFF', cardH: '#F1F5F9',
+              border: '#E2E8F0'
+            },
+            frame: { DEFAULT: '#12161C', 2: '#1C232D', text: '#F1F5F9', dim: '#94A3B8' },
+            // The old purple/indigo accents are remapped to a warm, professional
+            // scale so every existing accent class renders in the new palette.
+            purple: { 50: '#F0FDFA', 100: '#CCFBF1', 200: '#99F6E4', 300: '#5EEAD4', 400: '#2DD4BF', 500: '#14B8A6', 600: '#0D9488', 700: '#0F766E' },
+            indigo: { 500: '#64748B', 600: '#334155', 700: '#1E293B' }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            impact: ['Montserrat', 'Impact', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    html { color-scheme: light; }
+    body { -webkit-font-smoothing: antialiased; }
+    ::selection { background: #99F6E4; }
+    :focus-visible { outline: 2px solid #14B8A6; outline-offset: 2px; }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 999px; border: 3px solid #F8FAFC; }
+    .phone-shadow { box-shadow: 0 0 0 1px rgba(15,23,42,.06), 0 16px 36px -16px rgba(15,23,42,.25); }
+    .caption-overlay {
+      position: absolute; bottom: 85px; left: 12px; right: 12px;
+      text-align: center; pointer-events: none; z-index: 20;
+    }
+    .caption-overlay.context-fit { bottom: 32%; }
+    .preview-backdrop {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; filter: blur(16px) brightness(.42); transform: scale(1.08);
+    }
+    .caption-text {
+      display: inline-block; padding: 6px 14px; border-radius: 8px;
+      font-weight: 900; font-size: 13px; text-transform: uppercase; white-space: nowrap;
+      letter-spacing: .03em; line-height: 1.4;
+      background: rgba(0,0,0,0.85); color: #FFD700;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.7); max-width: 90%;
+      border: 1px solid rgba(255,215,0,0.3);
+    }
+    .caption-word { color: #fff; }
+    .caption-word.active { color: #FFD700; }
+    .caption-text.mrbeast { color: #fff; background: #1d4ed8; }
+    .caption-text.neon { color: #00F5FF; background: rgba(0,0,0,0.75); text-shadow: 0 0 12px #00F5FF; }
+    .caption-text.clean { color: #fff; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,.25); }
+    .caption-text.twowords { font-size: 1.3em; text-transform: uppercase; letter-spacing: .02em; }
+    .caption-text.whitecard { background: #fff; color: #111; border: 1px solid #e7e5e4; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+    .caption-text.whitecard .caption-word { color: #111; }
+    .caption-text.whitecard .caption-word.active { color: #0D9488; }
+    .caption-text.podcast { text-transform: uppercase; font-weight: 800; }
+    .caption-text.podcast .caption-word.active { color: #FFCC00; }
+    .pill-active { background: #F0FDFA; border-color: #99F6E4; color: #115E59; }
+  </style>
+</head>
+<body class="bg-frame font-sans flex flex-col md:grid md:grid-cols-[240px_minmax(0,1fr)] h-screen overflow-hidden">
+
+<aside class="bg-frame text-frame-text flex md:flex-col flex-row items-center md:items-stretch gap-2 md:gap-0 px-2.5 py-3 md:py-3.5 shrink-0 min-w-0 md:h-screen">
+    <div class="flex items-center gap-2.5 px-1 md:px-2 md:pb-4 shrink-0">
+      <div class="w-8 h-8 rounded-lg bg-brand flex items-center justify-center shrink-0">
+        <i data-lucide="scissors" class="w-4 h-4 text-brand-ink"></i>
+      </div>
+      <div class="hidden sm:block">
+        <div class="text-sm font-semibold tracking-tight leading-tight">ClipStream AI</div>
+        <p class="text-[11px] text-frame-dim leading-tight">Video clipper studio</p>
+      </div>
+    </div>
+    <p class="hidden md:block px-2.5 pt-1 pb-1 text-[11px] font-medium text-frame-dim">Studio</p>
+    <nav class="flex md:flex-col gap-1 flex-1 md:flex-none items-center md:items-stretch justify-end md:justify-start">
+      <button id="nav-vod" onclick="goToPage('vod')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full bg-brand text-brand-ink font-semibold">
+        <i data-lucide="video" class="w-4 h-4 shrink-0"></i><span>Clip a VOD</span>
+      </button>
+      <button id="nav-live" onclick="goToPage('live')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
+        <i data-lucide="radio" class="w-4 h-4 shrink-0 text-red-400"></i><span>Live Clipping</span>
+      </button>
+      <button id="nav-clips" onclick="goToPage('clips')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
+        <i data-lucide="folder-open" class="w-4 h-4 shrink-0"></i><span>My Clips</span>
+      </button>
+      <button id="nav-studio" onclick="goToPage('studio')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
+        <i data-lucide="wand-2" class="w-4 h-4 shrink-0"></i><span>Studio</span>
+      </button>
+    </nav>
+    <div class="hidden md:block mt-auto">
+      <div class="bg-frame-2 rounded-xl p-3.5 space-y-2.5">
+        <div class="flex items-start gap-2 text-xs">
+          <span class="w-[7px] h-[7px] rounded-full bg-brand shrink-0 mt-1"></span>
+          <span id="drive-status" class="text-frame-dim leading-snug">Google Drive is not connected</span>
+        </div>
+        <a href="/api/drive/connect" class="block text-center px-3 py-2 rounded-lg bg-white text-stone-900 text-xs font-semibold hover:bg-slate-100 transition">Connect Google Drive</a>
+        <p class="text-[11px] text-frame-dim leading-relaxed">Exports save on this PC and sync to your Drive folder.</p>
+      </div>
+      <p class="text-[11px] text-frame-dim px-1 pt-2.5">Runs on your PC · localhost:3001</p>
+    </div>
+  </aside>
+
+  <!-- Content frame (PeakCut-style: light panel inside the dark frame) -->
+  <div class="flex-1 min-w-0 min-h-0 p-2 md:py-2 md:pr-2 md:pl-0">
+    <div class="bg-brand-bg text-stone-900 rounded-2xl h-full overflow-y-auto">
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- PAGE 1: VOD CLIPPER                                                        -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<main id="page-vod" class="flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-8">
+
+  <!-- Hero -->
+  <div class="max-w-2xl space-y-3">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-400">Video clipper</p>
+    <h1 class="text-3xl md:text-4xl font-bold text-stone-900 tracking-tight">Turn long videos into vertical clips</h1>
+    <p class="text-sm text-stone-500 leading-relaxed">Paste a public video link (YouTube, Twitch, Kick, Google Drive, Dropbox, Loom, Rumble or a direct video file) or upload a video. ClipStream reads the timestamped transcript, selects the strongest moments, scores them for virality, and exports timed English or Hinglish captions.</p>
+  </div>
+
+  <!-- Input Card -->
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-6 md:p-8 space-y-5">
+    <div class="flex flex-col md:flex-row items-stretch gap-3">
+      <div class="flex-1 flex items-center space-x-3 bg-[#FBFAF8] border border-brand-border rounded-xl px-4 py-3.5 focus-within:border-brand-500 transition">
+        <i data-lucide="link" class="w-5 h-5 text-stone-500 shrink-0"></i>
+        <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a video link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-stone-900 focus:outline-none flex-1 font-mono">
+      </div>
+      <button id="start-btn" onclick="openCaptionModal()" class="bg-brand hover:bg-brand-press text-brand-ink text-sm font-bold px-8 py-4 rounded-xl flex items-center justify-center gap-2 shrink-0 active:scale-[.98] transition">
+        <i data-lucide="scissors" class="w-4 h-4"></i><span>Start Clipping</span>
+      </button>
+    </div>
+    <div class="flex items-center gap-3 text-xs text-stone-500">
+      <span>or</span>
+      <label for="vod-file" class="px-3 py-2 rounded-lg border border-brand-border bg-brand-bg hover:border-purple-500 text-stone-700 cursor-pointer flex items-center gap-2">
+        <i data-lucide="upload" class="w-3.5 h-3.5"></i><span id="vod-file-label">Upload a video file (MP4, MOV, WebM)</span>
+      </label>
+      <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
+      <span class="text-stone-400">Uploaded files are transcribed locally with Whisper.</span>
+    </div>
+    <div id="upload-status" class="text-xs text-stone-500 hidden"></div>
+
+    <!-- Features row -->
+    <div class="flex flex-wrap gap-2 pt-4 border-t border-brand-border text-[11px] text-stone-500">
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">AI hook detection</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">Face-aware framing</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">English &amp; Hinglish captions</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">Viral score per clip</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">AI thumbnails</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">Batch ZIP export</span>
+    </div>
+  </div>
+
+  <!-- Progress -->
+  <div id="progress-card" class="bg-brand-card border border-brand-border rounded-2xl p-6 space-y-4 hidden">
+    <div class="flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-5 h-5 border-2 border-purple-400 border-t-transparent rounded-full animate-spin shrink-0"></div>
+        <div>
+          <h3 id="prog-title" class="text-sm font-bold text-stone-900">Analyzing video…</h3>
+          <p id="prog-desc" class="text-xs text-stone-500 mt-0.5">Please wait, downloading the real video…</p>
+        </div>
+      </div>
+      <span id="prog-pct" class="font-mono text-lg font-bold text-brand-neon">0%</span>
+    </div>
+    <div class="w-full bg-brand-bg rounded-full h-3 overflow-hidden border border-brand-border">
+      <div id="prog-bar" class="bg-brand h-3 rounded-full w-0 transition-all duration-300"></div>
+    </div>
+    <!-- While you wait: rotating pro tips + the Hook Judge game -->
+    <div class="border-t border-brand-border pt-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-stone-500">While you wait</p>
+        <span id="hook-score" class="text-[11px] font-bold text-teal-700"></span>
+      </div>
+      <p id="wait-tip" class="text-xs text-stone-600 italic min-h-4"></p>
+      <div>
+        <p class="text-xs font-bold text-stone-800 mb-2">🎯 Hook Judge — which opening line stops the scroll?</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button id="hook-a" onclick="pickHook(0)" class="text-left text-xs font-semibold text-stone-800 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-teal-600 transition"></button>
+          <button id="hook-b" onclick="pickHook(1)" class="text-left text-xs font-semibold text-stone-800 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-teal-600 transition"></button>
+        </div>
+        <p id="hook-verdict" class="text-xs mt-2 min-h-4 text-stone-600"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Error display -->
+  <div id="error-card" class="bg-red-500/10 border border-red-500/40 rounded-2xl p-4 text-sm text-red-700 font-semibold hidden"></div>
+
+  <!-- Clips Grid -->
+  <div id="clips-section" class="space-y-6 hidden">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 id="clips-title" class="text-xl font-bold text-stone-900">Transcript Highlights</h2>
+        <p class="text-xs text-stone-500">Distinct moments extracted from the actual video · Full audio · Export 1080×1920 HD</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="clips-count" class="px-3 py-1 rounded-full text-xs font-bold bg-green-500/10 text-green-700 border border-green-500/30">0 Clips Ready</span>
+        <button id="batch-export-btn" onclick="batchExport()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition">
+          <i data-lucide="archive" class="w-3.5 h-3.5"></i>Export All (ZIP)
+        </button>
+      </div>
+    </div>
+    <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+  </div>
+
+</main>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- PAGE 2: LIVE STREAM CLIPPER                                                 -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<main id="page-live" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
+
+  <!-- Live section: light studio layout -->
+  <div class="space-y-5">
+    <div class="flex items-center gap-3 px-1">
+      <span class="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
+      <h2 id="live-title" class="text-[15px] font-semibold tracking-tight text-slate-900 truncate">Live Clipping</h2>
+      <p class="text-xs text-slate-400 hidden lg:block truncate">Watches the stream, transcribes it as it happens, clips the moments the room reacts to.</p>
+      <span id="live-pill" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 shrink-0">Standby</span>
+    </div>
+
+    <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl p-2">
+      <i data-lucide="link-2" class="w-4 h-4 text-slate-300 ml-2 shrink-0"></i>
+      <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL…" class="flex-1 min-w-0 bg-transparent px-1 py-2 text-sm text-slate-900 font-mono placeholder:text-slate-400 focus:outline-none">
+      <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm px-5 py-2.5 rounded-xl border border-slate-200 transition items-center justify-center gap-2 shrink-0">
+        <i data-lucide="square" class="w-4 h-4"></i>Stop
+      </button>
+      <button id="live-start-btn" onclick="startLive()" class="bg-red-600 hover:bg-red-500 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shrink-0">
+        <i data-lucide="play" class="w-4 h-4"></i>Start Live Clipping
+      </button>
+    </div>
+    <div id="live-error" class="hidden bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-700 font-medium"></div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.9fr)_minmax(240px,1fr)] gap-5 items-start">
+      <div class="relative w-full aspect-video bg-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+        <div id="live-preview" class="absolute inset-0"></div>
+        <div id="live-preview-empty" class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-center p-6">
+          <div class="w-12 h-12 rounded-full bg-white border border-slate-200 flex items-center justify-center">
+            <i data-lucide="radio" class="w-5 h-5 text-slate-400"></i>
+          </div>
+          <p class="text-sm font-medium text-slate-600">Stream preview</p>
+          <p class="text-xs text-slate-400 max-w-xs leading-relaxed">The stream plays here while ClipStream records and clips it.</p>
+        </div>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div>
+          <span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400"><i data-lucide="timer" class="w-3 h-3"></i>Session time</span>
+          <span id="live-elapsed" class="block text-[30px] leading-9 font-semibold font-mono tracking-tight text-slate-900 mt-1">0:00</span>
+        </div>
+        <div class="divide-y divide-slate-100 text-xs">
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-slate-500"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-slate-300"></i>Loudness</span><span id="live-loudness" class="font-mono font-semibold text-teal-600">—</span></div>
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-slate-500"><i data-lucide="captions" class="w-3.5 h-3.5 text-slate-300"></i>Transcribed</span><span id="live-transcribed" class="font-mono font-semibold text-slate-700">—</span></div>
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-slate-500"><i data-lucide="messages-square" class="w-3.5 h-3.5 text-slate-300"></i>Chat</span><span id="live-chat-chip" class="font-mono font-semibold text-slate-700">Twitch only</span></div>
+        </div>
+        <div>
+          <span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-2">Clip last</span>
+          <div class="inline-flex bg-slate-100 rounded-full p-1">
+            <button onclick="manualLiveClip(30)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm transition">30s</button>
+            <button onclick="manualLiveClip(45)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm transition">45s</button>
+            <button onclick="manualLiveClip(60)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm transition">60s</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-end gap-x-7 gap-y-3 px-1">
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Caption language</span>
+        <select id="live-lang" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+          <option value="hinglish">Roman Hinglish</option>
+          <option value="english">English</option>
+        </select></label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Caption style</span>
+        <select id="live-style" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+          <option value="hormozi">Hormozi Pop</option>
+          <option value="mrbeast">MrBeast</option>
+          <option value="neon">Cyber Neon</option>
+          <option value="clean">Clean Pill</option>
+          <option value="twowords">Two Words Pop</option>
+          <option value="whitecard">White Card</option>
+          <option value="podcast">Podcast Bold</option>
+        </select></label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Clip length</span>
+        <select id="live-clip-seconds" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+          <option value="30">30 seconds</option>
+          <option value="45" selected>45 seconds</option>
+          <option value="60">60 seconds</option>
+        </select></label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Clips per hour</span>
+        <select id="live-per-hour" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+          <option value="2">2</option>
+          <option value="4" selected>4</option>
+          <option value="6">6</option>
+          <option value="10">10</option>
+          <option value="20">20</option>
+        </select></label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Min gap</span>
+        <select id="live-min-gap" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+          <option value="0">No gap</option>
+          <option value="1">1 min</option>
+          <option value="2" selected>2 min</option>
+          <option value="5">5 min</option>
+        </select></label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Peak sensitivity · <span id="live-sens-val" class="text-teal-600">60</span></span>
+        <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="document.getElementById('live-sens-val').textContent=this.value" class="w-44 accent-red-500 block py-1.5">
+      </label>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-1 text-[11px] text-slate-400">
+      <label class="flex items-center gap-1.5">
+        <input id="live-transcribe-peaks" type="checkbox" class="accent-teal-600" checked disabled>
+        <span>Live transcription &amp; AI judging built in — Gemini picks the moments when your key is set</span>
+      </label>
+      <span>Only clip streams you have the rights to clip. Nothing here is simulated.</span>
+    </div>
+  </div>
+
+  <!-- Auto-Watch (PeakCut-style) -->
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
+    <div class="flex items-center gap-3">
+      <div class="p-2 rounded-xl bg-teal-600/10 text-teal-700 border border-teal-600/20">
+        <i data-lucide="eye" class="w-5 h-5"></i>
+      </div>
+      <div>
+        <h3 class="text-sm font-semibold text-slate-900">Auto-Watch</h3>
+        <p class="text-xs text-slate-500">Add a channel once — ClipStream checks every minute and starts recording by itself when they go live. No need to be sitting here when the stream starts.</p>
+      </div>
+    </div>
+    <div class="flex flex-col sm:flex-row gap-2">
+      <input id="watch-url" type="text" placeholder="Channel link — youtube.com/@creator, twitch.tv/creator, kick.com/creator" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-teal-600">
+      <button onclick="addWatchChannel()" class="bg-teal-600 hover:bg-teal-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition shrink-0">Watch this channel</button>
+    </div>
+    <div id="watch-list" class="space-y-2">
+      <p class="text-xs text-slate-400">No channels being watched yet.</p>
+    </div>
+  </div>
+
+  <!-- Paid Clip Requests -->
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
+    <div class="flex items-center gap-3">
+      <div class="p-2 rounded-xl bg-teal-600/10 text-teal-700 border border-teal-600/20">
+        <i data-lucide="indian-rupee" class="w-5 h-5"></i>
+      </div>
+      <div>
+        <h3 class="text-sm font-semibold text-slate-900">Paid Clip Requests</h3>
+        <p class="text-xs text-slate-500">Fans pay you to clip a moment — their name is burned into the clip as the requester. That's what makes it worth paying for.</p>
+      </div>
+      <span id="req-earned" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-teal-600/10 text-teal-700 border border-teal-600/20 shrink-0">Earned ₹0</span>
+    </div>
+
+    <div class="flex flex-col sm:flex-row gap-2">
+      <input id="req-paylink" type="text" placeholder="Your payment link (UPI / Razorpay / Stripe) — fans pay here" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-teal-600" oninput="localStorage.setItem('cs-paylink', this.value)">
+      <button onclick="copyReqAnnouncement()" class="bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs px-4 py-2.5 rounded-xl border border-brand-border transition flex items-center justify-center gap-2 shrink-0">
+        <i data-lucide="megaphone" class="w-3.5 h-3.5"></i>Copy chat announcement
+      </button>
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-[1fr_110px_110px_1.4fr_auto] gap-2">
+      <input id="req-name" type="text" placeholder="Fan's name" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
+      <input id="req-amount" type="number" min="0" placeholder="₹ amount" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
+      <select id="req-seconds" class="bg-brand-bg border border-brand-border rounded-xl px-2 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
+        <option value="30">Last 30s</option>
+        <option value="45" selected>Last 45s</option>
+        <option value="60">Last 60s</option>
+      </select>
+      <input id="req-msg" type="text" placeholder="Their message (optional)" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
+      <button onclick="addPaidRequest()" class="bg-teal-600 hover:bg-teal-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition">Add request</button>
+    </div>
+
+    <div id="req-list" class="space-y-2">
+      <p class="text-xs text-slate-400">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>
+    </div>
+  </div>
+
+  <!-- Live Workspace -->
+  <div id="live-panel" class="hidden space-y-6">
+    <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-2">
+      <span class="font-semibold text-stone-600 text-xs flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-brand-neon"></i>Loudness, second by second (real astats RMS)</span>
+      <div id="live-loudness-bars" class="flex items-end gap-1 h-14 bg-brand-bg rounded-xl border border-brand-border p-2 overflow-hidden">
+        <span class="text-[11px] text-stone-400">Waiting for the first segment…</span>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Live transcript</h3>
+        <div id="live-transcript" class="space-y-1.5">
+          <p class="text-xs text-stone-400">Speech from the stream will appear here as each 30s segment is transcribed…</p>
+        </div>
+      </div>
+      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Judge verdicts</h3>
+        <div id="live-verdicts" class="space-y-1.5">
+          <p class="text-xs text-stone-400">Every AI check — clipped or skipped, and why — shows up here.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Detected Peaks</h3>
+          <span class="px-2 py-0.5 rounded-full text-[10px] bg-red-500/20 text-red-700 font-bold">Real loudness detection</span>
+        </div>
+        <div id="live-feed" class="space-y-3 max-h-[480px] overflow-y-auto pr-1">
+          <p class="text-xs text-stone-400 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>
+        </div>
+      </div>
+      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Live Clips</h3>
+          <button id="live-recap-btn" onclick="makeStreamRecap(this)" class="text-[11px] font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-lg px-3 py-1.5 transition flex items-center gap-1.5">
+            <i data-lucide="clapperboard" class="w-3.5 h-3.5"></i>Make Stream Recap
+          </button>
+        </div>
+        <div id="live-clips-list" class="space-y-3">
+          <p class="text-xs text-stone-400 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- PAGE 3: MY CLIPS                                                           -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<main id="page-studio" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
+  <div>
+    <h2 class="text-xl font-bold text-stone-900">Studio</h2>
+    <p class="text-xs text-stone-500 mt-1">Brand kit, share links, post scheduling, workspaces and MCP access.</p>
+  </div>
+
+  <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
+    <h3 class="text-sm font-bold text-stone-900">Brand kit</h3>
+    <div class="grid md:grid-cols-3 gap-3">
+      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Brand name</span><input id="brand-name" type="text" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm" placeholder="e.g. Juned Clips"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Brand colour (hook box)</span><input id="brand-color" type="color" value="#0d9488" class="mt-1 w-full h-[38px] bg-brand-bg border border-brand-border rounded-xl px-1 py-1"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Logo (overlays every export)</span><input id="brand-logo-file" type="file" accept="image/*" class="mt-1 w-full text-xs"></label>
+    </div>
+    <div class="flex items-center gap-3">
+      <button onclick="saveBrand()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Save brand kit</button>
+      <img id="brand-logo-preview" class="h-8 hidden rounded border border-brand-border" alt="Brand logo">
+      <span id="brand-status" class="text-[11px] text-stone-400"></span>
+    </div>
+  </section>
+
+  <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
+    <h3 class="text-sm font-bold text-stone-900">Exported clips — share &amp; schedule</h3>
+    <div id="exports-list" class="space-y-2"><p class="text-xs text-stone-400">Loading…</p></div>
+  </section>
+
+  <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
+    <h3 class="text-sm font-bold text-stone-900">Scheduled posts</h3>
+    <p class="text-[11px] text-stone-400">YouTube uploads automatically at the scheduled time when Google is connected with the YouTube permission — reconnect Google from the sidebar once after this update to grant it, and enable the YouTube Data API in your Google Cloud project. Until Google verifies the app, YouTube may keep its uploads private. Instagram and TikTok can't be auto-posted by any local app (their posting APIs sit behind platform app reviews — ScaleReach's own TikTok posting has never completed), so those become due reminders here. <span id="yt-status" class="font-semibold text-stone-500"></span></p>
+    <div id="sched-form" class="hidden bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
+      <div class="text-[11px] text-stone-500">Scheduling: <span id="sched-file-label" class="font-mono font-semibold text-stone-700"></span></div>
+      <div class="grid md:grid-cols-3 gap-2">
+        <select id="sched-platform" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs"><option value="youtube">YouTube Shorts</option><option value="instagram">Instagram Reels (reminder)</option><option value="tiktok">TikTok (reminder)</option></select>
+        <input id="sched-at" type="datetime-local" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs">
+        <input id="sched-title" type="text" placeholder="Post title" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs">
+      </div>
+      <button onclick="submitSchedule()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Add to schedule</button>
+    </div>
+    <div id="schedule-list" class="space-y-2"><p class="text-xs text-stone-400">Nothing scheduled.</p></div>
+  </section>
+
+  <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
+    <h3 class="text-sm font-bold text-stone-900">Workspaces</h3>
+    <div id="ws-list" class="flex flex-wrap gap-2"></div>
+    <div class="flex gap-2">
+      <input id="ws-name" type="text" placeholder="New workspace name" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm">
+      <button onclick="addWorkspace()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Add workspace</button>
+    </div>
+    <p class="text-[11px] text-stone-400">Workspaces organise your work on this PC. Team member accounts arrive when ClipStream is published — they need sign-in, which comes with the payment gateway at publish time.</p>
+  </section>
+
+  <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
+    <h3 class="text-sm font-bold text-stone-900">Storage — smart auto cleanup</h3>
+    <div id="storage-stats" class="text-xs text-stone-500">Loading…</div>
+    <div class="grid md:grid-cols-4 gap-3">
+      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Keep source videos (hours)</span><input id="clean-source-hours" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Keep exports (days)</span><input id="clean-export-days" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Exports size cap (MB)</span><input id="clean-export-mb" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Keep live buffers (hours)</span><input id="clean-live-hours" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+    </div>
+    <div class="flex flex-wrap items-center gap-3">
+      <label class="flex items-center gap-2 text-xs font-semibold text-stone-600"><input id="clean-enabled" type="checkbox" class="w-4 h-4 accent-teal-600"> Auto cleanup on</label>
+      <button onclick="saveCleanupSettings()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Save settings</button>
+      <button onclick="runCleanupNow()" class="text-xs font-bold px-4 py-2 rounded-lg border border-brand-border hover:border-teal-600">Clean now</button>
+      <span id="storage-status" class="text-[11px] text-stone-400"></span>
+    </div>
+    <p class="text-[11px] text-stone-400">Runs itself every 6 hours and shortly after the app starts. Smart rules: nothing is touched in its first 10 minutes, a clip a scheduled post still needs is never deleted, a live session that is still recording is never touched, and only ClipStream's own media folders are cleaned — settings, brand kit and your Google connection are never touched. Set any keep value to 0 to keep that kind forever. This also keeps Drive sync light: old sources and dead live buffers are what bloat it.</p>
+  </section>
+
+  <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
+    <h3 class="text-sm font-bold text-stone-900">MCP access</h3>
+    <p class="text-[11px] text-stone-400">Drive ClipStream from Claude, ChatGPT or Cursor. Add this MCP server (the app must be running, from this project folder):</p>
+    <pre class="bg-brand-bg border border-brand-border rounded-xl p-3 text-[11px] overflow-x-auto">{ "mcpServers": { "clipstream": { "command": "node", "args": ["server/mcp.js"] } } }</pre>
+    <p class="text-[11px] text-stone-400">Tools: process_video, export_clip, share_clip, live_status, start_live, stop_live, clip_now, list_schedule, schedule_post, list_exports.</p>
+  </section>
+</main>
+
+<main id="page-clips" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
+  <div class="flex items-center justify-between">
+    <div>
+      <h2 class="text-xl font-bold text-stone-900">My Clips</h2>
+      <p class="text-xs text-stone-500">VOD highlights from this session plus every live clip the server has made.</p>
+    </div>
+    <button onclick="renderMyClips()" class="px-4 py-2 rounded-xl bg-brand-card border border-brand-border hover:border-purple-500 text-xs font-bold text-stone-700 flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh</button>
+  </div>
+  <h3 class="text-xs font-bold uppercase tracking-wider text-stone-500">Live clips</h3>
+  <div id="my-live-clips" class="space-y-3"></div>
+  <h3 class="text-xs font-bold uppercase tracking-wider text-stone-500 pt-4">VOD highlights (this session)</h3>
+  <div id="my-vod-clips" class="space-y-3"></div>
+</main>
+
+    </div>
+  </div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- CAPTION STYLE MODAL                                                         -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="caption-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-6 md:p-8 max-w-lg w-full space-y-6">
+
+    <div>
+      <h3 class="text-xl font-bold text-stone-900">Choose Caption Style & Language</h3>
+      <p class="text-xs text-stone-500 mt-1">Select caption style and language before generating your viral shorts.</p>
+    </div>
+
+    <!-- Language -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">Caption Language</p>
+      <div class="grid grid-cols-2 gap-3">
+        <label id="lang-en-box" class="flex items-center gap-3 p-3 rounded-xl border-2 border-teal-600 bg-teal-50 cursor-pointer">
+          <input type="radio" name="cap-lang" value="english" checked class="accent-purple-500">
+          <div>
+            <div class="text-sm font-bold text-stone-900">English</div>
+            <div class="text-[10px] text-stone-500">Bold English viral captions</div>
+          </div>
+        </label>
+        <label id="lang-hi-box" class="flex items-center gap-3 p-3 rounded-xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <input type="radio" name="cap-lang" value="hinglish" class="accent-purple-500">
+          <div>
+            <div class="text-sm font-bold text-stone-900">Hinglish</div>
+            <div class="text-[10px] text-stone-500">Hindi + English mix (Desi style)</div>
+          </div>
+        </label>
+      </div>
+      <div class="mt-3">
+        <select id="lang-more" class="w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-sm text-stone-800 focus:outline-none focus:border-teal-600">
+          <option value="">More languages (Whisper) — optional</option>
+          <option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="ru">Russian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option><option value="ar">Arabic</option><option value="tr">Turkish</option><option value="nl">Dutch</option><option value="pl">Polish</option><option value="id">Indonesian</option><option value="vi">Vietnamese</option><option value="th">Thai</option><option value="ur">Urdu</option><option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option><option value="mr">Marathi</option><option value="pa">Punjabi</option><option value="gu">Gujarati</option>
+        </select>
+        <p class="text-[10px] text-stone-400 mt-1">Picking one overrides the two options above — Whisper transcribes in that language and the captions stay in it.</p>
+      </div>
+    </div>
+
+    <!-- Templates -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-1">Templates — pick one</p>
+      <p class="text-[11px] text-stone-400 mb-2">One tap sets caption style, layout and tightening together — modelled on what's working on Reels right now. You can still fine-tune below.</p>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div onclick="pickTemplate('karaoke')" id="tpl-karaoke" class="p-2.5 rounded-2xl cursor-pointer transition border-2 border-teal-600 bg-teal-50">
+          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[9px] font-black text-white whitespace-nowrap">THIS IS <span class="text-yellow-300">THE</span> WAY</span>
+          </div>
+          <div class="text-xs font-bold text-stone-900">Viral Karaoke</div>
+          <div class="text-[10px] text-stone-500 mt-0.5">Word-by-word pop — the classic Reels look</div>
+        </div>
+        <div onclick="pickTemplate('twowords')" id="tpl-twowords" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[13px] font-black text-white whitespace-nowrap">TWO <span class="text-yellow-300">WORDS</span></span>
+          </div>
+          <div class="text-xs font-bold text-stone-900">Two Words Pop</div>
+          <div class="text-[10px] text-stone-500 mt-0.5">Fastest pacing — humour &amp; podcasts</div>
+        </div>
+        <div onclick="pickTemplate('podcast')" id="tpl-podcast" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10px] font-extrabold text-white whitespace-nowrap">PODCAST <span class="text-amber-400">BOLD</span></span>
+          </div>
+          <div class="text-xs font-bold text-stone-900">Podcast Bold</div>
+          <div class="text-[10px] text-stone-500 mt-0.5">Heavy caps — interviews &amp; two-person shows</div>
+        </div>
+        <div onclick="pickTemplate('whitecard')" id="tpl-whitecard" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">TIPS THAT WORK</span>
+          </div>
+          <div class="text-xs font-bold text-stone-900">White Card</div>
+          <div class="text-[10px] text-stone-500 mt-0.5">Clean card captions — tips &amp; tutorials</div>
+        </div>
+        <div onclick="pickTemplate('gameplay')" id="tpl-gameplay" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg relative overflow-hidden mb-2">
+            <div class="absolute inset-x-0 top-0 h-1/2 bg-stone-600"></div>
+            <div class="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-br from-emerald-500 to-teal-700"></div>
+            <span class="absolute bottom-1 left-1/2 -translate-x-1/2 text-[8px] font-black text-white whitespace-nowrap">GAMEPLAY SPLIT</span>
+          </div>
+          <div class="text-xs font-bold text-stone-900">Gameplay Split</div>
+          <div class="text-[10px] text-stone-500 mt-0.5">You on top, gameplay below</div>
+        </div>
+        <div onclick="pickTemplate('minimal')" id="tpl-minimal" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+            <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[9px] font-medium text-white/85 whitespace-nowrap">clean and quiet</span>
+          </div>
+          <div class="text-xs font-bold text-stone-900">Clean Minimal</div>
+          <div class="text-[10px] text-stone-500 mt-0.5">Polished, no hook box — the aesthetic look</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export options -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">Export options</p>
+      <div class="space-y-2 text-sm text-stone-700">
+        <label class="flex items-center gap-2 cursor-pointer"><input id="opt-silence" type="checkbox" checked class="accent-teal-600" onchange="clearTemplateSelection()"> Remove silences — tighten dead air, captions re-timed</label>
+        <label class="flex items-center gap-2 cursor-pointer">Layout
+          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full">Full frame (speaker)</option><option value="gameplay">Split screen — gameplay below</option></select>
+        </label>
+      </div>
+    </div>
+
+    <!-- Style -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">Caption Style</p>
+      <div class="grid grid-cols-2 gap-3">
+        <div onclick="pickStyle('hormozi')" id="s-hormozi" class="p-3.5 rounded-2xl border-2 border-teal-600 bg-teal-50 cursor-pointer transition">
+          <div class="font-impact text-sm text-amber-600 uppercase">Hormozi Pop</div>
+          <div class="text-[10px] text-stone-500 mt-1">Bold Yellow — #1 on TikTok & Reels</div>
+        </div>
+        <div onclick="pickStyle('mrbeast')" id="s-mrbeast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-impact text-sm text-stone-900 uppercase"><span class="bg-blue-600 px-1 rounded">MrBeast</span></div>
+          <div class="text-[10px] text-stone-500 mt-1">High contrast boxes</div>
+        </div>
+        <div onclick="pickStyle('neon')" id="s-neon" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-bold text-sm text-brand-neon">Cyber Neon</div>
+          <div class="text-[10px] text-stone-500 mt-1">Cyan glow — Gaming & Tech</div>
+        </div>
+        <div onclick="pickStyle('clean')" id="s-clean" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-semibold text-sm text-stone-900">Clean Pill</div>
+          <div class="text-[10px] text-stone-500 mt-1">Modern minimalist aesthetic</div>
+        </div>
+        <div onclick="pickStyle('twowords')" id="s-twowords" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-impact text-sm text-stone-900 uppercase">Two <span class="text-amber-500">Words</span></div>
+          <div class="text-[10px] text-stone-500 mt-1">Two words at a time — fastest read on Reels</div>
+        </div>
+        <div onclick="pickStyle('whitecard')" id="s-whitecard" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="text-sm"><span class="bg-white border border-stone-300 text-stone-900 font-bold px-1.5 py-0.5 rounded">White Card</span></div>
+          <div class="text-[10px] text-stone-500 mt-1">Dark text on a white card — tips & tutorials</div>
+        </div>
+        <div onclick="pickStyle('podcast')" id="s-podcast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-extrabold text-sm text-stone-900 uppercase">Podcast <span class="text-amber-500">Bold</span></div>
+          <div class="text-[10px] text-stone-500 mt-1">Heavy caps — interviews & podcasts</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Options -->
+    <div class="space-y-2 pt-2 border-t border-brand-border text-xs">
+      <label class="flex items-center space-x-2 text-stone-600 cursor-pointer">
+        <input id="opt-emojis" type="checkbox" checked class="accent-purple-500">
+        <span>Auto-insert emojis in captions</span>
+      </label>
+    </div>
+
+    <!-- Actions -->
+    <div class="flex items-center justify-end space-x-3 pt-2 border-t border-brand-border">
+      <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-brand-border bg-brand-bg hover:bg-brand-cardH text-stone-600 text-xs font-semibold transition">Cancel</button>
+      <button onclick="startClipping()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-6 py-2.5 rounded-xl transition">
+        Generate clips
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- EXPORT PROGRESS MODAL                                                        -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="export-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-6 max-w-sm w-full space-y-4 text-center">
+    <div class="w-10 h-10 border-4 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+    <h3 id="export-modal-title" class="text-base font-bold text-stone-900">Exporting High-Resolution Clip…</h3>
+    <p id="export-modal-desc" class="text-xs text-stone-500">Burning captions · 1080×1920</p>
+    <div class="w-full bg-brand-bg rounded-full h-2 border border-brand-border overflow-hidden">
+      <div id="export-modal-bar" class="bg-brand h-2 rounded-full w-0 transition-all duration-300"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- APP SCRIPT                                                                  -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+lucide.createIcons();
+loadRequests();
+loadWatch();
+{ const savedLink = localStorage.getItem('cs-paylink'); const pl = document.getElementById('req-paylink'); if (savedLink && pl) pl.value = savedLink; }
+
+// ── State ────────────────────────────────────────────────────────────────────
+let currentPage   = 'vod';
+let chosenStyle   = 'hormozi';
+let chosenLang    = 'english';
+let activeVideoUrl = '';    // always set from API response — never hard-coded
+let generatedClips = [];
+let isLive = false;
+let liveMoments = [];
+
+// ── Navigation ───────────────────────────────────────────────────────────────
+function goToPage(page) {
+  currentPage = page;
+  document.getElementById('page-vod').classList.toggle('hidden', page !== 'vod');
+  document.getElementById('page-live').classList.toggle('hidden', page !== 'live');
+  document.getElementById('page-clips').classList.toggle('hidden', page !== 'clips');
+  document.getElementById('page-studio').classList.toggle('hidden', page !== 'studio');
+  const on = 'bg-brand text-brand-ink font-semibold';
+  const off = 'text-frame-text hover:bg-frame-2';
+  const base = 'flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full ';
+  document.getElementById('nav-vod').className = base + (page==='vod'?on:off);
+  document.getElementById('nav-live').className = base + (page==='live'?'bg-red-600 text-white font-semibold':off);
+  document.getElementById('nav-clips').className = base + (page==='clips'?on:off);
+  document.getElementById('nav-studio').className = base + (page==='studio'?on:off);
+  if (page === 'clips') renderMyClips();
+  if (page === 'studio') renderStudio();
+  lucide.createIcons();
+}
+
+// ── Local Video Upload ───────────────────────────────────────────────────────
+function handleUpload(e) {
+  showError('Use a public YouTube, Twitch, or Kick link. Local uploads need an ASR model to create a real transcript.');
+}
+
+// ── Caption Style Modal ───────────────────────────────────────────────────────
+function openCaptionModal() {
+  document.getElementById('caption-modal').classList.remove('hidden');
+  // Sync lang radio UI
+  document.querySelectorAll('input[name="cap-lang"]').forEach(r => {
+    r.addEventListener('change', () => {
+      chosenLang = r.value;
+      document.getElementById('lang-en-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='english'?'border-teal-600 bg-teal-50':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+      document.getElementById('lang-hi-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='hinglish'?'border-teal-600 bg-teal-50':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+    });
+  });
+}
+function closeModal() { document.getElementById('caption-modal').classList.add('hidden'); }
+
+function pickStyle(s, fromTemplate = false) {
+  chosenStyle = s;
+  ['hormozi','mrbeast','neon','clean','twowords','whitecard','podcast'].forEach(id => {
+    const el = document.getElementById(`s-${id}`);
+    if (el) el.className = `p-3.5 rounded-2xl cursor-pointer transition border-2 ${id===s?'border-teal-600 bg-teal-50':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
+  });
+  if (!fromTemplate) clearTemplateSelection();
+}
+
+// ── Templates (Instagram-derived, 2026-11-17) ────────────────────────────────
+// One tap sets caption style + layout + silence tightening together. The
+// minimal template also drops the hook box at export time.
+const TEMPLATES = {
+  karaoke:   { style: 'hormozi',   layout: 'full',     silence: true  },
+  twowords:  { style: 'twowords',  layout: 'full',     silence: true  },
+  podcast:   { style: 'podcast',   layout: 'full',     silence: true  },
+  whitecard: { style: 'whitecard', layout: 'full',     silence: true  },
+  gameplay:  { style: 'mrbeast',   layout: 'gameplay', silence: true  },
+  minimal:   { style: 'clean',     layout: 'full',     silence: false },
+};
+let chosenTemplate = 'karaoke';
+function paintTemplateCards() {
+  Object.keys(TEMPLATES).forEach(id => {
+    const el = document.getElementById(`tpl-${id}`);
+    if (el) el.className = `p-2.5 rounded-2xl cursor-pointer transition border-2 ${id===chosenTemplate?'border-teal-600 bg-teal-50':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
+  });
+}
+function pickTemplate(id) {
+  const cfg = TEMPLATES[id];
+  if (!cfg) return;
+  chosenTemplate = id;
+  paintTemplateCards();
+  pickStyle(cfg.style, true);
+  const t = document.getElementById('opt-template');
+  if (t) t.value = cfg.layout;
+  const s = document.getElementById('opt-silence');
+  if (s) s.checked = cfg.silence;
+}
+function clearTemplateSelection() {
+  if (chosenTemplate === 'custom') return;
+  chosenTemplate = 'custom';
+  paintTemplateCards();
+}
+
+// ── Start Clipping ────────────────────────────────────────────────────────────
+let pendingUploadFile = null;
+document.getElementById('vod-file')?.addEventListener('change', (e) => {
+  pendingUploadFile = e.target.files?.[0] || null;
+  const label = document.getElementById('vod-file-label');
+  if (label && pendingUploadFile) label.textContent = pendingUploadFile.name;
+});
+
+async function startClipping() {
+  closeModal();
+  chosenLang = document.querySelector('input[name="cap-lang"]:checked')?.value || 'english';
+  const moreLang = document.getElementById('lang-more')?.value;
+  if (moreLang) chosenLang = moreLang;
+
+  const urlInput = document.getElementById('vod-url').value.trim();
+  if (!pendingUploadFile && (!urlInput || !/^https:\/\//i.test(urlInput))) {
+    showError('Paste a public HTTPS video link, or choose a video file to upload.');
+    return;
+  }
+
+  // Show progress
+  showProgress();
+  let pct = 0;
+  const steps = [
+    { pct: 15, title: 'Step 1/3: Connecting to YouTube & extracting metadata…', desc: 'Identifying video ID, title, and duration…' },
+    { pct: 45, title: 'Step 2/3: Downloading the source video…', desc: 'Preparing a local copy for preview and export…' },
+    { pct: 80, title: 'Step 3/3: Reviewing transcript story moments…', desc: 'Checking hooks, context, reveals, and payoffs across the transcript…' }
+  ];
+  let stepIdx = 0;
+  const interval = setInterval(() => {
+    pct = Math.min(pct + 2, 94);
+    setProgress(pct);
+    if (stepIdx < steps.length && pct >= steps[stepIdx].pct) {
+      setProgressText(steps[stepIdx].title, steps[stepIdx].desc);
+      stepIdx++;
+    }
+  }, 200);
+
+  try {
+    const res = pendingUploadFile
+      ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}`, {
+          method: 'POST',
+          headers: { 'x-file-name': pendingUploadFile.name },
+          body: pendingUploadFile
+        })
+      : await fetch('/api/process-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: urlInput, captionStyle: chosenStyle, captionLang: chosenLang })
+        });
+    pendingUploadFile = null;
+    const data = await res.json();
+    clearInterval(interval);
+
+    if (!res.ok || data.error) {
+      hideProgress();
+      showError(data.error || 'Server error. Try another URL.');
+      return;
+    }
+
+    setProgress(100);
+    setProgressText(`${data.clips.length} transcript highlights from "${data.videoTitle}"`, `${data.transcriptSource || 'Transcript analyzed'} · Selected with ${data.selectionEngine || 'transcript analysis'}${data.chatInfo ? ` · Chat replay: ${data.chatInfo.totalMessages.toLocaleString()} messages · ${data.chatInfo.spikes.length} spike${data.chatInfo.spikes.length === 1 ? '' : 's'} found` : ''}`);
+    activeVideoUrl = data.videoUrl;
+    if (data.driveSource?.url) {
+      const driveStatus = document.getElementById('drive-status');
+      if (driveStatus) driveStatus.innerHTML = `Source saved to Google Drive · <a class="underline" target="_blank" rel="noopener" href="${escapeAttribute(data.driveSource.url)}">Open</a>`;
+    } else if (data.driveSourceError) {
+      const driveStatus = document.getElementById('drive-status');
+      if (driveStatus) driveStatus.textContent = `Drive source sync failed: ${data.driveSourceError}`;
+    }
+
+    setTimeout(() => {
+      hideProgress();
+      renderClips(data.clips, data.videoTitle);
+    }, 600);
+
+  } catch (err) {
+    clearInterval(interval);
+    hideProgress();
+    showError('Network error: ' + err.message);
+  }
+}
+
+// ── Render Clips Grid ─────────────────────────────────────────────────────────
+function renderClips(clips, title) {
+  generatedClips = clips;
+  document.getElementById('clips-title').textContent = title || 'Transcript Highlights';
+  document.getElementById('clips-count').textContent = `${clips.length} Clips Ready`;
+  document.getElementById('clips-section').classList.remove('hidden');
+
+  const grid = document.getElementById('clips-grid');
+  grid.innerHTML = clips.map((clip, idx) => {
+    const videoSrc = clip.videoUrl || activeVideoUrl || '';
+    const timeHash = videoSrc ? `${videoSrc}#t=${clip.startTime},${clip.endTime}` : '';
+    const captionClass = { hormozi: '', mrbeast: ' mrbeast', neon: ' neon', clean: ' clean', twowords: ' twowords', whitecard: ' whitecard', podcast: ' podcast' }[clip.captionStyle || chosenStyle] || '';
+    const capText = clip.timedCaptions?.[0] ? renderCaptionCue(clip.timedCaptions[0]) : escapeHtml(clip.captionText || '');
+    const centers = (clip.previewCenters || []).map(x => Math.max(0, Math.min(100, Number(x) || 50)));
+    const contextPreview = clip.previewMode === 'portrait context';
+    const videoMarkup = contextPreview
+      ? `<video id="vid-bg-${idx}" class="preview-backdrop" src="${timeHash}" muted loop playsinline preload="metadata" aria-hidden="true"></video><video id="vid-${idx}" class="relative z-10 w-full h-full object-contain" src="${timeHash}" loop playsinline preload="metadata"></video>`
+      : `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${timeHash}" loop playsinline preload="metadata"></video>`;
+
+    return `
+    <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4 flex flex-col hover:border-purple-500/50 transition">
+
+      <!-- Header -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-50 text-teal-800 border border-teal-200 flex items-center gap-1">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-gold"></i>STORY MOMENT
+          </span>
+          <span class="text-xs font-mono text-stone-500">${clip.duration}s Short</span>
+        </div>
+        <h3 class="text-sm font-bold text-stone-900 line-clamp-1">${escapeHtml(clip.title)}</h3>
+        <p class="text-[11px] text-stone-400 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
+        ${clip.chatSpike ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="messages-square" class="w-3.5 h-3.5"></i>CHAT SPIKE · ${clip.chatSpike.peakCount} msgs in 10s · ${clip.chatSpike.multiple}× normal</div>` : ''}
+      </div>
+
+      <!-- Viral Score (hook / pacing / engagement breakdown) -->
+      ${clip.viralScore != null ? `<div class="space-y-1.5 bg-brand-bg border border-brand-border rounded-xl p-3">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-stone-600">Viral Score</span>
+          <span class="text-sm font-bold ${clip.viralScore >= 70 ? 'text-green-700' : clip.viralScore >= 45 ? 'text-amber-600' : 'text-stone-600'}">${clip.viralScore}/100</span>
+        </div>
+        ${[['Hook', clip.scoreBreakdown?.hook], ['Pacing', clip.scoreBreakdown?.pacing], ['Engagement', clip.scoreBreakdown?.engagement]].map(([label, v]) => v == null ? '' : `<div class="flex items-center gap-2 text-[10px] text-stone-500"><span class="w-16">${label}</span><div class="flex-1 h-1.5 bg-stone-200 rounded-full overflow-hidden"><div class="h-full bg-brand rounded-full" style="width:${v}%"></div></div><span class="w-6 text-right font-mono">${v}</span></div>`).join('')}
+      </div>` : ''}
+
+      <!-- 9:16 Video Preview (100% Vertical Full Screen Shorts Format) -->
+      <div class="w-full aspect-[9/16] bg-black rounded-2xl overflow-hidden relative border-2 border-brand-border phone-shadow">
+        ${videoMarkup}
+
+        <!-- Caption overlay — inside the frame, bottom-center -->
+        <div class="caption-overlay${contextPreview ? ' context-fit' : ''}">
+          <span id="caption-${idx}" class="caption-text${captionClass}">${capText}</span>
+        </div>
+
+        <!-- Controls Bar -->
+        <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 space-y-1.5 z-30">
+          <input id="scrub-${idx}" type="range" min="${clip.startTime}" max="${clip.endTime}" value="${clip.startTime}" step="0.5"
+                 oninput="seekTo(${idx}, this.value)" class="w-full h-1.5 bg-stone-200 rounded-lg accent-purple-500 cursor-pointer">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+              <button onclick="togglePlay(${idx})" id="playbtn-${idx}" class="p-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white transition">
+                <i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>
+              </button>
+              <button onclick="toggleMute(${idx})" id="mutebtn-${idx}" class="p-1.5 rounded-lg bg-white/10 border border-white/25 hover:border-white/60 text-stone-900 transition flex items-center gap-1 text-[11px] font-semibold">
+                <i data-lucide="volume-x" class="w-3.5 h-3.5 text-stone-500"></i><span id="mutelabel-${idx}">Unmute</span>
+              </button>
+            </div>
+            <span id="timecode-${idx}" class="font-mono text-[10px] text-stone-300">${clip.startTime}s</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Export Button -->
+      <div class="space-y-2 pt-2 border-t border-brand-border">
+        ${clip.thumbnailUrl ? `<a href="${clip.thumbnailUrl}" download class="block"><img src="${clip.thumbnailUrl}" alt="AI thumbnail for this clip" class="w-full h-36 object-cover rounded-xl border border-brand-border"><span class="block text-center text-[10px] text-stone-500 mt-1">AI thumbnail — click to download</span></a>` : ''}${clip.thumbWideUrl || clip.thumbSquareUrl ? `<div class="flex gap-1.5 justify-center mt-1.5">${clip.thumbWideUrl ? `<a href="${clip.thumbWideUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-stone-500 hover:border-teal-600">Wide 16:9 thumb</a>` : ''}${clip.thumbSquareUrl ? `<a href="${clip.thumbSquareUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-stone-500 hover:border-teal-600">Square 1:1 thumb</a>` : ''}</div>` : ''}
+        <button onclick="exportClip(${idx})" id="expbtn-${idx}" class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-xs py-3 rounded-xl flex items-center justify-center space-x-1.5 active:scale-[.98] transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>Export 1080×1920 HD with Captions</span>
+        </button>
+        <button onclick="copyCaption(${idx})" class="w-full bg-brand-bg hover:bg-brand-cardH border border-brand-border text-stone-600 text-[11px] font-semibold py-2 rounded-xl flex items-center justify-center space-x-1 transition">
+          <i data-lucide="copy" class="w-3 h-3 text-teal-700"></i><span>Copy Caption + Hashtags</span>
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+
+  lucide.createIcons();
+
+  // Attach timeupdate listeners and sync real subtitles
+  clips.forEach((clip, idx) => {
+    const vid = document.getElementById(`vid-${idx}`);
+    const vidBg = document.getElementById(`vid-bg-${idx}`);
+    const capSpan = document.getElementById(`caption-${idx}`);
+    if (!vid) return;
+    vid.muted = true;
+    vid.currentTime = clip.startTime;
+    if (vidBg) { vidBg.currentTime = clip.startTime; }
+
+    vid.addEventListener('timeupdate', () => {
+      const scrub = document.getElementById(`scrub-${idx}`);
+      const tc    = document.getElementById(`timecode-${idx}`);
+      if (scrub) scrub.value = vid.currentTime;
+      if (tc)    tc.textContent = `${vid.currentTime.toFixed(1)}s`;
+      if (vidBg && Math.abs(vidBg.currentTime - vid.currentTime) > 0.3) {
+        vidBg.currentTime = vid.currentTime;
+      }
+
+      if (vid.currentTime >= clip.endTime) {
+        vid.currentTime = clip.startTime;
+        if (vidBg) vidBg.currentTime = clip.startTime;
+      }
+    });
+
+    // Per-frame caption sync (v3): 'timeupdate' only fires ~4 times a second,
+    // which made preview captions visibly trail the speaker's lips even with
+    // correct timings. Poll on animation frames while the clip is playing.
+    const syncCaptionFrame = () => {
+      if (capSpan && clip.timedCaptions && clip.timedCaptions.length && !vid.paused && !vid.ended) {
+        const offset = vid.currentTime - clip.startTime;
+        const currentCue = clip.timedCaptions.find(c => offset >= c.start && offset <= c.end);
+        const html = currentCue && currentCue.text ? renderCaptionCue(currentCue) : '';
+        if (capSpan.innerHTML !== html) capSpan.innerHTML = html;
+      }
+      requestAnimationFrame(syncCaptionFrame);
+    };
+    requestAnimationFrame(syncCaptionFrame);
+  });
+}
+
+// ── Video Controls ────────────────────────────────────────────────────────────
+function togglePlay(idx) {
+  const vid = document.getElementById(`vid-${idx}`);
+  const vidBg = document.getElementById(`vid-bg-${idx}`);
+  const btn = document.getElementById(`playbtn-${idx}`);
+  if (!vid) return;
+  if (vid.paused) {
+    vid.play();
+    if (vidBg) vidBg.play().catch(()=>{});
+    btn.innerHTML = `<i data-lucide="pause" class="w-3.5 h-3.5 fill-white"></i>`;
+  } else {
+    vid.pause();
+    if (vidBg) vidBg.pause();
+    btn.innerHTML = `<i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>`;
+  }
+  lucide.createIcons();
+}
+
+function toggleMute(idx) {
+  const vid   = document.getElementById(`vid-${idx}`);
+  const label = document.getElementById(`mutelabel-${idx}`);
+  const btn   = document.getElementById(`mutebtn-${idx}`);
+  if (!vid) return;
+  vid.muted = !vid.muted;
+  if (vid.muted) {
+    label.textContent = 'Unmute';
+    btn.className = 'p-1.5 rounded-lg bg-white/10 border border-white/25 text-stone-900 transition flex items-center gap-1 text-[11px] font-semibold';
+    btn.querySelector('i').setAttribute('data-lucide', 'volume-x');
+  } else {
+    label.textContent = 'Mute';
+    btn.className = 'p-1.5 rounded-lg bg-green-500/20 border border-green-500/50 text-green-700 transition flex items-center gap-1 text-[11px] font-bold';
+    btn.querySelector('i').setAttribute('data-lucide', 'volume-2');
+  }
+  lucide.createIcons();
+}
+
+function seekTo(idx, val) {
+  const vid = document.getElementById(`vid-${idx}`);
+  if (vid) vid.currentTime = parseFloat(val);
+}
+
+// ── Export Single Clip ────────────────────────────────────────────────────────
+async function exportClip(idx) {
+  const clip = generatedClips[idx];
+  if (!clip) return;
+
+  if (!clip.videoUrl) {
+    // Local upload — just trigger a local download of the blob
+    const a = document.createElement('a');
+    a.href = activeVideoUrl;
+    a.download = `clip-${idx+1}.mp4`;
+    a.click();
+    return;
+  }
+
+  showExportModal(`Exporting Clip ${idx+1}…`, 'Burning captions · 1080×1920 HD');
+
+  try {
+    const res = await fetch('/api/export-high-res', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        startTime: clip.startTime,
+        duration:  clip.duration,
+        videoUrl:  clip.videoUrl,
+        captionText: clip.captionText,
+        captionStyle: clip.captionStyle || chosenStyle,
+        hookTitle: chosenTemplate === 'minimal' ? '' : (clip.title || ''),
+        removeSilence: !!document.getElementById('opt-silence')?.checked,
+        template: document.getElementById('opt-template')?.value || 'full',
+        timedCaptions: clip.timedCaptions || []
+      })
+    });
+    const data = await res.json();
+    hideExportModal();
+
+    if (data.error) { alert('Export error: ' + data.error); return; }
+
+    const a = document.createElement('a');
+    a.href = data.downloadUrl;
+    a.download = data.filename;
+    a.click();
+    if (data.driveFile?.url) {
+      const status = document.getElementById('drive-status');
+      if (status) status.innerHTML = `Saved clip to Google Drive · <a class="underline" target="_blank" rel="noopener" href="${escapeAttribute(data.driveFile.url)}">Open</a>`;
+    } else if (data.driveError) {
+      const status = document.getElementById('drive-status');
+      if (status) status.textContent = `Drive sync failed: ${data.driveError}`;
+    }
+  } catch (err) {
+    hideExportModal();
+    alert('Export failed: ' + err.message);
+  }
+}
+
+// ── Batch Export ──────────────────────────────────────────────────────────────
+async function batchExport() {
+  if (!generatedClips.length) return;
+  showExportModal('Exporting All Clips…', 'Processing each clip and bundling into a ZIP…');
+  let done = 0;
+  for (const clip of generatedClips) {
+    if (!clip.videoUrl) continue;
+    await exportClip(generatedClips.indexOf(clip));
+    done++;
+    document.getElementById('export-modal-bar').style.width = `${Math.round(done/generatedClips.length*100)}%`;
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  hideExportModal();
+}
+
+function copyCaption(idx) {
+  const clip = generatedClips[idx];
+  if (!clip) return;
+  const text = `${clip.captionText}\n\n${clip.title}\n\n#shorts #reels`;
+  navigator.clipboard.writeText(text).then(() => alert('Caption copied.'));
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function escapeAttribute(value) { return escapeHtml(value); }
+function renderCaptionCue(cue) {
+  const words = String(cue?.text || '').split(/\s+/).filter(Boolean);
+  const active = Math.max(0, Math.min(words.length - 1, Number(cue?.activeIndex) || 0));
+  return words.map((word, index) => `<span class="caption-word${index === active ? ' active' : ''}">${escapeHtml(word)}</span>`).join(' ');
+}
+
+async function refreshDriveStatus() {
+  const label = document.getElementById('drive-status');
+  if (!label) return;
+  try {
+    const response = await fetch('/api/drive/status');
+    const data = await response.json();
+    label.textContent = data.connected ? 'Google Drive connected · clips sync to your Drive' : 'Google Drive is not connected';
+  } catch { label.textContent = 'Google Drive status unavailable'; }
+}
+refreshDriveStatus();
+
+// ── Progress UI ───────────────────────────────────────────────────────────────
+function showProgress() {
+  document.getElementById('progress-card').classList.remove('hidden');
+  document.getElementById('clips-section').classList.add('hidden');
+  document.getElementById('error-card').classList.add('hidden');
+  startWaitFun();
+}
+function hideProgress() {
+  document.getElementById('progress-card').classList.add('hidden');
+  stopWaitFun();
+}
+
+// ── While you wait: pro tips + Hook Judge ────────────────────────────────────
+// Processing takes a while; instead of a dead spinner the wait teaches the
+// user what makes clips work (tips from current Reels research) and lets
+// them play Hook Judge — pick the stronger opening line, learn why.
+const WAIT_TIPS = [
+  'The first 3 seconds decide the clip — that is why your hook title sits at the top.',
+  'Most people watch Reels on mute. Your captions ARE the audio.',
+  'Clips that open on the claim, not the context, hold viewers longer.',
+  'One clear idea per clip beats three points squeezed into one.',
+  'Exports are normalised to −14 LUFS — the loudness Reels expect.',
+  'Specifics stop scrolls: numbers, names and stakes beat vague promises.',
+  'Two-word captions are the fastest-reading style on Reels right now.',
+  'A payoff before the end — punchline, reversal, takeaway — earns the share.',
+];
+const HOOK_PAIRS = [
+  { a: 'My money journey', b: 'I lost ₹40,000 in a single day', win: 1, why: 'Specific numbers and real stakes stop the scroll. Vague titles get skipped.' },
+  { a: 'Some useful gym tips', b: 'Nobody at the gym tells you this', win: 1, why: 'A curiosity gap — the viewer has to stay to close it.' },
+  { a: 'Interview advice for freshers', b: 'Stop saying this in interviews', win: 1, why: 'A direct “stop” creates tension the clip then resolves.' },
+  { a: 'A great speech moment', b: 'He said one line — the whole room went silent', win: 1, why: 'Story and tension beat a plain label every time.' },
+  { a: 'How to grow your channel', b: '3 mistakes killing your channel', win: 1, why: 'A number plus a cost — viewers feel the loss and stay.' },
+  { a: 'My morning routine', b: 'I woke up at 4 AM for 30 days', win: 1, why: 'A specific challenge is a promise. A routine is not.' },
+  { a: 'Coaching tips that help', b: 'The lie every coach tells you', win: 1, why: 'A contrarian claim makes people argue — and watch.' },
+  { a: 'Watch till the end 😱', b: 'The last 5 seconds change everything', win: 1, why: 'Both tease the ending, but the specific one feels earned, not bait.' },
+];
+let waitTipTimer = null, hookTimer = null, hookRound = 0, hookScore = 0, hookLocked = false, hookDisplayWin = 1;
+function startWaitFun() {
+  stopWaitFun();
+  let tipIdx = Math.floor(Math.random() * WAIT_TIPS.length);
+  const tipEl = document.getElementById('wait-tip');
+  if (tipEl) {
+    tipEl.textContent = '💡 ' + WAIT_TIPS[tipIdx];
+    waitTipTimer = setInterval(() => {
+      tipIdx = (tipIdx + 1) % WAIT_TIPS.length;
+      tipEl.textContent = '💡 ' + WAIT_TIPS[tipIdx];
+    }, 6000);
+  }
+  hookRound = 0; hookScore = 0; hookLocked = false;
+  renderHookPair();
+}
+function stopWaitFun() {
+  if (waitTipTimer) { clearInterval(waitTipTimer); waitTipTimer = null; }
+  if (hookTimer) { clearTimeout(hookTimer); hookTimer = null; }
+}
+function renderHookPair() {
+  const pair = HOOK_PAIRS[hookRound % HOOK_PAIRS.length];
+  const a = document.getElementById('hook-a'), b = document.getElementById('hook-b');
+  const v = document.getElementById('hook-verdict'), s = document.getElementById('hook-score');
+  if (!a || !b) return;
+  // Randomise which side the stronger hook appears on, so the game stays a game.
+  hookDisplayWin = Math.random() < 0.5 ? 0 : 1;
+  const winnerText = pair.win === 0 ? pair.a : pair.b;
+  const loserText = pair.win === 0 ? pair.b : pair.a;
+  a.textContent = '“' + (hookDisplayWin === 0 ? winnerText : loserText) + '”';
+  b.textContent = '“' + (hookDisplayWin === 0 ? loserText : winnerText) + '”';
+  [a, b].forEach(btn => { btn.disabled = false; btn.className = 'text-left text-xs font-semibold text-stone-800 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-teal-600 transition'; });
+  if (v) v.textContent = '';
+  if (s) s.textContent = hookRound ? `Hook sense: ${hookScore}/${hookRound}` : '';
+  hookLocked = false;
+}
+function pickHook(choice) {
+  if (hookLocked) return;
+  hookLocked = true;
+  const pair = HOOK_PAIRS[hookRound % HOOK_PAIRS.length];
+  const a = document.getElementById('hook-a'), b = document.getElementById('hook-b');
+  const v = document.getElementById('hook-verdict'), s = document.getElementById('hook-score');
+  const right = choice === hookDisplayWin;
+  if (right) hookScore++;
+  const winBtn = hookDisplayWin === 0 ? a : b, loseBtn = hookDisplayWin === 0 ? b : a;
+  if (winBtn) winBtn.className = 'text-left text-xs font-semibold text-teal-900 bg-teal-50 border-2 border-teal-600 rounded-xl px-3 py-2.5 transition';
+  if (loseBtn) loseBtn.className = 'text-left text-xs font-semibold text-stone-400 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 transition opacity-60';
+  if (a) a.disabled = true;
+  if (b) b.disabled = true;
+  hookRound++;
+  if (v) v.innerHTML = (right ? '✅ <b>Sharp eye.</b> ' : '❌ <b>Not quite.</b> ') + pair.why;
+  if (s) s.textContent = `Hook sense: ${hookScore}/${hookRound}`;
+  hookTimer = setTimeout(renderHookPair, 3200);
+}
+function setProgress(pct) {
+  document.getElementById('prog-bar').style.width = `${pct}%`;
+  document.getElementById('prog-pct').textContent = `${Math.round(pct)}%`;
+}
+function setProgressText(title, desc) {
+  document.getElementById('prog-title').textContent = title;
+  document.getElementById('prog-desc').textContent = desc;
+}
+function showError(msg) {
+  const el = document.getElementById('error-card');
+  el.textContent = '⚠️ ' + msg;
+  el.classList.remove('hidden');
+}
+
+// ── Export Modal ──────────────────────────────────────────────────────────────
+function showExportModal(title, desc) {
+  document.getElementById('export-modal-title').textContent = title;
+  document.getElementById('export-modal-desc').textContent = desc;
+  document.getElementById('export-modal-bar').style.width = '0%';
+  document.getElementById('export-modal').classList.remove('hidden');
+  // Animate bar
+  let p = 0;
+  const id = setInterval(() => {
+    p = Math.min(p + 3, 90);
+    document.getElementById('export-modal-bar').style.width = `${p}%`;
+    if (p >= 90) clearInterval(id);
+  }, 300);
+}
+function hideExportModal() {
+  document.getElementById('export-modal-bar').style.width = '100%';
+  setTimeout(() => document.getElementById('export-modal').classList.add('hidden'), 400);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LIVE STREAM PAGE
+// ═══════════════════════════════════════════════════════════════════════════
+let liveSession = null;
+let livePollTimer = null;
+let liveSse = null;
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+function showLiveError(msg) {
+  const el = document.getElementById('live-error');
+  el.textContent = msg; el.classList.remove('hidden');
+}
+function hideLiveError() { document.getElementById('live-error').classList.add('hidden'); }
+
+async function startLive() {
+  hideLiveError();
+  const url = document.getElementById('live-url').value.trim();
+  if (!url || !/^https:\/\//i.test(url)) { showLiveError('Paste a public HTTPS live link from YouTube, Twitch, or Kick.'); return; }
+  const btn = document.getElementById('live-start-btn');
+  btn.disabled = true; btn.innerHTML = 'Starting…';
+  try {
+    const res = await fetch('/api/live/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url,
+        captionLang: document.getElementById('live-lang').value,
+        captionStyle: document.getElementById('live-style').value,
+        sensitivity: Number(document.getElementById('live-sensitivity').value),
+        clipSeconds: Number(document.getElementById('live-clip-seconds').value),
+        clipsPerHour: Number(document.getElementById('live-per-hour').value),
+        minGapMin: Number(document.getElementById('live-min-gap').value),
+        transcribePeaks: document.getElementById('live-transcribe-peaks').checked
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not start live clipping.'); return; }
+    liveSession = data.session;
+    document.getElementById('live-panel').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.add('flex');
+    setLivePill(true);
+    connectLiveSse();
+    clearInterval(livePollTimer);
+    livePollTimer = setInterval(pollLive, 5000);
+    pollLive();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  finally { btn.disabled = false; btn.innerHTML = '<i data-lucide="play" class="w-4 h-4"></i>Start Live Clipping'; lucide.createIcons(); }
+}
+
+async function stopLive() {
+  if (!liveSession) return;
+  try {
+    const res = await fetch('/api/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id }) });
+    const data = await res.json();
+    if (data.session) liveSession = data.session;
+  } catch { /* keep local state */ }
+  setLivePill(false);
+  clearInterval(livePollTimer);
+  document.getElementById('live-stop-btn').classList.add('hidden');
+}
+
+function setLivePill(recording) {
+  const pill = document.getElementById('live-pill');
+  pill.className = `ml-auto px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${recording ? 'bg-red-50 text-red-600 border-red-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`;
+  pill.innerHTML = recording ? '<span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>RECORDING (real buffer)' : 'Standby';
+}
+
+function connectLiveSse() {
+  if (liveSse) liveSse.close();
+  liveSse = new EventSource('/api/live/stream-events');
+  liveSse.addEventListener('peak_detected', () => pollLive());
+  liveSse.addEventListener('clip_ready', () => pollLive());
+  liveSse.addEventListener('clip_status', () => pollLive());
+  liveSse.addEventListener('live_status', e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (liveSession && d.sessionId === liveSession.id && d.loudness) renderLoudness([d.loudness], true);
+    } catch { /* polling fallback covers it */ }
+  });
+  liveSse.addEventListener('live_error', e => {
+    try { const d = JSON.parse(e.data); if (liveSession && d.sessionId === liveSession.id) showLiveError(d.error || 'Live recording error.'); } catch { /* ignore */ }
+  });
+}
+
+function updateLivePreview(s) {
+  const box = document.getElementById('live-preview');
+  const empty = document.getElementById('live-preview-empty');
+  if (!box) return;
+  let src = '';
+  if (s.status === 'recording' || s.status === 'ended') {
+    if (s.streamId && /youtube\.com|youtu\.be/.test(s.url || '')) src = `https://www.youtube.com/embed/${s.streamId}?rel=0`;
+    else {
+      const tw = /^https?:\/\/(?:www\.)?twitch\.tv\/([A-Za-z0-9_]+)/.exec(s.url || '');
+      if (tw) src = `https://player.twitch.tv/?channel=${tw[1]}&parent=${location.hostname}&muted=true`;
+      else {
+        const kk = /^https?:\/\/(?:www\.)?kick\.com\/([A-Za-z0-9_]+)/.exec(s.url || '');
+        if (kk) src = `https://player.kick.com/${kk[1]}`;
+      }
+    }
+  }
+  if (src) {
+    if (box.dataset.src !== src) {
+      box.dataset.src = src;
+      box.innerHTML = `<iframe src="${src}" class="w-full h-full" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen title="Live stream preview"></iframe>`;
+    }
+    if (empty) empty.classList.add('hidden');
+  } else if (empty) {
+    empty.classList.remove('hidden');
+  }
+}
+
+async function pollLive() {
+  if (!liveSession) return;
+  try {
+    const res = await fetch(`/api/live/status?sessionId=${encodeURIComponent(liveSession.id)}`);
+    const data = await res.json();
+    if (!data.session) return;
+    liveSession = data.session;
+    document.getElementById('live-title').textContent = liveSession.title || liveSession.url;
+    updateLivePreview(liveSession);
+    document.getElementById('live-elapsed').textContent = fmtClock(liveSession.elapsedSeconds);
+    if (liveSession.lastLoudness) {
+      document.getElementById('live-loudness').textContent = `${liveSession.lastLoudness.rmsDb} dB RMS · ${liveSession.lastLoudness.peakDb} dB peak @ ${fmtClock(liveSession.lastLoudness.at)}`;
+    }
+    renderLoudness(liveSession.loudnessHistory || [], false);
+    renderLiveInsight(liveSession);
+    loadRequests();
+    loadWatch();
+    renderLivePeaks(liveSession.peaks || []);
+    renderLiveClips(liveSession.clips || []);
+    if (liveSession.status !== 'recording') { setLivePill(false); clearInterval(livePollTimer); if (liveSession.error) showLiveError(liveSession.error); }
+  } catch { /* transient; next poll retries */ }
+}
+
+function renderLoudness(history, appendOne) {
+  const box = document.getElementById('live-loudness-bars');
+  // Prefer the per-second levels (PeakCut-style strip); fall back to segments.
+  const levels = (liveSession && Array.isArray(liveSession.levels) && liveSession.levels.length) ? liveSession.levels : null;
+  const items = levels ? levels.slice(-60).map(db => ({ rmsDb: db, segment: '' })) : history.slice(-40);
+  if (!items.length) return;
+  box.innerHTML = items.map(h => {
+    const pct = Math.max(4, Math.min(100, ((Number(h.rmsDb) + 60) / 60) * 100));
+    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${pct > 75 ? '#E5323F' : '#14B8A6'}"></div>`;
+  }).join('');
+}
+
+function renderLiveInsight(s) {
+  const tBox = document.getElementById('live-transcript');
+  if (tBox) {
+    const lines = s.transcriptTail || [];
+    tBox.innerHTML = lines.length
+      ? lines.map(t => `<p class="text-xs text-stone-600 leading-relaxed">${escapeHtml(t)}</p>`).join('')
+      : '<p class="text-xs text-stone-400">Speech from the stream will appear here as each 30s segment is transcribed…</p>';
+  }
+  const vBox = document.getElementById('live-verdicts');
+  if (vBox) {
+    const verdicts = (s.verdicts || []).slice().reverse();
+    vBox.innerHTML = verdicts.length
+      ? verdicts.map(v => `<p class="text-[11px] text-stone-500"><span class="font-mono text-stone-400">@ ${fmtClock(v.t)}</span> ${escapeHtml(v.result)}</p>`).join('')
+      : '<p class="text-xs text-stone-400">Every AI check — clipped or skipped, and why — shows up here.</p>';
+  }
+  const chip = document.getElementById('live-chat-chip');
+  if (chip) {
+    chip.textContent = s.chatOn ? `${s.chatTotal || 0} msgs · live` : (s.chatTotal ? `${s.chatTotal} msgs` : 'Twitch only');
+  }
+  const tr = document.getElementById('live-transcribed');
+  if (tr) tr.textContent = s.transcribedUpTo ? fmtClock(s.transcribedUpTo) : '—';
+}
+
+function renderLivePeaks(peaks) {
+  const feed = document.getElementById('live-feed');
+  if (!peaks.length) { feed.innerHTML = '<p class="text-xs text-stone-400 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>'; return; }
+  feed.innerHTML = peaks.map(m => `
+    <div class="bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-500/20 text-red-700">${m.score ? `PEAK · score ${m.score}` : 'SPIKE'}</span>
+        <span class="text-xs font-mono text-stone-500">@ ${fmtClock(m.at)} · ${escapeHtml(m.status)}</span>
+      </div>
+      <p class="text-[11px] text-stone-500">${escapeHtml(m.reason)}</p>
+      ${m.status === 'detected' ? `<button onclick="makePeakClip('${m.id}')" class="w-full bg-brand-card hover:bg-purple-600/20 text-teal-800 text-[11px] font-bold py-1.5 rounded-lg border border-purple-500/30 transition">Make clip from this peak</button>` : ''}
+    </div>`).join('');
+}
+
+function clipCardHtml(c) {
+  const drive = c.driveFile?.url ? `<a class="underline text-teal-800" target="_blank" rel="noopener" href="${escapeAttribute(c.driveFile.url)}">Open in Google Drive</a>` : (c.driveError ? `<span class="text-stone-400">Drive sync failed: ${escapeHtml(c.driveError)}</span>` : '');
+  const body = c.status === 'ready'
+    ? `<a href="${escapeAttribute(c.downloadUrl)}" download class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-[11px] py-2 rounded-lg flex items-center justify-center gap-1.5">Download 1080×1920 clip</a><div class="flex gap-1.5"><button onclick="shareClip('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Share link</button><button onclick="goToPage('studio');scheduleFor('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Schedule</button></div>${drive ? `<div class="text-[11px]">${drive}</div>` : ''}`
+    : c.status === 'failed'
+    ? `<p class="text-[11px] text-red-700">${escapeHtml(c.error || 'Clip failed.')}</p>`
+    : `<p class="text-[11px] text-stone-500">Processing — transcribing and exporting…</p>`;
+  return `<div class="bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
+    <div class="flex items-center justify-between">
+      <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-teal-800">LIVE CLIP${c.score ? ` · score ${c.score}` : ''}</span>
+      <span class="text-xs font-mono text-stone-500">@ ${fmtClock(c.startSec)} · ${c.duration}s · ${escapeHtml(c.status)}</span>
+    </div>
+    <p class="text-[11px] text-stone-500">${escapeHtml(c.reason || '')}</p>${body}</div>`;
+}
+
+function renderLiveClips(clips) {
+  const list = document.getElementById('live-clips-list');
+  if (!list) return;
+  list.innerHTML = clips.length ? clips.map(clipCardHtml).join('') : '<p class="text-xs text-stone-400 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>';
+}
+
+const escReq = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function loadWatch() {
+  try {
+    const res = await fetch('/api/live/watch');
+    const data = await res.json();
+    if (!data.success) return;
+    const box = document.getElementById('watch-list');
+    if (!box) return;
+    if (!data.watchlist.length) { box.innerHTML = '<p class="text-xs text-slate-400">No channels being watched yet.</p>'; return; }
+    box.innerHTML = data.watchlist.map(w => `
+      <div class="flex flex-wrap items-center gap-3 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+        <span class="text-xs font-mono text-slate-700 truncate max-w-md">${escReq(w.url)}</span>
+        ${w.state === 'recording'
+          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-600 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>Recording now</span>'
+          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500">Waiting for them to go live</span>'}
+        <button onclick="removeWatchChannel('${w.id}')" class="ml-auto text-slate-300 hover:text-red-500 transition" title="Stop watching"><i data-lucide="x" class="w-4 h-4 pointer-events-none"></i></button>
+      </div>`).join('');
+    lucide.createIcons();
+  } catch { /* keep last state */ }
+}
+
+async function addWatchChannel() {
+  const url = document.getElementById('watch-url').value.trim();
+  if (!url) { showLiveError('Paste a channel link to watch.'); return; }
+  try {
+    const res = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not add that channel.'); return; }
+    document.getElementById('watch-url').value = '';
+    loadWatch();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+}
+
+async function removeWatchChannel(id) {
+  await fetch('/api/live/watch/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  loadWatch();
+}
+
+async function loadRequests() {
+  try {
+    const res = await fetch('/api/live/requests');
+    const data = await res.json();
+    if (data.success) renderRequests(data);
+  } catch { /* panel just keeps its last state */ }
+}
+
+function renderRequests({ requests, earned }) {
+  const chip = document.getElementById('req-earned');
+  if (chip) chip.textContent = `Earned ₹${earned || 0}`;
+  const box = document.getElementById('req-list');
+  if (!box) return;
+  if (!requests.length) {
+    box.innerHTML = '<p class="text-xs text-slate-400">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>';
+    return;
+  }
+  const chipFor = st => st === 'waiting'
+    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700">Waiting for payment</span>'
+    : st === 'paid'
+      ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-600/10 text-teal-700">Paid — ready to clip</span>'
+      : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500">Clipped ✓</span>';
+  box.innerHTML = requests.map(r => `
+    <div class="flex flex-wrap items-center gap-3 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+      <div class="min-w-0">
+        <span class="text-xs font-semibold text-slate-800">${escReq(r.name)}</span>
+        <span class="text-xs font-mono font-semibold text-teal-700 ml-1">₹${r.amount || 0}</span>
+        ${r.message ? `<span class="block text-[11px] text-slate-500 truncate max-w-md">“${escReq(r.message)}”</span>` : ''}
+      </div>
+      <div class="ml-auto flex items-center gap-2">
+        ${chipFor(r.status)}
+        ${r.status === 'waiting' ? `<button onclick="reqMarkPaid('${r.id}')" class="text-[11px] font-semibold bg-white border border-brand-border hover:border-teal-600 hover:text-teal-700 rounded-lg px-2.5 py-1.5 transition">Mark paid</button>` : ''}
+        ${r.status === 'paid' ? `<button onclick="reqMakeClip('${r.id}', this)" class="text-[11px] font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-lg px-3 py-1.5 transition">Make the clip</button>` : ''}
+        <button onclick="reqDismiss('${r.id}')" class="text-slate-300 hover:text-red-500 transition" title="Remove request"><i data-lucide="x" class="w-4 h-4 pointer-events-none"></i></button>
+      </div>
+    </div>`).join('');
+  lucide.createIcons();
+}
+
+async function addPaidRequest() {
+  const name = document.getElementById('req-name').value.trim();
+  if (!name) { showLiveError('Add the fan’s name first.'); return; }
+  try {
+    const res = await fetch('/api/live/requests', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        amount: Number(document.getElementById('req-amount').value) || 0,
+        message: document.getElementById('req-msg').value.trim(),
+        seconds: Number(document.getElementById('req-seconds').value),
+        sessionId: liveSession?.id || null
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not add the request.'); return; }
+    document.getElementById('req-name').value = '';
+    document.getElementById('req-amount').value = '';
+    document.getElementById('req-msg').value = '';
+    loadRequests();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+}
+
+async function reqMarkPaid(id) {
+  await fetch('/api/live/requests/paid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  loadRequests();
+}
+
+async function reqDismiss(id) {
+  await fetch('/api/live/requests/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  loadRequests();
+}
+
+async function reqMakeClip(id, btn) {
+  if (!liveSession) { showLiveError('Start live clipping first — the sponsored clip is cut from the live buffer.'); return; }
+  const old = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = 'Making clip…';
+  try {
+    const res = await fetch('/api/live/requests/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not make the sponsored clip.'); return; }
+    loadRequests();
+    pollLive();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  finally { btn.disabled = false; btn.innerHTML = old; }
+}
+
+function copyReqAnnouncement() {
+  const link = document.getElementById('req-paylink').value.trim();
+  if (!link) { showLiveError('Paste your payment link first — that is where fans pay you.'); return; }
+  const text = `Want a clip with YOUR name burned into it? Pay here: ${link} — then drop your name in chat and I'll clip the moment for you.`;
+  navigator.clipboard.writeText(text).then(() => {
+    const err = document.getElementById('live-error');
+    err.classList.remove('hidden');
+    err.textContent = 'Announcement copied — paste it in your stream chat or pin it.';
+    setTimeout(hideLiveError, 3500);
+  });
+}
+
+async function makeStreamRecap(btn) {
+  if (!liveSession) { showLiveError('Start a live session first — the recap is built from this session’s clips.'); return; }
+  const old = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = 'Building recap…';
+  try {
+    const res = await fetch('/api/live/recap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id }) });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not build the recap.'); return; }
+    pollLive();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  finally { btn.disabled = false; btn.innerHTML = old; lucide.createIcons(); }
+}
+
+async function makePeakClip(peakId) {
+  if (!liveSession) return;
+  try {
+    await fetch('/api/live/clip-peak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, peakId }) });
+  } catch { /* poll will show status */ }
+  pollLive();
+}
+
+async function manualLiveClip(seconds) {
+  if (!liveSession) { showLiveError('Start live clipping first.'); return; }
+  hideLiveError();
+  try {
+    const res = await fetch('/api/live/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, seconds }) });
+    const data = await res.json();
+    if (!res.ok || data.error) showLiveError(data.error || 'Could not create that clip yet.');
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  pollLive();
+}
+
+// ── My Clips page ────────────────────────────────────────────────────────────
+// ── Studio: brand kit, share links, scheduler, workspaces ───────────────────
+let pendingScheduleFile = '';
+async function renderStudio() {
+  try {
+    const brand = await (await fetch('/api/brand')).json();
+    document.getElementById('brand-name').value = brand.name || '';
+    document.getElementById('brand-color').value = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#0d9488';
+    const prev = document.getElementById('brand-logo-preview');
+    if (brand.logoUrl) { prev.src = brand.logoUrl; prev.classList.remove('hidden'); } else prev.classList.add('hidden');
+  } catch {}
+  try {
+    const st = await (await fetch('/api/drive/status')).json();
+    document.getElementById('yt-status').textContent = st.connected ? (st.youtube ? 'YouTube posting permission: granted.' : 'YouTube posting permission: not granted yet — reconnect Google from the sidebar to add it.') : 'Google is not connected yet.';
+  } catch {}
+  await refreshExports(); await refreshSchedule(); await refreshWorkspaces(); await refreshStorage();
+}
+function fmtBytes(b) { if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB'; if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB'; if (b >= 1024) return (b / 1024).toFixed(0) + ' KB'; return b + ' B'; }
+async function refreshStorage() {
+  const box = document.getElementById('storage-stats');
+  if (!box) return;
+  try {
+    const data = await (await fetch('/api/storage')).json();
+    const s = data.stats, st = data.settings;
+    box.innerHTML = `Sources: <b>${fmtBytes(s.sources.bytes)}</b> (${s.sources.files} files) · Live buffers: <b>${fmtBytes(s.live.bytes)}</b> (${s.live.dirs} sessions) · Exports: <b>${fmtBytes(s.exports.bytes)}</b> (${s.exports.files} files) · <b>Total ${fmtBytes(s.totalBytes)}</b>` + (st.lastRun ? `<br>Last cleanup: ${new Date(st.lastRun.at).toLocaleString()} — removed ${st.lastRun.removed} files, freed ${fmtBytes(st.lastRun.freedBytes)}.` : '<br>No cleanup has run yet.');
+    document.getElementById('clean-enabled').checked = !!st.enabled;
+    document.getElementById('clean-source-hours').value = st.sourceHours;
+    document.getElementById('clean-export-days').value = st.exportDays;
+    document.getElementById('clean-export-mb').value = st.exportMaxMB;
+    document.getElementById('clean-live-hours').value = st.liveHours;
+  } catch { box.textContent = 'Could not load storage info.'; }
+}
+async function saveCleanupSettings() {
+  const body = { enabled: document.getElementById('clean-enabled').checked, sourceHours: Number(document.getElementById('clean-source-hours').value), exportDays: Number(document.getElementById('clean-export-days').value), exportMaxMB: Number(document.getElementById('clean-export-mb').value), liveHours: Number(document.getElementById('clean-live-hours').value) };
+  const data = await (await fetch('/api/storage/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  document.getElementById('storage-status').textContent = data.ok ? 'Saved.' : ('Error: ' + (data.error || 'failed'));
+  if (data.ok) refreshStorage();
+}
+async function runCleanupNow() {
+  document.getElementById('storage-status').textContent = 'Cleaning…';
+  try {
+    const data = await (await fetch('/api/storage/cleanup', { method: 'POST' })).json();
+    document.getElementById('storage-status').textContent = data.ok ? `Done — removed ${data.result.removed} files, freed ${fmtBytes(data.result.freedBytes)}.` : 'Cleanup failed.';
+  } catch { document.getElementById('storage-status').textContent = 'Cleanup failed.'; }
+  refreshStorage(); refreshExports();
+}
+async function saveBrand() {
+  const body = { name: document.getElementById('brand-name').value, color: document.getElementById('brand-color').value };
+  const file = document.getElementById('brand-logo-file').files[0];
+  if (file) body.logoDataUrl = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+  const data = await (await fetch('/api/brand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  document.getElementById('brand-status').textContent = data.ok ? 'Saved — new exports will use it.' : ('Error: ' + (data.error || 'failed'));
+  if (data.ok) renderStudio();
+}
+async function refreshExports() {
+  const box = document.getElementById('exports-list');
+  if (!box) return;
+  try {
+    const data = await (await fetch('/api/exports')).json();
+    box.innerHTML = data.files.length ? data.files.map(f => `
+      <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+        <span class="text-xs font-mono text-stone-700 truncate max-w-[260px]">${escapeHtml(f.name)}</span>
+        <span class="text-[10px] text-stone-400">${(f.size / 1048576).toFixed(1)} MB</span>
+        <span class="ml-auto flex gap-1.5">
+          <a href="/exports/${encodeURIComponent(f.name)}" download class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Download</a>
+          <button onclick="shareClip('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Share link</button>
+          <button onclick="scheduleFor('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand text-brand-ink">Schedule</button>
+        </span>
+      </div>`).join('') : '<p class="text-xs text-stone-400">No exported clips yet.</p>';
+  } catch { box.innerHTML = '<p class="text-xs text-stone-400">Could not load exports.</p>'; }
+}
+async function shareClip(filename) {
+  try {
+    const data = await (await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename }) })).json();
+    if (data.url) { try { await navigator.clipboard.writeText(data.url); } catch {} alert('Share link copied:\n' + data.url); }
+    else alert('Share failed: ' + (data.error || 'unknown error'));
+  } catch (err) { alert('Share failed: ' + err.message); }
+}
+function scheduleFor(filename) {
+  pendingScheduleFile = filename;
+  const form = document.getElementById('sched-form');
+  if (form) { form.classList.remove('hidden'); document.getElementById('sched-file-label').textContent = filename; }
+}
+async function submitSchedule() {
+  const body = { filename: pendingScheduleFile, platform: document.getElementById('sched-platform').value, at: document.getElementById('sched-at').value, title: document.getElementById('sched-title').value };
+  if (!body.filename || !body.at) { alert('Pick a clip and a date/time first.'); return; }
+  const data = await (await fetch('/api/schedule', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  if (data.ok) { document.getElementById('sched-form').classList.add('hidden'); refreshSchedule(); }
+  else alert('Schedule failed: ' + (data.error || 'unknown error'));
+}
+async function refreshSchedule() {
+  const box = document.getElementById('schedule-list');
+  if (!box) return;
+  try {
+    const data = await (await fetch('/api/schedule')).json();
+    box.innerHTML = data.items.length ? data.items.map(i => `
+      <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+        <span class="text-xs font-semibold text-stone-800">${escapeHtml(i.platform)}</span>
+        <span class="text-xs text-stone-600 truncate max-w-[220px]">${escapeHtml(i.title)}</span>
+        <span class="text-[10px] text-stone-400">${new Date(i.at).toLocaleString()}</span>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${i.status === 'posted' ? 'bg-teal-100 text-teal-800' : i.status === 'failed' ? 'bg-red-100 text-red-700' : i.status === 'manual' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">${escapeHtml(i.status)}</span>
+        ${i.result ? `<span class="text-[10px] text-stone-400 truncate max-w-[280px]">${escapeHtml(i.result)}</span>` : ''}
+        <span class="ml-auto flex gap-1.5">
+          ${i.status === 'queued' || i.status === 'failed' ? `<button onclick="postNow('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Post now</button>` : ''}
+          <button onclick="removeSchedule('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-red-400">Remove</button>
+        </span>
+      </div>`).join('') : '<p class="text-xs text-stone-400">Nothing scheduled.</p>';
+  } catch { box.innerHTML = '<p class="text-xs text-stone-400">Could not load the schedule.</p>'; }
+}
+async function postNow(id) { await fetch('/api/schedule/post-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
+async function removeSchedule(id) { await fetch('/api/schedule/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
+async function refreshWorkspaces() {
+  const box = document.getElementById('ws-list');
+  if (!box) return;
+  try {
+    const ws = await (await fetch('/api/workspaces')).json();
+    box.innerHTML = ws.list.map(w => `<button onclick="activateWorkspace('${w.id}')" class="text-[11px] font-semibold px-3 py-1.5 rounded-full border ${w.id === ws.active ? 'bg-brand text-brand-ink border-transparent' : 'border-brand-border text-stone-600'}">${escapeHtml(w.name)}${w.id === ws.active ? ' · active' : ''}</button>`).join('');
+  } catch {}
+}
+async function addWorkspace() {
+  const name = document.getElementById('ws-name').value.trim();
+  if (!name) return;
+  await fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add', name }) });
+  document.getElementById('ws-name').value = '';
+  refreshWorkspaces();
+}
+async function activateWorkspace(id) {
+  await fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'activate', id }) });
+  refreshWorkspaces();
+}
+
+async function renderMyClips() {
+  const liveBox = document.getElementById('my-live-clips');
+  const vodBox = document.getElementById('my-vod-clips');
+  if (!liveBox || !vodBox) return;
+  try {
+    const res = await fetch('/api/live/clips');
+    const data = await res.json();
+    liveBox.innerHTML = (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs text-stone-400">No live clips yet. Start a live session to create some.</p>';
+  } catch { liveBox.innerHTML = '<p class="text-xs text-stone-400">Could not load live clips.</p>'; }
+  vodBox.innerHTML = generatedClips.length ? generatedClips.map((clip, idx) => `
+    <div class="bg-brand-card border border-brand-border rounded-xl p-3 flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="text-xs font-bold text-stone-900 truncate">${escapeHtml(clip.title)}</div>
+        <div class="text-[11px] text-stone-400">${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s · framing: ${escapeHtml(clip.previewMode || '—')}</div>
+      </div>
+      <button onclick="exportClip(${idx})" class="shrink-0 bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold px-3 py-2 rounded-lg">Export 1080×1920</button>
+    </div>`).join('') : '<p class="text-xs text-stone-400">No VOD highlights yet in this session. Clip a VOD first.</p>';
+  lucide.createIcons();
+}
+</script>
+</body>
+</html>

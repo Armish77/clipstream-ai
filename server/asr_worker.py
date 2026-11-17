@@ -1,0 +1,106 @@
+"""Local timestamped speech recognition used when a source has no captions."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+
+def av_offset_seconds(video_path):
+    """Audio start_time minus video start_time, in seconds.
+
+    The audio extraction below re-bases the WAV at the audio stream's first
+    sample, so Whisper timestamps live on the audio stream's clock. When a
+    container starts its audio late (common in merged/remuxed downloads),
+    every cue would otherwise land that much EARLY on the video timeline —
+    words on screen before the lips move. Shifting by this offset puts the
+    cues back on the container/video clock.
+    """
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time", "-of", "json", video_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60,
+        )
+        streams = json.loads(out.stdout).get("streams", [])
+
+        def first(kind):
+            for s in streams:
+                if s.get("codec_type") == kind:
+                    try:
+                        return float(s.get("start_time") or 0)
+                    except (TypeError, ValueError):
+                        return 0.0
+            return 0.0
+
+        return first("audio") - first("video")
+    except Exception:
+        return 0.0
+
+
+def main():
+    video_path, caption_mode = sys.argv[1], sys.argv[2]
+    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL", "base")
+    try:
+        from faster_whisper import WhisperModel
+    except Exception as exc:
+        raise RuntimeError(
+            "Local Whisper could not load. Set CLIPSTREAM_PYTHON to a Python environment with faster-whisper installed."
+        ) from exc
+
+    with tempfile.TemporaryDirectory(prefix="clipstream-asr-") as tmp:
+        audio_path = os.path.join(tmp, "audio.wav")
+        extract = subprocess.run(
+            ["ffmpeg", "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", audio_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        if extract.returncode:
+            raise RuntimeError("FFmpeg audio extraction failed: " + extract.stderr[-1200:])
+
+        try:
+            model = WhisperModel(model_name, device="cpu", compute_type="int8")
+            loaded_model = model_name
+        except Exception as requested_error:
+            if model_name == "base":
+                raise RuntimeError("Whisper could not load its base model. Check the network connection for the first download.") from requested_error
+            try:
+                model = WhisperModel("base", device="cpu", compute_type="int8")
+                loaded_model = "base (fallback)"
+            except Exception as fallback_error:
+                raise RuntimeError("Whisper model is not cached and could not be downloaded. Connect to the internet once, or set CLIPSTREAM_ASR_MODEL to an installed model.") from fallback_error
+        task = "translate" if caption_mode == "english" else "transcribe"
+        # Any other caption_mode is a Whisper language code (es, fr, de, ja,
+        # ...): transcribe in that language. english/hinglish keep auto-detect.
+        language = None if caption_mode in ("english", "hinglish") else caption_mode
+        segments_iter, info = model.transcribe(
+            audio_path, task=task, beam_size=2, word_timestamps=True, vad_filter=True,
+            language=language,
+        )
+        segments = []
+        for segment in segments_iter:
+            words = []
+            for word in segment.words or []:
+                value = (word.word or "").strip()
+                if value:
+                    words.append({"text": value, "start": round(float(word.start), 3), "end": round(float(word.end), 3)})
+            text = (segment.text or "").strip()
+            if text:
+                segments.append({"start": round(float(segment.start), 3), "end": round(float(segment.end), 3), "text": text, "words": words})
+
+    offset = av_offset_seconds(video_path)
+    if abs(offset) > 0.05:
+        for segment in segments:
+            segment["start"] = round(segment["start"] + offset, 3)
+            segment["end"] = round(segment["end"] + offset, 3)
+            for word in segment.get("words", []):
+                word["start"] = round(word["start"] + offset, 3)
+                word["end"] = round(word["end"] + offset, 3)
+
+    print(json.dumps({"language": info.language, "model": loaded_model, "segments": segments}, ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)
