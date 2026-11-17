@@ -39,7 +39,7 @@ def av_offset_seconds(video_path):
 
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
-    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or ("small" if caption_mode == "hinglish" else "base")
+    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
     try:
         from faster_whisper import WhisperModel
     except Exception as exc:
@@ -77,11 +77,17 @@ def main():
         except Exception as requested_error:
             if model_name == "base":
                 raise RuntimeError("Whisper could not load its base model. Check the network connection for the first download.") from requested_error
+            # Degrade gracefully: large-v3 → small → base, so a failed
+            # download or an out-of-memory GPU never kills a processing run.
             try:
-                model = load_whisper("base")
-                loaded_model = "base (fallback)"
-            except Exception as fallback_error:
-                raise RuntimeError("Whisper model is not cached and could not be downloaded. Connect to the internet once, or set CLIPSTREAM_ASR_MODEL to an installed model.") from fallback_error
+                model = load_whisper("small")
+                loaded_model = "small (fallback)"
+            except Exception:
+                try:
+                    model = load_whisper("base")
+                    loaded_model = "base (fallback)"
+                except Exception as fallback_error:
+                    raise RuntimeError("Whisper model is not cached and could not be downloaded. Connect to the internet once, or set CLIPSTREAM_ASR_MODEL to an installed model.") from fallback_error
         task = "translate" if caption_mode == "english" else "transcribe"
         # Any other caption_mode is a Whisper language code (es, fr, de, ja,
         # ...): transcribe in that language. english/hinglish keep auto-detect.
