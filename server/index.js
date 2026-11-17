@@ -601,6 +601,45 @@ function devanagariToHinglish(text) {
 // A language model writes the Hinglish Indian creators actually use; the
 // syllable engine above is the offline fallback. Same key + endpoints as
 // AI clip selection. Any failure or implausible result returns null.
+// ─── English loanword restoration ────────────────────────────────────────────
+// Hinglish mode forces Whisper to Hindi, so English words the speaker said
+// arrive as Devanagari phonetics (जिम, टीम, गेम) and transliterate to JIM,
+// TEEM, GEM — spellings no Indian creator would post. This map restores the
+// common, unambiguous loanwords to their real English spelling. Words that
+// are ALSO ordinary Hindi (बस "enough", बीच "middle", मोल "price") are
+// deliberately NOT in the map — restoring those would corrupt real Hindi.
+const ENGLISH_LOANWORDS = {
+  JIM: 'GYM', TEEM: 'TEAM', SKOOL: 'SCHOOL', KOLEJ: 'COLLEGE', INGLISH: 'ENGLISH',
+  FON: 'PHONE', FOTO: 'PHOTO', KAMPYOOTAR: 'COMPUTER', INTARANET: 'INTERNET',
+  KAIMRA: 'CAMERA', KALEJ: 'COLLEGE', KAFEE: 'COFFEE', SABSAKRAIB: 'SUBSCRIBE', CHAINL: 'CHANNEL', FIS: 'OFFICE',
+  MOBAAIL: 'MOBILE', CHAARJAR: 'CHARGER', BAITAREE: 'BATTERY', KAIMARA: 'CAMERA',
+  KLAAS: 'CLASS', GLAAS: 'GLASS', STESHAN: 'STATION', OFIS: 'OFFICE',
+  MAINEJAR: 'MANAGER', DRAAIVAR: 'DRIVER', TREN: 'TRAIN', KAAR: 'CAR',
+  BAAIK: 'BIKE', SAAIKIL: 'CYCLE', HOTAL: 'HOTEL', RESTORENT: 'RESTAURANT',
+  BARGAR: 'BURGER', KOFEE: 'COFFEE', JOOS: 'JUICE', KEK: 'CAKE', MAICH: 'MATCH',
+  GEM: 'GAME', PLEYAR: 'PLAYER', SKOR: 'SCORE', LEVAL: 'LEVEL', CHAILENJ: 'CHALLENGE',
+  PABLIK: 'PUBLIC', PRAAIVET: 'PRIVATE', CHAINAL: 'CHANNEL', SABSKRAAIB: 'SUBSCRIBE',
+  LAAIK: 'LIKE', SHEYAR: 'SHARE', KAMENT: 'COMMENT', FOLO: 'FOLLOW',
+  ONLAAIN: 'ONLINE', DAAUNLOD: 'DOWNLOAD', APLOD: 'UPLOAD', PAASVARD: 'PASSWORD',
+  SKREEN: 'SCREEN', TRAIFIK: 'TRAFFIC', PIKCHAR: 'PICTURE', MOOVEE: 'MOVIE',
+  DAANS: 'DANCE', PAARTEE: 'PARTY', BARTHDE: 'BIRTHDAY', HAIPPEE: 'HAPPY',
+  SOREE: 'SORRY', PLEEZ: 'PLEASE', VEREE: 'VERY', FREND: 'FRIEND',
+  SHOPING: 'SHOPPING', MAARKET: 'MARKET', PRAAIS: 'PRICE', OFAR: 'OFFER',
+  SEL: 'SALE', BRAAND: 'BRAND', KVAALITEE: 'QUALITY', FAISHAN: 'FASHION',
+  STAAIL: 'STYLE', BYOOTEE: 'BEAUTY', HEYAR: 'HAIR', MEKAP: 'MAKEUP',
+  KREEM: 'CREAM', VOCH: 'WATCH', SMAART: 'SMART', LAIPTOP: 'LAPTOP',
+  TAIBLET: 'TABLET', CHAARJING: 'CHARGING', BAILENS: 'BALANCE', AKAAUNT: 'ACCOUNT',
+  BAINK: 'BANK', LON: 'LOAN', BIJANES: 'BUSINESS', EGJAAM: 'EXAM',
+  RIJALT: 'RESULT', STOODENT: 'STUDENT', TEECHAR: 'TEACHER', DOKTAR: 'DOCTOR',
+  PULIS: 'POLICE', AARMEE: 'ARMY', TIKAT: 'TICKET', VEEJA: 'VISA', TOOR: 'TOUR',
+  PAARK: 'PARK', GAARDAN: 'GARDEN', BILDING: 'BUILDING', KICHAN: 'KITCHEN',
+  LANCH: 'LUNCH', DINAR: 'DINNER', BRED: 'BREAD', BATAR: 'BUTTER',
+  CHEEJ: 'CHEESE', CHIKAN: 'CHICKEN', MATAN: 'MUTTON', TEEVEE: 'TV'
+};
+function restoreEnglishLoanwords(romanText) {
+  return String(romanText || '').replace(/[A-Za-z]+/g, (w) => ENGLISH_LOANWORDS[w.toUpperCase()] || w);
+}
+
 async function aiToHinglish(text) {
   const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
   if (!apiKey) return null;
@@ -684,7 +723,7 @@ async function convertSubtitleUncached(text, targetLang) {
     if (!/[\u0900-\u097F]/.test(cleaned)) return cleaned.toUpperCase();
     const ai = await aiToHinglish(cleaned);
     if (ai) return ai;
-    return devanagariToHinglish(cleaned);
+    return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
   }
   if (/[\u0900-\u097F]/.test(cleaned)) return await translateToEnglish(cleaned);
   return cleaned.toUpperCase();
@@ -1172,7 +1211,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     console.log(`No public caption track for ${actualId}; transcribing locally with faster-whisper...`);
     const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [finalVideo, captionLang], 60 * 60 * 1000);
     rawCues = asr.segments || [];
-    transcriptSource = `local Whisper (${asr.language || 'auto-detected'})`;
+    transcriptSource = `local Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto-detected'})`;
     if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
   }
   // Sync the source to Drive in the background. Awaiting a full-video upload
@@ -2017,7 +2056,7 @@ const server = http.createServer((req, res) => {
           videoUrl: `/downloads/${uploadId}.mp4`,
           rawCues,
           localPath: savedPath,
-          transcriptSource: `local Whisper (${asr.language || 'auto-detected'}) · uploaded file`,
+          transcriptSource: `local Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto-detected'}) · uploaded file`,
           driveSource: null,
           driveSourceError: null
         };

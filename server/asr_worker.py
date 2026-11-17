@@ -93,7 +93,7 @@ def main():
         # ...): transcribe in that language. english/hinglish keep auto-detect.
         language = "hi" if caption_mode == "hinglish" else (None if caption_mode == "english" else caption_mode)
         segments_iter, info = model.transcribe(
-            audio_path, task=task, beam_size=2, word_timestamps=True, vad_filter=True,
+            audio_path, task=task, beam_size=5, word_timestamps=True, vad_filter=True,
             language=language,
         )
         segments = []
