@@ -64,6 +64,16 @@ You are taking over development of **ClipStream AI**, a working local web app ow
 
 - PeakCut-style sidebar **layout**, but ClipStream's own colours: ink-slate sidebar, slate-50 content, white cards, teal brand (#0D9488 / #14B8A6). Live nav + Start Live are red by design. The owner explicitly rejected copying PeakCut's orange palette and rejects the generic neon "vibe coding" look. Keep the UI simple — he is not a developer.
 
+## Working alongside Muse (the other AI)
+
+This project is co-developed with **Muse** (Meta's assistant), who works on it from the cloud through this same GitHub repo — Muse researched and built most of what is described above, and Juned may ask either of you for changes. There is no live link between you; **the repo is the shared desk**. Protocol:
+
+1. **Pull before you touch anything.** `git pull` first, every session — Muse may have pushed since you last looked. Read the latest commit messages; they are the changelog.
+2. **One editor at a time per task.** If Juned says Muse is working on something, don't start the same thing. If a merge conflict appears, stop and tell Juned — don't force-push or rewrite history.
+3. **Push when a piece of work is done**, with a commit message that says what changed and why, in the style of the existing history. Muse reads your commits to know what you did; leave the same courtesy.
+4. **Keep this file true.** If you change architecture, add a feature, or fix a notable bug, update the relevant section of `CODEX_HANDOVER.md` in the same commit, so both AIs and Juned share one picture of the app.
+5. Your advantage is being on the PC: you can run the app, watch the UI, and use the GPU. Muse's advantage is research and the project history in its memory. Juned routes work between you — follow his routing.
+
 ## Owner's working rules (important)
 
 1. **Test before you deliver.** Run the changed code yourself (start the server, hit the endpoints, render a test export, check frames/audio) and fix what breaks *before* saying it's done. Never ship untested.
