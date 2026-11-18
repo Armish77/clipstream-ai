@@ -2668,23 +2668,8 @@ function renderLiveClips(sessionClips) {
   const list = document.getElementById('live-clips-list');
   if (!list) return;
 
-  const sessionClipMap = new Map();
-  const clipsToShow = [];
-
-  if (Array.isArray(sessionClips)) {
-    sessionClips.forEach(c => {
-      sessionClipMap.set(c.id, true);
-      clipsToShow.push(c);
-    });
-  }
-
-  if (Array.isArray(allLiveClipsCache)) {
-    allLiveClipsCache.forEach(c => {
-      if (c.status === 'ready' && !sessionClipMap.has(c.id)) {
-        clipsToShow.push(c);
-      }
-    });
-  }
+  // Strictly show clips cut from THIS live stream
+  const clipsToShow = Array.isArray(sessionClips) ? sessionClips : [];
 
   if (clipsToShow.length) {
     list.innerHTML = clipsToShow.map(clipCardHtml).join('');
@@ -2693,7 +2678,7 @@ function renderLiveClips(sessionClips) {
       <div class="col-span-full p-8 text-center bg-[#14121A] border border-white/10 rounded-2xl text-zinc-500 space-y-2">
         <i data-lucide="scissors" class="w-8 h-8 mx-auto text-zinc-600"></i>
         <p class="text-sm font-semibold text-zinc-300">No clips cut yet in this live session</p>
-        <p class="text-xs text-zinc-500 max-w-md mx-auto">Start live clipping above or click one of the manual "Clip Last" buttons to generate ready-to-export vertical clips with karaoke captions.</p>
+        <p class="text-xs text-zinc-500 max-w-md mx-auto">Moments from this live stream will appear here automatically, or click "Clip Last (30s / 45s / 60s)" above to cut a moment instantly.</p>
       </div>
     `;
   }
