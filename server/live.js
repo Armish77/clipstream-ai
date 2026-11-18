@@ -463,13 +463,11 @@ export function createLiveManager(deps) {
         await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '160k', trimmed], 300000);
 
         // Real captions only: transcribe this window with the VOD ASR worker.
-        const asr = await runPythonJson(asrWorkerPath, [trimmed, s.captionLang], 30 * 60 * 1000);
-        let cues = await makeKaraokeCues(asr.segments || [], 0, durationSec, s.captionLang);
-        if (!cues.length) {
-          throw new Error('Transcription found no speech in this window, so no captioned clip was made (no fake captions). Try a different moment.');
-        }
+        let asr = { segments: [] };
+        try { asr = await runPythonJson(asrWorkerPath, [trimmed, s.captionLang], 5 * 60 * 1000); } catch {}
+        let cues = [];
+        try { cues = await makeKaraokeCues(asr?.segments || [], 0, durationSec, s.captionLang); } catch {}
         if (sponsor) {
-          // Burned-in credit: the fan's name as an opening karaoke line.
           const line = `Clip requested by ${sponsor}`.slice(0, 64);
           const words = line.split(' ');
           const per = 2.4 / words.length;
@@ -479,14 +477,19 @@ export function createLiveManager(deps) {
         let framing;
         try { framing = await buildVerticalFilter(trimmed, 0, durationSec); }
         catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'center fallback', complex: false }; }
-        const assPath = path.join(workDir, 'captions.ass');
-        fs.writeFileSync(assPath, buildKaraokeAss(cues, framing.mode === 'portrait context'), 'utf8');
         const filename = `${clipId}.mp4`;
         const outputPath = path.join(exportsDir, filename);
-        const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
         const args = ['-y', '-i', trimmed];
-        if (framing.complex) args.push('-filter_complex', `${framing.graph};[v0]ass=filename='${escapedAss}'[vout]`, '-map', '[vout]', '-map', '0:a?');
-        else args.push('-vf', `${framing.graph},ass='${escapedAss}'`, '-map', '0:v:0', '-map', '0:a?');
+        if (cues.length > 0) {
+          const assPath = path.join(workDir, 'captions.ass');
+          fs.writeFileSync(assPath, buildKaraokeAss(cues, framing.mode === 'portrait context'), 'utf8');
+          const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+          if (framing.complex) args.push('-filter_complex', `${framing.graph};[v0]ass=filename='${escapedAss}'[vout]`, '-map', '[vout]', '-map', '0:a?');
+          else args.push('-vf', `${framing.graph},ass='${escapedAss}'`, '-map', '0:v?', '-map', '0:a?');
+        } else {
+          if (framing.complex) args.push('-filter_complex', framing.graph, '-map', '[v0]', '-map', '0:a?');
+          else args.push('-vf', framing.graph, '-map', '0:v?', '-map', '0:a?');
+        }
         args.push('-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
         await execFileP('ffmpeg', args, 600000);
         clip.framingMode = framing.mode;
@@ -578,7 +581,25 @@ export function createLiveManager(deps) {
 
   async function aiCheck(s, { windowStart, windowEnd, why, peakId = null }) {
     const cues = (s.transcript || []).filter(c => c.end > windowStart && c.start < windowEnd);
-    if (cues.length < 3) { addVerdict(s, windowEnd, `Skipped: not enough speech in the window (${why})`); return; }
+    if (cues.length < 3) {
+      const fromTrigger = /jump|clip|loudness/i.test(why);
+      if (fromTrigger || s.decideMode === 'either' || momentLoudnessOk(s, { start: windowStart, end: windowEnd })) {
+        const durationSec = s.clipSeconds || 45;
+        const startSec = Math.max(0, windowStart);
+        const reason = `Peak clip: ${why} · audio energy spike`;
+        s.lastClipMadeAt = startSec;
+        s.autoClipTimes = (s.autoClipTimes || []);
+        s.autoClipTimes.push(Date.now());
+        addVerdict(s, windowEnd, `Clipped from audio peak: ${why}`);
+        const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
+        if (peak) peak.status = 'clipping';
+        queueClip(s, { startSec, durationSec, score: 85, reason })
+          .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } });
+        return;
+      }
+      addVerdict(s, windowEnd, `Skipped: not enough speech in the window (${why})`);
+      return;
+    }
     if (windowEnd - s.lastClipMadeAt < (s.minGapMin ?? 2) * 60 && s.lastClipMadeAt > 0) {
       addVerdict(s, windowEnd, 'Skipped: too close to the last clip (min gap)');
       return;

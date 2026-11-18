@@ -2494,6 +2494,7 @@ async function pollLive() {
 
 function renderLoudness(history, appendOne) {
   const box = document.getElementById('live-loudness-bars');
+  if (!box) return;
   // Prefer the per-second levels (PeakCut-style strip); fall back to segments.
   const levels = (liveSession && Array.isArray(liveSession.levels) && liveSession.levels.length) ? liveSession.levels : null;
   const items = levels ? levels.slice(-60).map(db => ({ rmsDb: db, segment: '' })) : history.slice(-40);
@@ -2506,6 +2507,7 @@ function renderLoudness(history, appendOne) {
 
 function renderLiveInsight(s) {
   const tBox = document.getElementById('live-transcript');
+  if (!tBox) return;
   if (tBox) {
     const lines = s.transcriptTail || [];
     tBox.innerHTML = lines.length
@@ -2529,6 +2531,7 @@ function renderLiveInsight(s) {
 
 function renderLivePeaks(peaks) {
   const feed = document.getElementById('live-feed');
+  if (!feed) return;
   if (!peaks.length) { feed.innerHTML = '<p class="text-xs text-zinc-500 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>'; return; }
   feed.innerHTML = peaks.map(m => `
     <div class="bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
@@ -2867,8 +2870,14 @@ async function makePeakClip(peakId) {
 async function manualLiveClip(seconds) {
   if (!liveSession) { showLiveError('Start live clipping first.'); return; }
   hideLiveError();
+  const toast = document.getElementById('campaign-load-toast');
+  if (toast) toast.innerHTML = `<div class="flex items-center gap-2"><span class="animate-spin">⏳</span><span>Creating ${seconds}s vertical clip from stream...</span></div>`;
   try {
-    const res = await fetch('/api/live/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, seconds }) });
+    const res = await fetch('/api/live/clip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: liveSession.id, seconds })
+    });
     const data = await res.json();
     if (!res.ok || data.error) showLiveError(data.error || 'Could not create that clip yet.');
   } catch (err) { showLiveError('Network error: ' + err.message); }
