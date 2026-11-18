@@ -72,6 +72,38 @@
     .pill-active { background: #241B3A; border-color: #7C3AED; color: #C4B5FD; }
     h1, h2 { font-family: 'Sora', 'Inter', sans-serif; letter-spacing: -0.01em; }
     input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #7C3AED; }
+  
+    /* ── PeakCut Theme & Streamers Styles ────────────────────────── */
+    .livepill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #E5323F; color: #fff; font-weight: 700; font-size: 11px;
+      padding: 3px 10px; border-radius: 999px; letter-spacing: 0.04em; text-transform: uppercase;
+    }
+    .livepill i {
+      width: 6px; height: 6px; border-radius: 50%; background: #fff;
+      animation: pulseLive 1.3s infinite ease-in-out;
+    }
+    @keyframes pulseLive {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
+    .offlinepill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #1C1917; color: #A8A29E; font-weight: 600; font-size: 11px;
+      padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.08);
+    }
+    .eq {
+      display: flex; align-items: flex-end; gap: 3px; height: 42px;
+    }
+    .eq i {
+      flex: 1; background: #FF8B33; border-radius: 2px; height: 20%;
+      animation: eqBar 1.4s ease-in-out infinite alternate;
+      animation-delay: calc(var(--i) * -0.11s);
+    }
+    @keyframes eqBar {
+      to { height: var(--h); }
+    }
+
   </style>
 </head>
 <body class="bg-frame font-sans flex flex-col md:grid md:grid-cols-[240px_minmax(0,1fr)] h-screen overflow-hidden">
@@ -90,6 +122,11 @@
     <nav class="flex md:flex-col gap-1 flex-1 md:flex-none items-center md:items-stretch justify-end md:justify-start">
       <button id="nav-vod" onclick="goToPage('vod')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full bg-brand text-brand-ink font-semibold">
         <i data-lucide="video" class="w-4 h-4 shrink-0"></i><span>Clip a VOD</span>
+      </button>
+      
+      <button id="nav-streamers" onclick="goToPage('streamers')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
+        <i data-lucide="flame" class="w-4 h-4 shrink-0 text-[#FF8B33]"></i><span>Streamers</span>
+        <span class="ml-auto text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#FF8B33]/20 text-[#FF8B33] border border-[#FF8B33]/30">24/7</span>
       </button>
       <button id="nav-live" onclick="goToPage('live')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
         <i data-lucide="radio" class="w-4 h-4 shrink-0 text-red-400"></i><span>Live Clipping</span>
@@ -237,6 +274,175 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- PAGE 2: LIVE STREAM CLIPPER                                                 -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- PAGE: PEAKCUT STREAMERS SECTION (24/7 BACKGROUND CLIPPER)                  -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<main id="page-streamers" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
+
+  <!-- PeakCut Hero Banner -->
+  <div class="relative overflow-hidden rounded-3xl p-6 sm:p-8 bg-gradient-to-br from-[#1C1410] via-[#140E0B] to-[#0A0807] border border-[#FF8B33]/25 shadow-2xl">
+    <div class="relative z-10 max-w-3xl space-y-4">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FF8B33]/15 text-[#FF8B33] border border-[#FF8B33]/30 text-xs font-semibold">
+        <span class="w-2 h-2 rounded-full bg-[#FF8B33] animate-pulse"></span>
+        <span>PeakCut 24/7 Clipper</span>
+        <span class="text-zinc-600">·</span>
+        <span class="text-zinc-300">Live Stream Monitor</span>
+      </div>
+      <h1 class="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white leading-tight">
+        Your streamer goes live. <span class="text-[#FF8B33]">ClipStream clips it while you sleep.</span>
+      </h1>
+      <p class="text-sm sm:text-base text-[#B9A597] leading-relaxed max-w-2xl">
+        Add your streamer once and never paste a link again. Whenever they go live, day or night, ClipStream starts recording by itself, checks the stream every minute for clip-worthy moments, and has captioned vertical clips waiting for you when you wake up. 24/7.
+      </p>
+
+      <!-- PeakCut Add Streamer Bar -->
+      <div class="pt-2">
+        <div class="flex flex-col sm:flex-row items-stretch gap-2 bg-[#251A14]/90 border border-[#FF8B33]/30 p-2 rounded-2xl shadow-inner backdrop-blur-sm">
+          <input id="peak-streamer-name" type="text" placeholder="Streamer Name (e.g. CarryMinati, Shroud)" class="sm:w-56 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#FF8B33] transition">
+          <input id="peak-streamer-url" type="text" onkeydown="if(event.key==='Enter')addPeakStreamer()" placeholder="YouTube / Twitch / Kick link (e.g. youtube.com/@CarryMinati, twitch.tv/shroud)" class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-[#FF8B33] transition">
+          <button onclick="addPeakStreamer()" class="bg-[#FF8B33] hover:bg-[#FF9A4C] text-[#2A1A12] font-bold text-sm px-6 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shrink-0">
+            <span>+ Add Streamer</span>
+            <i data-lucide="arrow-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 mt-2 px-1 text-[11px] text-[#A99A91]">
+          <span class="flex items-center gap-1.5"><i data-lucide="shield-check" class="w-3.5 h-3.5 text-[#FF8B33]"></i>Auto-detects live status every minute. Supports YouTube channels, Twitch streams, and Kick.</span>
+          <button onclick="goToPage('live')" class="text-[#FF8B33] hover:underline font-semibold flex items-center gap-1">Go to Live Session Room <i data-lucide="chevron-right" class="w-3 h-3"></i></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PeakCut Bento: Two Judges + EQ + Full-Frame Vertical -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <!-- Card 1: Dual Judges -->
+    <div class="bg-[#1C1613] border border-white/5 rounded-2xl p-5 flex flex-col justify-between space-y-4 hover:border-[#FF8B33]/25 transition">
+      <div>
+        <div class="flex items-center gap-2 text-[#FF8B33] text-xs font-semibold uppercase tracking-wider mb-1">
+          <i data-lucide="scale" class="w-4 h-4"></i>
+          <span>Dual-Judge System</span>
+        </div>
+        <h3 class="text-base font-bold text-white">Scored by two separate judges</h3>
+        <p class="text-xs text-[#A99A91] mt-1 leading-relaxed">
+          One AI reads only what was said (Gemini/Whisper). Another sees only how loud the streamer got and how busy chat was. A clip is cut when both agree.
+        </p>
+      </div>
+      <div class="bg-black/40 border border-white/5 rounded-xl p-3 space-y-2 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="text-zinc-400 flex items-center gap-1.5"><i data-lucide="mic" class="w-3.5 h-3.5 text-amber-400"></i>Words Judge</span>
+          <span class="font-mono text-emerald-400 font-semibold">Gemini AI</span>
+        </div>
+        <div class="flex items-center justify-between border-t border-white/5 pt-2">
+          <span class="text-zinc-400 flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-rose-400"></i>Reaction Judge</span>
+          <span class="font-mono text-emerald-400 font-semibold">Audio Decibels + Chat</span>
+        </div>
+        <div class="flex items-center justify-between border-t border-white/5 pt-2 text-[#FF8B33] font-semibold">
+          <span>Clip condition</span>
+          <span>When both agree</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 2: Live EQ Audio Waveform -->
+    <div class="bg-[#1C1613] border border-white/5 rounded-2xl p-5 flex flex-col justify-between space-y-4 hover:border-[#FF8B33]/25 transition">
+      <div>
+        <div class="flex items-center gap-2 text-red-400 text-xs font-semibold uppercase tracking-wider mb-1">
+          <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+          <span>Live Audio Frequency</span>
+        </div>
+        <h3 class="text-base font-bold text-white">Clips while they are still live</h3>
+        <p class="text-xs text-[#A99A91] mt-1 leading-relaxed">
+          Add a streamer's channel and ClipStream records automatically when they go live. Checks every minute and has clips ready before the stream ends.
+        </p>
+      </div>
+      <div class="bg-black/40 border border-white/5 rounded-xl p-3 flex flex-col justify-between gap-2">
+        <div class="flex items-center justify-between text-[11px] text-zinc-400">
+          <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>Rolling Buffer</span>
+          <span class="font-mono text-zinc-300">20 min kept</span>
+        </div>
+        <div class="eq">
+          <i style="--i:0;--h:30%"></i><i style="--i:1;--h:67%"></i><i style="--i:2;--h:34%"></i><i style="--i:3;--h:71%"></i><i style="--i:4;--h:38%"></i><i style="--i:5;--h:75%"></i><i style="--i:6;--h:42%"></i><i style="--i:7;--h:79%"></i><i style="--i:8;--h:46%"></i><i style="--i:9;--h:83%"></i><i style="--i:10;--h:50%"></i><i style="--i:11;--h:87%"></i><i style="--i:12;--h:54%"></i><i style="--i:13;--h:91%"></i><i style="--i:14;--h:58%"></i><i style="--i:15;--h:95%"></i><i style="--i:16;--h:62%"></i><i style="--i:17;--h:99%"></i><i style="--i:18;--h:66%"></i><i style="--i:19;--h:33%"></i><i style="--i:20;--h:70%"></i><i style="--i:21;--h:37%"></i><i style="--i:22;--h:74%"></i><i style="--i:23;--h:41%"></i>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 3: 100% 9:16 Full-Frame & Captions -->
+    <div class="bg-[#1C1613] border border-white/5 rounded-2xl p-5 flex flex-col justify-between space-y-4 hover:border-[#FF8B33]/25 transition">
+      <div>
+        <div class="flex items-center gap-2 text-violet-400 text-xs font-semibold uppercase tracking-wider mb-1">
+          <i data-lucide="crop" class="w-4 h-4"></i>
+          <span>Vertical Shorts & Reels</span>
+        </div>
+        <h3 class="text-base font-bold text-white">Captions styled once</h3>
+        <p class="text-xs text-[#A99A91] mt-1 leading-relaxed">
+          100% full-frame 9:16 vertical crop with face tracking. Word-by-word karaoke captions in Roman Hinglish burned into every clip.
+        </p>
+      </div>
+      <div class="bg-black/40 border border-white/5 rounded-xl p-3 space-y-2 text-xs">
+        <div class="flex items-center justify-between text-zinc-300">
+          <span>Crop Format</span>
+          <span class="font-mono text-violet-400 font-semibold">9:16 Full-Frame (No blur)</span>
+        </div>
+        <div class="flex items-center justify-between border-t border-white/5 pt-2 text-zinc-300">
+          <span>Subtitles</span>
+          <span class="font-mono text-amber-400 font-semibold">Roman Hinglish</span>
+        </div>
+        <div class="flex items-center justify-between border-t border-white/5 pt-2 text-zinc-300">
+          <span>Cloud Sync</span>
+          <span class="font-mono text-emerald-400 font-semibold">Google Drive</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Streamers Directory Grid -->
+  <div class="space-y-4">
+    <div class="flex items-center justify-between px-1">
+      <div>
+        <h2 class="text-lg font-bold text-zinc-50 flex items-center gap-2">
+          <span>Monitored Streamers</span>
+          <span id="peak-streamers-count" class="px-2 py-0.5 rounded-full text-xs font-bold bg-[#FF8B33]/20 text-[#FF8B33]">0</span>
+        </h2>
+        <p class="text-xs text-zinc-400 mt-0.5">Streamers saved below are checked 24/7. When live, auto-record starts clipping immediately.</p>
+      </div>
+      <button onclick="loadCreators()" class="text-xs font-semibold text-[#FF8B33] hover:underline flex items-center gap-1.5">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>Refresh Status</span>
+      </button>
+    </div>
+
+    <div id="peak-streamers-cards" class="grid grid-cols-1 gap-4">
+      <!-- Injected dynamically via renderPeakStreamers() -->
+      <div class="p-8 text-center bg-[#1A1614] border border-white/5 rounded-2xl text-zinc-500 space-y-2">
+        <i data-lucide="users" class="w-8 h-8 mx-auto text-zinc-600"></i>
+        <p class="text-sm font-semibold text-zinc-300">No streamers added yet.</p>
+        <p class="text-xs text-zinc-500 max-w-md mx-auto">Add a streamer above (YouTube, Twitch, or Kick) to let ClipStream watch them 24/7 and auto-clip highlights while they stream.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recent Live Clips captured from streamers -->
+  <div class="space-y-4 pt-4 border-t border-white/5">
+    <div class="flex items-center justify-between px-1">
+      <div>
+        <h2 class="text-lg font-bold text-zinc-50 flex items-center gap-2">
+          <span>Stream Highlights &amp; Clips</span>
+        </h2>
+        <p class="text-xs text-zinc-400 mt-0.5">Vertical 9:16 clips automatically generated from your streamers.</p>
+      </div>
+      <button onclick="goToPage('clips')" class="text-xs font-semibold text-zinc-400 hover:text-zinc-200 flex items-center gap-1">
+        <span>View all in My Clips</span>
+        <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+      </button>
+    </div>
+    <div id="peak-streamers-recent-clips" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+      <!-- Live clips populated here -->
+    </div>
+  </div>
+
+</main>
+
 <main id="page-live" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
 
   <!-- Live section: light studio layout -->
@@ -258,7 +464,34 @@
         <i data-lucide="play" class="w-4 h-4"></i>Start Live Clipping
       </button>
     </div>
-    <div id="live-error" class="hidden bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-700 font-medium"></div>
+    
+    <!-- Top banner linking to Streamers hub -->
+    <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-gradient-to-r from-[#1F1713] to-[#15100D] border border-[#FF8B33]/30 text-xs text-[#E5D7CE]">
+      <div class="flex items-center gap-2.5">
+        <span class="w-2 h-2 rounded-full bg-[#FF8B33] animate-pulse shrink-0"></span>
+        <span><b>24/7 Background Clipper:</b> Add your streamers once in the Streamers section and ClipStream auto-clips them whenever they go live.</span>
+      </div>
+      <button onclick="goToPage('streamers')" class="bg-[#FF8B33] hover:bg-[#FF9A4C] text-[#2A1A12] font-bold text-xs px-3.5 py-1.5 rounded-lg shrink-0 transition flex items-center gap-1 shadow-sm">
+        <i data-lucide="flame" class="w-3.5 h-3.5"></i>
+        <span>Open Streamers</span>
+      </button>
+    </div>
+
+    <!-- Error container -->
+    <div id="live-error" class="hidden bg-[#241315] border border-red-500/40 rounded-2xl p-4 text-xs text-red-200 font-medium shadow-lg space-y-2">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2 text-red-400 font-bold">
+          <i data-lucide="alert-circle" class="w-4 h-4 shrink-0"></i>
+          <span id="live-error-title">Stream Resolution Notice</span>
+        </div>
+        <button onclick="hideLiveError()" class="text-zinc-400 hover:text-white transition p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <p id="live-error-text" class="text-zinc-300 leading-relaxed"></p>
+      <div id="live-error-tip" class="hidden p-2.5 bg-black/40 border border-white/5 rounded-xl text-[11px] text-[#A99A91] space-y-1">
+        <div class="font-semibold text-white flex items-center gap-1.5"><i data-lucide="lightbulb" class="w-3.5 h-3.5 text-[#FF8B33]"></i>Tip for seamless live clipping:</div>
+        <p>Twitch and Kick streams record instantly with zero bot walls. Try pasting a Twitch stream (e.g. <span class="font-mono text-zinc-300">twitch.tv/eslcs</span>) or Kick stream.</p>
+      </div>
+    </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.9fr)_minmax(240px,1fr)] gap-5 items-start">
       <div class="relative w-full aspect-video bg-zinc-800 border border-zinc-800 rounded-2xl overflow-hidden">
@@ -2116,6 +2349,7 @@ async function saveCreatorSettings(id) {
   if (data) loadCreators();
 }
 async function recordCreatorNow(id) {
+  goToPage('live');
   hideLiveError();
   const data = await creatorPost('/api/live/creators/record', { id });
   if (!data) return;

@@ -1249,7 +1249,55 @@ export function createLiveManager(deps) {
   }
   async function channelIsLive(url) {
     try {
-      const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', url], 45000);
+      // 1. Ultra-fast direct HTTP probe (no bot-wall, zero delay)
+      const u = String(url || '').toLowerCase();
+      if (u.includes('youtube.com') || u.includes('youtu.be')) {
+        let liveUrl = url;
+        if (!liveUrl.includes('/live') && !liveUrl.includes('watch?v=')) {
+          liveUrl = liveUrl.replace(/\/+$/, '') + '/live';
+        }
+        try {
+          const res = await fetch(liveUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+            redirect: 'follow',
+            signal: AbortSignal.timeout(8000)
+          });
+          const html = await res.text();
+          const isLive = html.includes('"isLive":true') || (res.url.includes('/watch?v=') && !html.includes('LIVE_STREAM_OFFLINE') && !html.includes('"isUpcoming":true'));
+          channelState.set(url, { live: isLive, checkedAt: Date.now() });
+          return isLive;
+        } catch { /* fallback */ }
+      } else if (u.includes('twitch.tv')) {
+        try {
+          const res = await fetch(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+            signal: AbortSignal.timeout(8000)
+          });
+          const html = await res.text();
+          const isLive = html.includes('"isLiveBroadcast":true') || html.includes('"status":"live"');
+          channelState.set(url, { live: isLive, checkedAt: Date.now() });
+          return isLive;
+        } catch { /* fallback */ }
+      } else if (u.includes('kick.com')) {
+        try {
+          const slug = u.split('kick.com/')[1]?.split('/')[0]?.split('?')[0];
+          if (slug) {
+            const res = await fetch(`https://kick.com/api/v2/channels/${slug}`, {
+              headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+              signal: AbortSignal.timeout(8000)
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const isLive = !!data.livestream;
+              channelState.set(url, { live: isLive, checkedAt: Date.now() });
+              return isLive;
+            }
+          }
+        } catch { /* fallback */ }
+      }
+
+      // 2. yt-dlp fallback
+      const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', url], 30000);
       const live = /^true$/i.test(out.trim());
       channelState.set(url, { live, checkedAt: Date.now() });
       return live;
