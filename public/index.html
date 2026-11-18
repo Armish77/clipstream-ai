@@ -2273,8 +2273,12 @@ function showLiveError(msg) {
   const txt = document.getElementById('live-error-text');
   const tip = document.getElementById('live-error-tip');
   if (el) el.classList.remove('hidden');
-  if (txt) txt.textContent = msg;
-  else if (el) el.textContent = msg;
+  if (/bot wall|Sign in to confirm/i.test(msg)) {
+    if (txt) txt.innerHTML = '<span class="font-bold text-red-300">YouTube Bot-Wall Active:</span> YouTube blocked access because it requires your logged-in browser session cookies for live streams. Export your Chrome cookies to <span class="font-mono text-amber-300 bg-black/40 px-1 py-0.5 rounded">data/cookies.txt</span> to bypass it permanently, or switch to any Twitch / Kick stream (which never have bot walls).';
+  } else {
+    if (txt) txt.textContent = msg;
+    else if (el) el.textContent = msg;
+  }
   if (tip && (/cookie/i.test(msg) || /bot wall/i.test(msg) || /youtube/i.test(msg))) tip.classList.remove('hidden');
 }
 function hideLiveError() {
