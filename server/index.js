@@ -117,7 +117,7 @@ const SCHEDULE_FILE = path.join(DATA_DIR, 'schedule.json');
 const WORKSPACES_FILE = path.join(DATA_DIR, 'workspaces.json');
 function readJsonFile(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
 function writeJsonFile(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 2)); }
-function loadBrand() { return readJsonFile(BRAND_FILE, { name: '', color: '#0D9488', logo: false }); }
+function loadBrand() { return readJsonFile(BRAND_FILE, { name: '', color: '#7C3AED', logo: false }); }
 function hexToAssColor(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
   if (!m) return '&H00FFFFFF&';
@@ -899,7 +899,25 @@ function cropPathExpression(points, cropWidth, sourceWidth, duration) {
 // result instead of analysing a second time. Key: path|start|duration.
 const framingCache = new Map();
 
-async function buildVerticalFilter(videoPath, start, duration) {
+async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
+  // Center Lock never needs face analysis: probe the dimensions directly, so
+  // this framing still works when the face worker is unavailable (screen
+  // recordings and gameplay have no faces to track anyway).
+  if (framingStyle === 'center') {
+    const dims = await new Promise((resolve) => {
+      execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', videoPath], { timeout: 30000, windowsHide: true }, (e, o) => {
+        const [w, hh] = String(o || '').trim().split(',').map(Number);
+        resolve(w > 0 && hh > 0 ? { width: w, height: hh } : null);
+      });
+    });
+    if (dims) {
+      const cropWidth = Math.max(2, Math.floor((dims.height * 9 / 16) / 2) * 2);
+      if (dims.width < dims.height * 0.60 || dims.width <= cropWidth) {
+        return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'portrait fill', complex: false };
+      }
+      return { graph: `crop=w=${cropWidth}:h=${dims.height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center lock', complex: false, previewCenters: [50] };
+    }
+  }
   const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 180000);
   const width = Number(analysis.width), height = Number(analysis.height);
   if (!width || !height) throw new Error('Video dimensions could not be read for reframing.');
@@ -909,6 +927,11 @@ async function buildVerticalFilter(videoPath, start, duration) {
   const cropWidth = Math.max(2, Math.floor((height * 9 / 16) / 2) * 2);
   if (width <= cropWidth) {
     return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'portrait fill', complex: false };
+  }
+  // Center Lock: a fixed centre crop, no tracking at all — the right choice
+  // for screen recordings, gameplay and anything without a clear speaker.
+  if (framingStyle === 'center') {
+    return { graph: `crop=w=${cropWidth}:h=${height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center lock', complex: false, previewCenters: [50] };
   }
   const samples = analysis.samples || [];
   // The old 'portrait context' blurred-band mode for wide group shots was
@@ -923,10 +946,25 @@ async function buildVerticalFilter(videoPath, start, duration) {
       singlePoints.push({ t: sample.t, cx });
     }
   }
+  // Smooth Follow: average the face path over a 5-sample window and cap how
+  // far the crop may travel between samples, so the frame glides instead of
+  // stepping with every head movement.
+  if (framingStyle === 'smooth' && singlePoints.length >= 2) {
+    const averaged = singlePoints.map((p, i, all) => {
+      const win = all.slice(Math.max(0, i - 2), Math.min(all.length, i + 3));
+      return { t: p.t, cx: win.reduce((s, x) => s + x.cx, 0) / win.length };
+    });
+    const maxStep = width * 0.03;
+    for (let i = 1; i < averaged.length; i++) {
+      const d = averaged[i].cx - averaged[i - 1].cx;
+      if (Math.abs(d) > maxStep) averaged[i].cx = averaged[i - 1].cx + Math.sign(d) * maxStep;
+    }
+    singlePoints.splice(0, singlePoints.length, ...averaged);
+  }
   if (singlePoints.length >= 2) {
     const expr = cropPathExpression(singlePoints, cropWidth, width, duration);
     const centers = singlePoints.map(p => p.cx).sort((a, b) => a - b);
-    return { graph: `crop=w=${cropWidth}:h=${height}:x='${expr}':y=0,scale=1080:1920:flags=lanczos`, mode: 'face tracking', complex: false, previewCenters: [centers[Math.floor(centers.length / 2)] / width * 100] };
+    return { graph: `crop=w=${cropWidth}:h=${height}:x='${expr}':y=0,scale=1080:1920:flags=lanczos`, mode: framingStyle === 'smooth' ? 'smooth follow' : 'face tracking', complex: false, previewCenters: [centers[Math.floor(centers.length / 2)] / width * 100] };
   }
   return { graph: `crop=w=${cropWidth}:h=${height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center fallback', complex: false };
 }
@@ -1432,8 +1470,42 @@ async function applyReaction(exportPath, reactionFile) {
   fs.renameSync(tmpOut, exportPath);
 }
 
+// ─── Copyright-free music beds ──────────────────────────────────────────────
+// The beds are synthesised note-by-note with ffmpeg's aevalsrc — no audio
+// files, no samples, nothing licensed: the music is generated by the app
+// itself at export time, so clips using it carry no copyright-claim risk.
+const MUSIC_BEDS = {
+  chill:     { L: 4, envPow: 1.5, pulse: false, chords: [[220.00, 261.63, 329.63], [174.61, 220.00, 261.63], [130.81, 196.00, 261.63], [196.00, 246.94, 293.66]] },
+  upbeat:    { L: 2, envPow: 1.0, pulse: true,  chords: [[261.63, 329.63, 392.00], [196.00, 246.94, 293.66], [220.00, 261.63, 329.63], [174.61, 220.00, 261.63]] },
+  cinematic: { L: 6, envPow: 2.0, pulse: false, chords: [[146.83, 220.00, 293.66], [116.54, 174.61, 233.08], [174.61, 220.00, 261.63], [130.81, 196.00, 261.63]] },
+};
+function musicBedExpression(style) {
+  const bed = MUSIC_BEDS[style];
+  const total = bed.L * bed.chords.length;
+  const tone = (freqs) => freqs.map((f, j) => `${[1, 0.6, 0.45][j]}*sin(2*PI*${f}*t)`).join('+') + `+0.5*sin(2*PI*${(freqs[0] / 2).toFixed(2)}*t)`;
+  let expr = tone(bed.chords[bed.chords.length - 1]);
+  for (let i = bed.chords.length - 2; i >= 0; i--) {
+    expr = `if(lt(mod(t,${total}),${(i + 1) * bed.L}),${tone(bed.chords[i])},${expr})`;
+  }
+  let full = `0.16*(${expr})*pow(sin(PI*mod(t,${bed.L})/${bed.L}),${bed.envPow})`;
+  if (bed.pulse) full = `(${full})*(0.65+0.35*sin(2*PI*2*t))`;
+  return full;
+}
+async function applyMusicBed(exportPath, style) {
+  const dur = await probeDurationSeconds(exportPath);
+  if (!dur || dur < 2) throw new Error('export too short for a music bed');
+  const expr = musicBedExpression(style);
+  const tmpPath = exportPath.replace(/\.mp4$/, '-music.mp4');
+  const fadeOutStart = Math.max(0.5, dur - 1.5).toFixed(2);
+  const args = ['-y', '-i', exportPath, '-f', 'lavfi', '-i', `aevalsrc='${expr}':s=44100`,
+    '-filter_complex', `[1:a]afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOutStart}:d=1.5,pan=stereo|c0=c0|c1=c0[bed];[0:a][bed]amix=inputs=2:duration=first:weights=1 0.40:normalize=0,alimiter=limit=0.94[aout]`,
+    '-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', dur.toFixed(3), '-movflags', '+faststart', tmpPath];
+  await new Promise((resolve, reject) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? reject(new Error('music mix ffmpeg failed')) : resolve()));
+  fs.renameSync(tmpPath, exportPath);
+}
+
 // ─── Generate Smart Vertical Clips ───────────────────────────────────────────
-async function generateSmartClips(videoInfo, captionLang, captionStyle) {
+async function generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle = 'face') {
   const duration = videoInfo.duration || 300;
   const moments = await analyzeWithAI(duration, videoInfo.rawCues || [], videoInfo.localPath);
 
@@ -1527,8 +1599,9 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle) {
     const { clip, index, sTime, clipDur, cuesInSegment, primaryLine } = job;
     let framing = null;
     try {
-      framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur);
-      framingCache.set(`${videoInfo.localPath}|${sTime}|${clipDur}`, framing);
+      framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, framingStyle);
+      framingCache.set(`${videoInfo.localPath}|${sTime}|${clipDur}|${framingStyle}`, framing);
+      clip.framingStyle = framingStyle;
       clip.previewMode = framing.mode;
       clip.previewCenters = framing.previewCenters || [];
     } catch (frameError) {
@@ -1973,6 +2046,7 @@ const server = http.createServer((req, res) => {
         const inputUrl = (payload.url || '').trim();
         const captionLang = payload.captionLang || 'hinglish';
         const captionStyle = payload.captionStyle || 'hormozi';
+        const framingStyle = ['face', 'smooth', 'center'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
 
         if (!inputUrl) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1988,7 +2062,7 @@ const server = http.createServer((req, res) => {
           return;
         }
 
-        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle);
+        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
@@ -2020,6 +2094,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/process-upload' && req.method === 'POST') {
     const captionLang = url.searchParams.get('captionLang') || 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
+    const framingStyle = ['face', 'smooth', 'center'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
     const uploadId = `upload-${Date.now()}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
@@ -2063,7 +2138,7 @@ const server = http.createServer((req, res) => {
         driveUpload(savedPath)
           .then(file => console.log(`Google Drive source sync complete: ${file?.name || savedPath}`))
           .catch(err => console.warn('Google Drive source sync:', err.message));
-        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle);
+        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           success: true,
@@ -2157,10 +2232,11 @@ const server = http.createServer((req, res) => {
         const escapedAssPath = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
         // Reuse the framing analysed during processing when available, so
         // the export crop is exactly the crop the preview showed.
-        let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}`);
+        const framingStyle = ['face', 'smooth', 'center'].includes(p.framingStyle) ? p.framingStyle : 'face';
+        let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`) || framingCache.get(`${inputVideo}|${startTime}|${duration}`);
         if (!framing) {
           try {
-            framing = await buildVerticalFilter(inputVideo, startTime, duration);
+            framing = await buildVerticalFilter(inputVideo, startTime, duration, framingStyle);
           } catch (frameError) {
             console.warn('Face analysis unavailable; using a centered crop:', frameError.message);
             framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'center fallback', complex: false };
@@ -2174,7 +2250,7 @@ const server = http.createServer((req, res) => {
         const brand = loadBrand();
         const hookColor = hexToAssColor(brand.color);
         const logoPath = brand.logo && fs.existsSync(BRAND_LOGO_PATH) ? BRAND_LOGO_PATH : null;
-        const template = p.template === 'gameplay' ? 'gameplay' : 'full';
+        const template = p.template === 'gameplay' ? 'gameplay' : p.template === 'blur' ? 'blur' : 'full';
         // Sticker (reel-style editor extra): the browser renders the chosen
         // emoji to a PNG with its own colour emoji font and sends it as a
         // data URL — that guarantees the exact colour emoji on any OS,
@@ -2208,7 +2284,7 @@ const server = http.createServer((req, res) => {
         }
         const captionsForAss = silencePlan ? silencePlan.captions : timedCaptions;
         // Put context-fit captions over the lower edge of the full-frame panel.
-        fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || 'hormozi', p.hookTitle || '', hookColor), 'utf8');
+        fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template !== 'full', p.captionStyle || 'hormozi', p.hookTitle || '', hookColor), 'utf8');
         const ffmpegArgs = ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo];
         // The filler loops forever, so bound it on input AND output: unbound,
         // the vstack framesync kept generating frames past the clip window
@@ -2246,6 +2322,15 @@ const server = http.createServer((req, res) => {
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
+        } else if (template === 'blur') {
+          // Blur fill: the whole source frame stays visible (fit to width),
+          // centred over a blurred, slightly darkened copy of itself blown up
+          // to fill 9:16 — nothing is cropped away. Opt-in layout; the
+          // default stays the full-frame speaker crop.
+          let chain = `[0:v]split=2[bg0][fg0];[bg0]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=46,eq=brightness=-0.12[bgB];[fg0]scale=1080:1920:force_original_aspect_ratio=decrease[fgS];[bgB][fgS]overlay=(W-w)/2:(H-h)/2[vbase];[vbase]ass='${escapedAssPath}'[vpre]`;
+          chain += stickerStep;
+          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
         } else if (framing.complex) {
           let chain = `${framing.graph};[v0]ass=filename='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
@@ -2278,10 +2363,16 @@ const server = http.createServer((req, res) => {
             try { await applyReaction(outputPath, reactionFile); reactionApplied = true; }
             catch (e) { console.warn('Reaction overlay failed; export kept without it:', e.message); }
           }
+          let musicApplied = false;
+          const musicStyle = ['chill', 'upbeat', 'cinematic'].includes(p.music) ? p.music : null;
+          if (musicStyle) {
+            try { await applyMusicBed(outputPath, musicStyle); musicApplied = true; }
+            catch (e) { console.warn('Music bed failed; export kept without it:', e.message); }
+          }
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); } catch (e) { driveError = e.message; console.warn('Drive clip sync:', e.message); }
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, reactionApplied }));
+          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, reactionApplied, musicApplied }));
         });
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });

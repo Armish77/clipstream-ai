@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ClipStream AI — Video Clipper</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -13,21 +13,22 @@
         extend: {
           colors: {
             brand: {
-              DEFAULT: '#0D9488', 500: '#14B8A6', 600: '#0D9488',
-              press: '#0F766E', ink: '#FFFFFF', soft: '#F0FDFA',
-              line: '#99F6E4', deep: '#115E59',
-              neon: '#0F766E', gold: '#D97706',
-              bg: '#F8FAFC', card: '#FFFFFF', cardH: '#F1F5F9',
-              border: '#E2E8F0'
+              DEFAULT: '#7C3AED', 500: '#8B5CF6', 600: '#7C3AED',
+              press: '#6D28D9', ink: '#FFFFFF', soft: '#241B3A',
+              line: '#4A3A75', deep: '#C4B5FD',
+              neon: '#8B5CF6', gold: '#F59E0B',
+              bg: '#0C0C11', card: '#15151D', cardH: '#1E1E29',
+              border: '#272733'
             },
-            frame: { DEFAULT: '#12161C', 2: '#1C232D', text: '#F1F5F9', dim: '#94A3B8' },
+            frame: { DEFAULT: '#08080B', 2: '#121218', text: '#F4F4F5', dim: '#9C9CA8' },
             // The old purple/indigo accents are remapped to a warm, professional
             // scale so every existing accent class renders in the new palette.
-            purple: { 50: '#F0FDFA', 100: '#CCFBF1', 200: '#99F6E4', 300: '#5EEAD4', 400: '#2DD4BF', 500: '#14B8A6', 600: '#0D9488', 700: '#0F766E' },
-            indigo: { 500: '#64748B', 600: '#334155', 700: '#1E293B' }
+            purple: { 50: '#F5F3FF', 100: '#EDE9FE', 200: '#DDD6FE', 300: '#C4B5FD', 400: '#A78BFA', 500: '#8B5CF6', 600: '#7C3AED', 700: '#6D28D9' },
+            indigo: { 500: '#8B5CF6', 600: '#7C3AED', 700: '#6D28D9' }
           },
           fontFamily: {
             sans: ['Inter', 'system-ui', 'sans-serif'],
+            display: ['Sora', 'Inter', 'sans-serif'],
             impact: ['Montserrat', 'Impact', 'sans-serif']
           }
         }
@@ -36,14 +37,14 @@
   </script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
-    html { color-scheme: light; }
+    html { color-scheme: dark; }
     body { -webkit-font-smoothing: antialiased; }
-    ::selection { background: #99F6E4; }
-    :focus-visible { outline: 2px solid #14B8A6; outline-offset: 2px; }
+    ::selection { background: #7C3AED; color: #fff; }
+    :focus-visible { outline: 2px solid #8B5CF6; outline-offset: 2px; }
     ::-webkit-scrollbar { width: 10px; height: 10px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 999px; border: 3px solid #F8FAFC; }
-    .phone-shadow { box-shadow: 0 0 0 1px rgba(15,23,42,.06), 0 16px 36px -16px rgba(15,23,42,.25); }
+    ::-webkit-scrollbar-thumb { background: #2E2E3A; border-radius: 999px; border: 3px solid #0C0C11; }
+    .phone-shadow { box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 16px 36px -16px rgba(0,0,0,.7); }
     .caption-overlay {
       position: absolute; bottom: 85px; left: 12px; right: 12px;
       text-align: center; pointer-events: none; z-index: 20;
@@ -69,10 +70,12 @@
     .caption-text.twowords { font-size: 1.3em; text-transform: uppercase; letter-spacing: .02em; }
     .caption-text.whitecard { background: #fff; color: #111; border: 1px solid #e7e5e4; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
     .caption-text.whitecard .caption-word { color: #111; }
-    .caption-text.whitecard .caption-word.active { color: #0D9488; }
+    .caption-text.whitecard .caption-word.active { color: #7C3AED; }
     .caption-text.podcast { text-transform: uppercase; font-weight: 800; }
     .caption-text.podcast .caption-word.active { color: #FFCC00; }
-    .pill-active { background: #F0FDFA; border-color: #99F6E4; color: #115E59; }
+    .pill-active { background: #241B3A; border-color: #7C3AED; color: #C4B5FD; }
+    h1, h2 { font-family: 'Sora', 'Inter', sans-serif; letter-spacing: -0.01em; }
+    input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #7C3AED; }
   </style>
 </head>
 <body class="bg-frame font-sans flex flex-col md:grid md:grid-cols-[240px_minmax(0,1fr)] h-screen overflow-hidden">
@@ -108,7 +111,7 @@
           <span class="w-[7px] h-[7px] rounded-full bg-brand shrink-0 mt-1"></span>
           <span id="drive-status" class="text-frame-dim leading-snug">Google Drive is not connected</span>
         </div>
-        <a href="/api/drive/connect" class="block text-center px-3 py-2 rounded-lg bg-white text-stone-900 text-xs font-semibold hover:bg-slate-100 transition">Connect Google Drive</a>
+        <a href="/api/drive/connect" class="block text-center px-3 py-2 rounded-lg bg-brand-card text-zinc-50 text-xs font-semibold hover:bg-zinc-800 transition">Connect Google Drive</a>
         <p class="text-[11px] text-frame-dim leading-relaxed">Exports save on this PC and sync to your Drive folder.</p>
       </div>
       <p class="text-[11px] text-frame-dim px-1 pt-2.5">Runs on your PC · localhost:3001</p>
@@ -117,7 +120,7 @@
 
   <!-- Content frame (PeakCut-style: light panel inside the dark frame) -->
   <div class="flex-1 min-w-0 min-h-0 p-2 md:py-2 md:pr-2 md:pl-0">
-    <div class="bg-brand-bg text-stone-900 rounded-2xl h-full overflow-y-auto">
+    <div class="bg-brand-bg text-zinc-50 rounded-2xl h-full overflow-y-auto">
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- PAGE 1: VOD CLIPPER                                                        -->
@@ -126,34 +129,34 @@
 
   <!-- Hero -->
   <div class="max-w-2xl space-y-3">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-stone-400">Video clipper</p>
-    <h1 class="text-3xl md:text-4xl font-bold text-stone-900 tracking-tight">Turn long videos into vertical clips</h1>
-    <p class="text-sm text-stone-500 leading-relaxed">Paste a public video link (YouTube, Twitch, Kick, Google Drive, Dropbox, Loom, Rumble or a direct video file) or upload a video. ClipStream reads the timestamped transcript, selects the strongest moments, scores them for virality, and exports timed English or Hinglish captions.</p>
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Video clipper</p>
+    <h1 class="text-3xl md:text-4xl font-bold text-zinc-50 tracking-tight">Turn long videos into vertical clips</h1>
+    <p class="text-sm text-zinc-400 leading-relaxed">Paste a public video link (YouTube, Twitch, Kick, Google Drive, Dropbox, Loom, Rumble or a direct video file) or upload a video. ClipStream reads the timestamped transcript, selects the strongest moments, scores them for virality, and exports timed English or Hinglish captions.</p>
   </div>
 
   <!-- Input Card -->
   <div class="bg-brand-card border border-brand-border rounded-2xl p-6 md:p-8 space-y-5">
     <div class="flex flex-col md:flex-row items-stretch gap-3">
       <div class="flex-1 flex items-center space-x-3 bg-[#FBFAF8] border border-brand-border rounded-xl px-4 py-3.5 focus-within:border-brand-500 transition">
-        <i data-lucide="link" class="w-5 h-5 text-stone-500 shrink-0"></i>
-        <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a video link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-stone-900 focus:outline-none flex-1 font-mono">
+        <i data-lucide="link" class="w-5 h-5 text-zinc-400 shrink-0"></i>
+        <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a video link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-zinc-50 focus:outline-none flex-1 font-mono">
       </div>
       <button id="start-btn" onclick="openCaptionModal()" class="bg-brand hover:bg-brand-press text-brand-ink text-sm font-bold px-8 py-4 rounded-xl flex items-center justify-center gap-2 shrink-0 active:scale-[.98] transition">
         <i data-lucide="scissors" class="w-4 h-4"></i><span>Start Clipping</span>
       </button>
     </div>
-    <div class="flex items-center gap-3 text-xs text-stone-500">
+    <div class="flex items-center gap-3 text-xs text-zinc-400">
       <span>or</span>
-      <label for="vod-file" class="px-3 py-2 rounded-lg border border-brand-border bg-brand-bg hover:border-purple-500 text-stone-700 cursor-pointer flex items-center gap-2">
+      <label for="vod-file" class="px-3 py-2 rounded-lg border border-brand-border bg-brand-bg hover:border-purple-500 text-zinc-200 cursor-pointer flex items-center gap-2">
         <i data-lucide="upload" class="w-3.5 h-3.5"></i><span id="vod-file-label">Upload a video file (MP4, MOV, WebM)</span>
       </label>
       <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
-      <span class="text-stone-400">Uploaded files are transcribed locally with Whisper.</span>
+      <span class="text-zinc-500">Uploaded files are transcribed locally with Whisper.</span>
     </div>
-    <div id="upload-status" class="text-xs text-stone-500 hidden"></div>
+    <div id="upload-status" class="text-xs text-zinc-400 hidden"></div>
 
     <!-- Features row -->
-    <div class="flex flex-wrap gap-2 pt-4 border-t border-brand-border text-[11px] text-stone-500">
+    <div class="flex flex-wrap gap-2 pt-4 border-t border-brand-border text-[11px] text-zinc-400">
       <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">AI hook detection</span>
       <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">Face-aware framing</span>
       <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">English &amp; Hinglish captions</span>
@@ -169,8 +172,8 @@
       <div class="flex items-center space-x-3">
         <div class="w-5 h-5 border-2 border-purple-400 border-t-transparent rounded-full animate-spin shrink-0"></div>
         <div>
-          <h3 id="prog-title" class="text-sm font-bold text-stone-900">Analyzing video…</h3>
-          <p id="prog-desc" class="text-xs text-stone-500 mt-0.5">Please wait, downloading the real video…</p>
+          <h3 id="prog-title" class="text-sm font-bold text-zinc-50">Analyzing video…</h3>
+          <p id="prog-desc" class="text-xs text-zinc-400 mt-0.5">Please wait, downloading the real video…</p>
         </div>
       </div>
       <span id="prog-pct" class="font-mono text-lg font-bold text-brand-neon">0%</span>
@@ -181,17 +184,17 @@
     <!-- While you wait: rotating pro tips + the Hook Judge game -->
     <div class="border-t border-brand-border pt-4 space-y-3">
       <div class="flex items-center justify-between">
-        <p class="text-[11px] font-bold uppercase tracking-wider text-stone-500">While you wait</p>
-        <span id="hook-score" class="text-[11px] font-bold text-teal-700"></span>
+        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-400">While you wait</p>
+        <span id="hook-score" class="text-[11px] font-bold text-violet-300"></span>
       </div>
-      <p id="wait-tip" class="text-xs text-stone-600 italic min-h-4"></p>
+      <p id="wait-tip" class="text-xs text-zinc-300 italic min-h-4"></p>
       <div>
-        <p class="text-xs font-bold text-stone-800 mb-2">🎯 Hook Judge — which opening line stops the scroll?</p>
+        <p class="text-xs font-bold text-zinc-100 mb-2">🎯 Hook Judge — which opening line stops the scroll?</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button id="hook-a" onclick="pickHook(0)" class="text-left text-xs font-semibold text-stone-800 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-teal-600 transition"></button>
-          <button id="hook-b" onclick="pickHook(1)" class="text-left text-xs font-semibold text-stone-800 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-teal-600 transition"></button>
+          <button id="hook-a" onclick="pickHook(0)" class="text-left text-xs font-semibold text-zinc-100 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-violet-600 transition"></button>
+          <button id="hook-b" onclick="pickHook(1)" class="text-left text-xs font-semibold text-zinc-100 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-violet-600 transition"></button>
         </div>
-        <p id="hook-verdict" class="text-xs mt-2 min-h-4 text-stone-600"></p>
+        <p id="hook-verdict" class="text-xs mt-2 min-h-4 text-zinc-300"></p>
       </div>
     </div>
   </div>
@@ -203,8 +206,8 @@
   <div id="clips-section" class="space-y-6 hidden">
     <div class="flex items-center justify-between">
       <div>
-        <h2 id="clips-title" class="text-xl font-bold text-stone-900">Transcript Highlights</h2>
-        <p class="text-xs text-stone-500">Distinct moments extracted from the actual video · Full audio · Export 1080×1920 HD</p>
+        <h2 id="clips-title" class="text-xl font-bold text-zinc-50">Transcript Highlights</h2>
+        <p class="text-xs text-zinc-400">Distinct moments extracted from the actual video · Full audio · Export 1080×1920 HD</p>
       </div>
       <div class="flex items-center gap-2">
         <span id="clips-count" class="px-3 py-1 rounded-full text-xs font-bold bg-green-500/10 text-green-700 border border-green-500/30">0 Clips Ready</span>
@@ -216,18 +219,18 @@
     <div id="heat-card" class="hidden bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h3 class="text-sm font-bold text-stone-900 flex items-center gap-1.5"><i data-lucide="flame" class="w-4 h-4 text-rose-500"></i>Heat across the video</h3>
-          <p class="text-[11px] text-stone-500">Where the sound, the chat and the speech all spiked — those are the moments. Click a numbered peak to jump straight to it.</p>
+          <h3 class="text-sm font-bold text-zinc-50 flex items-center gap-1.5"><i data-lucide="flame" class="w-4 h-4 text-rose-500"></i>Heat across the video</h3>
+          <p class="text-[11px] text-zinc-400">Where the sound, the chat and the speech all spiked — those are the moments. Click a numbered peak to jump straight to it.</p>
         </div>
         <button id="heat-sort-btn" onclick="toggleHeatSort()" class="px-3 py-1.5 rounded-full text-[11px] font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition">🔥 Hottest first</button>
       </div>
       <canvas id="heat-canvas" class="w-full block cursor-pointer" style="height:172px" title="Click a peak to jump to it"></canvas>
-      <div id="heat-note" class="text-[11px] text-stone-500 min-h-[14px]"></div>
-      <div class="flex flex-wrap gap-4 text-[10px] font-semibold text-stone-500">
+      <div id="heat-note" class="text-[11px] text-zinc-400 min-h-[14px]"></div>
+      <div class="flex flex-wrap gap-4 text-[10px] font-semibold text-zinc-400">
         <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block"></span>Heat (combined)</span>
         <span id="heat-legend-chat" class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-400 inline-block"></span>Live chat</span>
         <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block"></span>Loudness</span>
-        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-teal-600 inline-block"></span>Speech</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-violet-600 inline-block"></span>Speech</span>
       </div>
     </div>
     <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
@@ -244,15 +247,15 @@
   <div class="space-y-5">
     <div class="flex items-center gap-3 px-1">
       <span class="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
-      <h2 id="live-title" class="text-[15px] font-semibold tracking-tight text-slate-900 truncate">Live Clipping</h2>
-      <p class="text-xs text-slate-400 hidden lg:block truncate">Watches the stream, transcribes it as it happens, clips the moments the room reacts to.</p>
-      <span id="live-pill" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 shrink-0">Standby</span>
+      <h2 id="live-title" class="text-[15px] font-semibold tracking-tight text-zinc-50 truncate">Live Clipping</h2>
+      <p class="text-xs text-zinc-500 hidden lg:block truncate">Watches the stream, transcribes it as it happens, clips the moments the room reacts to.</p>
+      <span id="live-pill" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-800 shrink-0">Standby</span>
     </div>
 
-    <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl p-2">
+    <div class="flex items-center gap-2 bg-brand-card border border-zinc-800 rounded-2xl p-2">
       <i data-lucide="link-2" class="w-4 h-4 text-slate-300 ml-2 shrink-0"></i>
-      <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL…" class="flex-1 min-w-0 bg-transparent px-1 py-2 text-sm text-slate-900 font-mono placeholder:text-slate-400 focus:outline-none">
-      <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm px-5 py-2.5 rounded-xl border border-slate-200 transition items-center justify-center gap-2 shrink-0">
+      <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL…" class="flex-1 min-w-0 bg-transparent px-1 py-2 text-sm text-zinc-50 font-mono placeholder:text-zinc-500 focus:outline-none">
+      <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-brand-card hover:bg-zinc-900 text-zinc-200 font-semibold text-sm px-5 py-2.5 rounded-xl border border-zinc-800 transition items-center justify-center gap-2 shrink-0">
         <i data-lucide="square" class="w-4 h-4"></i>Stop
       </button>
       <button id="live-start-btn" onclick="startLive()" class="bg-red-600 hover:bg-red-500 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shrink-0">
@@ -262,46 +265,46 @@
     <div id="live-error" class="hidden bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-700 font-medium"></div>
 
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.9fr)_minmax(240px,1fr)] gap-5 items-start">
-      <div class="relative w-full aspect-video bg-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+      <div class="relative w-full aspect-video bg-zinc-800 border border-zinc-800 rounded-2xl overflow-hidden">
         <div id="live-preview" class="absolute inset-0"></div>
         <div id="live-preview-empty" class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-center p-6">
-          <div class="w-12 h-12 rounded-full bg-white border border-slate-200 flex items-center justify-center">
-            <i data-lucide="radio" class="w-5 h-5 text-slate-400"></i>
+          <div class="w-12 h-12 rounded-full bg-brand-card border border-zinc-800 flex items-center justify-center">
+            <i data-lucide="radio" class="w-5 h-5 text-zinc-500"></i>
           </div>
-          <p class="text-sm font-medium text-slate-600">Stream preview</p>
-          <p class="text-xs text-slate-400 max-w-xs leading-relaxed">The stream plays here while ClipStream records and clips it.</p>
+          <p class="text-sm font-medium text-zinc-300">Stream preview</p>
+          <p class="text-xs text-zinc-500 max-w-xs leading-relaxed">The stream plays here while ClipStream records and clips it.</p>
         </div>
       </div>
 
-      <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+      <div class="bg-brand-card border border-zinc-800 rounded-2xl p-5 space-y-4">
         <div>
-          <span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400"><i data-lucide="timer" class="w-3 h-3"></i>Session time</span>
-          <span id="live-elapsed" class="block text-[30px] leading-9 font-semibold font-mono tracking-tight text-slate-900 mt-1">0:00</span>
+          <span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500"><i data-lucide="timer" class="w-3 h-3"></i>Session time</span>
+          <span id="live-elapsed" class="block text-[30px] leading-9 font-semibold font-mono tracking-tight text-zinc-50 mt-1">0:00</span>
         </div>
         <div class="divide-y divide-slate-100 text-xs">
-          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-slate-500"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-slate-300"></i>Loudness</span><span id="live-loudness" class="font-mono font-semibold text-teal-600">—</span></div>
-          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-slate-500"><i data-lucide="captions" class="w-3.5 h-3.5 text-slate-300"></i>Transcribed</span><span id="live-transcribed" class="font-mono font-semibold text-slate-700">—</span></div>
-          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-slate-500"><i data-lucide="messages-square" class="w-3.5 h-3.5 text-slate-300"></i>Chat</span><span id="live-chat-chip" class="font-mono font-semibold text-slate-700">Twitch only</span></div>
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-slate-300"></i>Loudness</span><span id="live-loudness" class="font-mono font-semibold text-violet-400">—</span></div>
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="captions" class="w-3.5 h-3.5 text-slate-300"></i>Transcribed</span><span id="live-transcribed" class="font-mono font-semibold text-zinc-200">—</span></div>
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="messages-square" class="w-3.5 h-3.5 text-slate-300"></i>Chat</span><span id="live-chat-chip" class="font-mono font-semibold text-zinc-200">Twitch only</span></div>
         </div>
         <div>
-          <span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-2">Clip last</span>
-          <div class="inline-flex bg-slate-100 rounded-full p-1">
-            <button onclick="manualLiveClip(30)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm transition">30s</button>
-            <button onclick="manualLiveClip(45)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm transition">45s</button>
-            <button onclick="manualLiveClip(60)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-white hover:text-slate-900 hover:shadow-sm transition">60s</button>
+          <span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-2">Clip last</span>
+          <div class="inline-flex bg-zinc-800 rounded-full p-1">
+            <button onclick="manualLiveClip(30)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">30s</button>
+            <button onclick="manualLiveClip(45)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">45s</button>
+            <button onclick="manualLiveClip(60)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">60s</button>
           </div>
         </div>
       </div>
     </div>
 
     <div class="flex flex-wrap items-end gap-x-7 gap-y-3 px-1">
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Caption language</span>
-        <select id="live-lang" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Caption language</span>
+        <select id="live-lang" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="hinglish">Roman Hinglish</option>
           <option value="english">English</option>
         </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Caption style</span>
-        <select id="live-style" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Caption style</span>
+        <select id="live-style" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="hormozi">Hormozi Pop</option>
           <option value="mrbeast">MrBeast</option>
           <option value="neon">Cyber Neon</option>
@@ -310,35 +313,35 @@
           <option value="whitecard">White Card</option>
           <option value="podcast">Podcast Bold</option>
         </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Clip length</span>
-        <select id="live-clip-seconds" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Clip length</span>
+        <select id="live-clip-seconds" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="30">30 seconds</option>
           <option value="45" selected>45 seconds</option>
           <option value="60">60 seconds</option>
         </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Clips per hour</span>
-        <select id="live-per-hour" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Clips per hour</span>
+        <select id="live-per-hour" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="2">2</option>
           <option value="4" selected>4</option>
           <option value="6">6</option>
           <option value="10">10</option>
           <option value="20">20</option>
         </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Min gap</span>
-        <select id="live-min-gap" class="bg-transparent border-b border-slate-200 focus:border-teal-600 rounded-none px-0 py-1.5 text-sm text-slate-800 focus:outline-none cursor-pointer">
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Min gap</span>
+        <select id="live-min-gap" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="0">No gap</option>
           <option value="1">1 min</option>
           <option value="2" selected>2 min</option>
           <option value="5">5 min</option>
         </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-1">Peak sensitivity · <span id="live-sens-val" class="text-teal-600">60</span></span>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Peak sensitivity · <span id="live-sens-val" class="text-violet-400">60</span></span>
         <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="document.getElementById('live-sens-val').textContent=this.value" class="w-44 accent-red-500 block py-1.5">
       </label>
     </div>
 
-    <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-1 text-[11px] text-slate-400">
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-1 text-[11px] text-zinc-500">
       <label class="flex items-center gap-1.5">
-        <input id="live-transcribe-peaks" type="checkbox" class="accent-teal-600" checked disabled>
+        <input id="live-transcribe-peaks" type="checkbox" class="accent-violet-600" checked disabled>
         <span>Live transcription &amp; AI judging built in — Gemini picks the moments when your key is set</span>
       </label>
       <span>Only clip streams you have the rights to clip. Nothing here is simulated.</span>
@@ -348,80 +351,80 @@
   <!-- Auto-Watch (PeakCut-style) -->
   <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
     <div class="flex items-center gap-3">
-      <div class="p-2 rounded-xl bg-teal-600/10 text-teal-700 border border-teal-600/20">
+      <div class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20">
         <i data-lucide="eye" class="w-5 h-5"></i>
       </div>
       <div>
-        <h3 class="text-sm font-semibold text-slate-900">Auto-Watch</h3>
-        <p class="text-xs text-slate-500">Add a channel once — ClipStream checks every minute and starts recording by itself when they go live. No need to be sitting here when the stream starts.</p>
+        <h3 class="text-sm font-semibold text-zinc-50">Auto-Watch</h3>
+        <p class="text-xs text-zinc-400">Add a channel once — ClipStream checks every minute and starts recording by itself when they go live. No need to be sitting here when the stream starts.</p>
       </div>
     </div>
     <div class="flex flex-col sm:flex-row gap-2">
-      <input id="watch-url" type="text" placeholder="Channel link — youtube.com/@creator, twitch.tv/creator, kick.com/creator" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-teal-600">
-      <button onclick="addWatchChannel()" class="bg-teal-600 hover:bg-teal-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition shrink-0">Watch this channel</button>
+      <input id="watch-url" type="text" placeholder="Channel link — youtube.com/@creator, twitch.tv/creator, kick.com/creator" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 font-mono focus:outline-none focus:border-violet-600">
+      <button onclick="addWatchChannel()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition shrink-0">Watch this channel</button>
     </div>
     <div id="watch-list" class="space-y-2">
-      <p class="text-xs text-slate-400">No channels being watched yet.</p>
+      <p class="text-xs text-zinc-500">No channels being watched yet.</p>
     </div>
   </div>
 
   <!-- Paid Clip Requests -->
   <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
     <div class="flex items-center gap-3">
-      <div class="p-2 rounded-xl bg-teal-600/10 text-teal-700 border border-teal-600/20">
+      <div class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20">
         <i data-lucide="indian-rupee" class="w-5 h-5"></i>
       </div>
       <div>
-        <h3 class="text-sm font-semibold text-slate-900">Paid Clip Requests</h3>
-        <p class="text-xs text-slate-500">Fans pay you to clip a moment — their name is burned into the clip as the requester. That's what makes it worth paying for.</p>
+        <h3 class="text-sm font-semibold text-zinc-50">Paid Clip Requests</h3>
+        <p class="text-xs text-zinc-400">Fans pay you to clip a moment — their name is burned into the clip as the requester. That's what makes it worth paying for.</p>
       </div>
-      <span id="req-earned" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-teal-600/10 text-teal-700 border border-teal-600/20 shrink-0">Earned ₹0</span>
+      <span id="req-earned" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-violet-500/10 text-violet-300 border border-teal-600/20 shrink-0">Earned ₹0</span>
     </div>
 
     <div class="flex flex-col sm:flex-row gap-2">
-      <input id="req-paylink" type="text" placeholder="Your payment link (UPI / Razorpay / Stripe) — fans pay here" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-teal-600" oninput="localStorage.setItem('cs-paylink', this.value)">
-      <button onclick="copyReqAnnouncement()" class="bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs px-4 py-2.5 rounded-xl border border-brand-border transition flex items-center justify-center gap-2 shrink-0">
+      <input id="req-paylink" type="text" placeholder="Your payment link (UPI / Razorpay / Stripe) — fans pay here" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 font-mono focus:outline-none focus:border-violet-600" oninput="localStorage.setItem('cs-paylink', this.value)">
+      <button onclick="copyReqAnnouncement()" class="bg-brand-card hover:bg-zinc-900 text-zinc-200 font-semibold text-xs px-4 py-2.5 rounded-xl border border-brand-border transition flex items-center justify-center gap-2 shrink-0">
         <i data-lucide="megaphone" class="w-3.5 h-3.5"></i>Copy chat announcement
       </button>
     </div>
 
     <div class="grid grid-cols-2 md:grid-cols-[1fr_110px_110px_1.4fr_auto] gap-2">
-      <input id="req-name" type="text" placeholder="Fan's name" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
-      <input id="req-amount" type="number" min="0" placeholder="₹ amount" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
-      <select id="req-seconds" class="bg-brand-bg border border-brand-border rounded-xl px-2 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
+      <input id="req-name" type="text" placeholder="Fan's name" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
+      <input id="req-amount" type="number" min="0" placeholder="₹ amount" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
+      <select id="req-seconds" class="bg-brand-bg border border-brand-border rounded-xl px-2 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
         <option value="30">Last 30s</option>
         <option value="45" selected>Last 45s</option>
         <option value="60">Last 60s</option>
       </select>
-      <input id="req-msg" type="text" placeholder="Their message (optional)" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-teal-600">
-      <button onclick="addPaidRequest()" class="bg-teal-600 hover:bg-teal-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition">Add request</button>
+      <input id="req-msg" type="text" placeholder="Their message (optional)" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
+      <button onclick="addPaidRequest()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition">Add request</button>
     </div>
 
     <div id="req-list" class="space-y-2">
-      <p class="text-xs text-slate-400">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>
+      <p class="text-xs text-zinc-500">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>
     </div>
   </div>
 
   <!-- Live Workspace -->
   <div id="live-panel" class="hidden space-y-6">
     <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-2">
-      <span class="font-semibold text-stone-600 text-xs flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-brand-neon"></i>Loudness, second by second (real astats RMS)</span>
+      <span class="font-semibold text-zinc-300 text-xs flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-brand-neon"></i>Loudness, second by second (real astats RMS)</span>
       <div id="live-loudness-bars" class="flex items-end gap-1 h-14 bg-brand-bg rounded-xl border border-brand-border p-2 overflow-hidden">
-        <span class="text-[11px] text-stone-400">Waiting for the first segment…</span>
+        <span class="text-[11px] text-zinc-500">Waiting for the first segment…</span>
       </div>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Live transcript</h3>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Live transcript</h3>
         <div id="live-transcript" class="space-y-1.5">
-          <p class="text-xs text-stone-400">Speech from the stream will appear here as each 30s segment is transcribed…</p>
+          <p class="text-xs text-zinc-500">Speech from the stream will appear here as each 30s segment is transcribed…</p>
         </div>
       </div>
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Judge verdicts</h3>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Judge verdicts</h3>
         <div id="live-verdicts" class="space-y-1.5">
-          <p class="text-xs text-stone-400">Every AI check — clipped or skipped, and why — shows up here.</p>
+          <p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>
         </div>
       </div>
     </div>
@@ -429,22 +432,22 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Detected Peaks</h3>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Detected Peaks</h3>
           <span class="px-2 py-0.5 rounded-full text-[10px] bg-red-500/20 text-red-700 font-bold">Real loudness detection</span>
         </div>
         <div id="live-feed" class="space-y-3 max-h-[480px] overflow-y-auto pr-1">
-          <p class="text-xs text-stone-400 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>
+          <p class="text-xs text-zinc-500 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>
         </div>
       </div>
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
         <div class="flex items-center justify-between gap-2">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-stone-700">Live Clips</h3>
-          <button id="live-recap-btn" onclick="makeStreamRecap(this)" class="text-[11px] font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-lg px-3 py-1.5 transition flex items-center gap-1.5">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Live Clips</h3>
+          <button id="live-recap-btn" onclick="makeStreamRecap(this)" class="text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-lg px-3 py-1.5 transition flex items-center gap-1.5">
             <i data-lucide="clapperboard" class="w-3.5 h-3.5"></i>Make Stream Recap
           </button>
         </div>
         <div id="live-clips-list" class="space-y-3">
-          <p class="text-xs text-stone-400 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>
+          <p class="text-xs text-zinc-500 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>
         </div>
       </div>
     </div>
@@ -457,34 +460,34 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <main id="page-studio" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
   <div>
-    <h2 class="text-xl font-bold text-stone-900">Studio</h2>
-    <p class="text-xs text-stone-500 mt-1">Brand kit, share links, post scheduling, workspaces and MCP access.</p>
+    <h2 class="text-xl font-bold text-zinc-50">Studio</h2>
+    <p class="text-xs text-zinc-400 mt-1">Brand kit, share links, post scheduling, workspaces and MCP access.</p>
   </div>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-stone-900">Brand kit</h3>
+    <h3 class="text-sm font-bold text-zinc-50">Brand kit</h3>
     <div class="grid md:grid-cols-3 gap-3">
-      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Brand name</span><input id="brand-name" type="text" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm" placeholder="e.g. Juned Clips"></label>
-      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Brand colour (hook box)</span><input id="brand-color" type="color" value="#0d9488" class="mt-1 w-full h-[38px] bg-brand-bg border border-brand-border rounded-xl px-1 py-1"></label>
-      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Logo (overlays every export)</span><input id="brand-logo-file" type="file" accept="image/*" class="mt-1 w-full text-xs"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Brand name</span><input id="brand-name" type="text" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm" placeholder="e.g. Juned Clips"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Brand colour (hook box)</span><input id="brand-color" type="color" value="#0d9488" class="mt-1 w-full h-[38px] bg-brand-bg border border-brand-border rounded-xl px-1 py-1"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Logo (overlays every export)</span><input id="brand-logo-file" type="file" accept="image/*" class="mt-1 w-full text-xs"></label>
     </div>
     <div class="flex items-center gap-3">
       <button onclick="saveBrand()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Save brand kit</button>
       <img id="brand-logo-preview" class="h-8 hidden rounded border border-brand-border" alt="Brand logo">
-      <span id="brand-status" class="text-[11px] text-stone-400"></span>
+      <span id="brand-status" class="text-[11px] text-zinc-500"></span>
     </div>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-stone-900">Exported clips — share &amp; schedule</h3>
-    <div id="exports-list" class="space-y-2"><p class="text-xs text-stone-400">Loading…</p></div>
+    <h3 class="text-sm font-bold text-zinc-50">Exported clips — share &amp; schedule</h3>
+    <div id="exports-list" class="space-y-2"><p class="text-xs text-zinc-500">Loading…</p></div>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-stone-900">Scheduled posts</h3>
-    <p class="text-[11px] text-stone-400">YouTube uploads automatically at the scheduled time when Google is connected with the YouTube permission — reconnect Google from the sidebar once after this update to grant it, and enable the YouTube Data API in your Google Cloud project. Until Google verifies the app, YouTube may keep its uploads private. Instagram and TikTok can't be auto-posted by any local app (their posting APIs sit behind platform app reviews — ScaleReach's own TikTok posting has never completed), so those become due reminders here. <span id="yt-status" class="font-semibold text-stone-500"></span></p>
+    <h3 class="text-sm font-bold text-zinc-50">Scheduled posts</h3>
+    <p class="text-[11px] text-zinc-500">YouTube uploads automatically at the scheduled time when Google is connected with the YouTube permission — reconnect Google from the sidebar once after this update to grant it, and enable the YouTube Data API in your Google Cloud project. Until Google verifies the app, YouTube may keep its uploads private. Instagram and TikTok can't be auto-posted by any local app (their posting APIs sit behind platform app reviews — ScaleReach's own TikTok posting has never completed), so those become due reminders here. <span id="yt-status" class="font-semibold text-zinc-400"></span></p>
     <div id="sched-form" class="hidden bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
-      <div class="text-[11px] text-stone-500">Scheduling: <span id="sched-file-label" class="font-mono font-semibold text-stone-700"></span></div>
+      <div class="text-[11px] text-zinc-400">Scheduling: <span id="sched-file-label" class="font-mono font-semibold text-zinc-200"></span></div>
       <div class="grid md:grid-cols-3 gap-2">
         <select id="sched-platform" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs"><option value="youtube">YouTube Shorts</option><option value="instagram">Instagram Reels (reminder)</option><option value="tiktok">TikTok (reminder)</option></select>
         <input id="sched-at" type="datetime-local" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs">
@@ -492,56 +495,56 @@
       </div>
       <button onclick="submitSchedule()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Add to schedule</button>
     </div>
-    <div id="schedule-list" class="space-y-2"><p class="text-xs text-stone-400">Nothing scheduled.</p></div>
+    <div id="schedule-list" class="space-y-2"><p class="text-xs text-zinc-500">Nothing scheduled.</p></div>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-stone-900">Workspaces</h3>
+    <h3 class="text-sm font-bold text-zinc-50">Workspaces</h3>
     <div id="ws-list" class="flex flex-wrap gap-2"></div>
     <div class="flex gap-2">
       <input id="ws-name" type="text" placeholder="New workspace name" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm">
       <button onclick="addWorkspace()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Add workspace</button>
     </div>
-    <p class="text-[11px] text-stone-400">Workspaces organise your work on this PC. Team member accounts arrive when ClipStream is published — they need sign-in, which comes with the payment gateway at publish time.</p>
+    <p class="text-[11px] text-zinc-500">Workspaces organise your work on this PC. Team member accounts arrive when ClipStream is published — they need sign-in, which comes with the payment gateway at publish time.</p>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-stone-900">Storage — smart auto cleanup</h3>
-    <div id="storage-stats" class="text-xs text-stone-500">Loading…</div>
+    <h3 class="text-sm font-bold text-zinc-50">Storage — smart auto cleanup</h3>
+    <div id="storage-stats" class="text-xs text-zinc-400">Loading…</div>
     <div class="grid md:grid-cols-4 gap-3">
-      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Keep source videos (hours)</span><input id="clean-source-hours" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
-      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Keep exports (days)</span><input id="clean-export-days" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
-      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Exports size cap (MB)</span><input id="clean-export-mb" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
-      <label class="block"><span class="text-[11px] font-semibold text-stone-500">Keep live buffers (hours)</span><input id="clean-live-hours" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Keep source videos (hours)</span><input id="clean-source-hours" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Keep exports (days)</span><input id="clean-export-days" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Exports size cap (MB)</span><input id="clean-export-mb" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
+      <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Keep live buffers (hours)</span><input id="clean-live-hours" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
     </div>
     <div class="flex flex-wrap items-center gap-3">
-      <label class="flex items-center gap-2 text-xs font-semibold text-stone-600"><input id="clean-enabled" type="checkbox" class="w-4 h-4 accent-teal-600"> Auto cleanup on</label>
+      <label class="flex items-center gap-2 text-xs font-semibold text-zinc-300"><input id="clean-enabled" type="checkbox" class="w-4 h-4 accent-violet-600"> Auto cleanup on</label>
       <button onclick="saveCleanupSettings()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Save settings</button>
-      <button onclick="runCleanupNow()" class="text-xs font-bold px-4 py-2 rounded-lg border border-brand-border hover:border-teal-600">Clean now</button>
-      <span id="storage-status" class="text-[11px] text-stone-400"></span>
+      <button onclick="runCleanupNow()" class="text-xs font-bold px-4 py-2 rounded-lg border border-brand-border hover:border-violet-600">Clean now</button>
+      <span id="storage-status" class="text-[11px] text-zinc-500"></span>
     </div>
-    <p class="text-[11px] text-stone-400">Runs itself every 6 hours and shortly after the app starts. Smart rules: nothing is touched in its first 10 minutes, a clip a scheduled post still needs is never deleted, a live session that is still recording is never touched, and only ClipStream's own media folders are cleaned — settings, brand kit and your Google connection are never touched. Set any keep value to 0 to keep that kind forever. This also keeps Drive sync light: old sources and dead live buffers are what bloat it.</p>
+    <p class="text-[11px] text-zinc-500">Runs itself every 6 hours and shortly after the app starts. Smart rules: nothing is touched in its first 10 minutes, a clip a scheduled post still needs is never deleted, a live session that is still recording is never touched, and only ClipStream's own media folders are cleaned — settings, brand kit and your Google connection are never touched. Set any keep value to 0 to keep that kind forever. This also keeps Drive sync light: old sources and dead live buffers are what bloat it.</p>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
-    <h3 class="text-sm font-bold text-stone-900">MCP access</h3>
-    <p class="text-[11px] text-stone-400">Drive ClipStream from Claude, ChatGPT or Cursor. Add this MCP server (the app must be running, from this project folder):</p>
+    <h3 class="text-sm font-bold text-zinc-50">MCP access</h3>
+    <p class="text-[11px] text-zinc-500">Drive ClipStream from Claude, ChatGPT or Cursor. Add this MCP server (the app must be running, from this project folder):</p>
     <pre class="bg-brand-bg border border-brand-border rounded-xl p-3 text-[11px] overflow-x-auto">{ "mcpServers": { "clipstream": { "command": "node", "args": ["server/mcp.js"] } } }</pre>
-    <p class="text-[11px] text-stone-400">Tools: process_video, export_clip, share_clip, live_status, start_live, stop_live, clip_now, list_schedule, schedule_post, list_exports.</p>
+    <p class="text-[11px] text-zinc-500">Tools: process_video, export_clip, share_clip, live_status, start_live, stop_live, clip_now, list_schedule, schedule_post, list_exports.</p>
   </section>
 </main>
 
 <main id="page-clips" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
   <div class="flex items-center justify-between">
     <div>
-      <h2 class="text-xl font-bold text-stone-900">My Clips</h2>
-      <p class="text-xs text-stone-500">VOD highlights from this session plus every live clip the server has made.</p>
+      <h2 class="text-xl font-bold text-zinc-50">My Clips</h2>
+      <p class="text-xs text-zinc-400">VOD highlights from this session plus every live clip the server has made.</p>
     </div>
-    <button onclick="renderMyClips()" class="px-4 py-2 rounded-xl bg-brand-card border border-brand-border hover:border-purple-500 text-xs font-bold text-stone-700 flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh</button>
+    <button onclick="renderMyClips()" class="px-4 py-2 rounded-xl bg-brand-card border border-brand-border hover:border-purple-500 text-xs font-bold text-zinc-200 flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh</button>
   </div>
-  <h3 class="text-xs font-bold uppercase tracking-wider text-stone-500">Live clips</h3>
+  <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Live clips</h3>
   <div id="my-live-clips" class="space-y-3"></div>
-  <h3 class="text-xs font-bold uppercase tracking-wider text-stone-500 pt-4">VOD highlights (this session)</h3>
+  <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400 pt-4">VOD highlights (this session)</h3>
   <div id="my-vod-clips" class="space-y-3"></div>
 </main>
 
@@ -555,143 +558,156 @@
   <div class="bg-brand-card border border-brand-border rounded-2xl p-6 md:p-8 max-w-lg w-full space-y-6 max-h-[92vh] overflow-y-auto">
 
     <div>
-      <h3 class="text-xl font-bold text-stone-900">Choose Caption Style & Language</h3>
-      <p class="text-xs text-stone-500 mt-1">Select caption style and language before generating your viral shorts.</p>
+      <h3 class="text-xl font-bold text-zinc-50">Choose Caption Style & Language</h3>
+      <p class="text-xs text-zinc-400 mt-1">Select caption style and language before generating your viral shorts.</p>
     </div>
 
     <!-- Language -->
     <div>
-      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">Caption Language</p>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Caption Language</p>
       <div class="grid grid-cols-2 gap-3">
-        <label id="lang-en-box" class="flex items-center gap-3 p-3 rounded-xl border-2 border-teal-600 bg-teal-50 cursor-pointer">
+        <label id="lang-en-box" class="flex items-center gap-3 p-3 rounded-xl border-2 border-violet-600 bg-violet-500/10 cursor-pointer">
           <input type="radio" name="cap-lang" value="english" checked class="accent-purple-500">
           <div>
-            <div class="text-sm font-bold text-stone-900">English</div>
-            <div class="text-[10px] text-stone-500">Bold English viral captions</div>
+            <div class="text-sm font-bold text-zinc-50">English</div>
+            <div class="text-[10px] text-zinc-400">Bold English viral captions</div>
           </div>
         </label>
         <label id="lang-hi-box" class="flex items-center gap-3 p-3 rounded-xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <input type="radio" name="cap-lang" value="hinglish" class="accent-purple-500">
           <div>
-            <div class="text-sm font-bold text-stone-900">Hinglish</div>
-            <div class="text-[10px] text-stone-500">Hindi + English mix (Desi style)</div>
+            <div class="text-sm font-bold text-zinc-50">Hinglish</div>
+            <div class="text-[10px] text-zinc-400">Hindi + English mix (Desi style)</div>
           </div>
         </label>
       </div>
       <div class="mt-3">
-        <select id="lang-more" class="w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-sm text-stone-800 focus:outline-none focus:border-teal-600">
+        <select id="lang-more" class="w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-violet-600">
           <option value="">More languages (Whisper) — optional</option>
           <option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="ru">Russian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option><option value="ar">Arabic</option><option value="tr">Turkish</option><option value="nl">Dutch</option><option value="pl">Polish</option><option value="id">Indonesian</option><option value="vi">Vietnamese</option><option value="th">Thai</option><option value="ur">Urdu</option><option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option><option value="mr">Marathi</option><option value="pa">Punjabi</option><option value="gu">Gujarati</option>
         </select>
-        <p class="text-[10px] text-stone-400 mt-1">Picking one overrides the two options above — Whisper transcribes in that language and the captions stay in it.</p>
+        <p class="text-[10px] text-zinc-500 mt-1">Picking one overrides the two options above — Whisper transcribes in that language and the captions stay in it.</p>
       </div>
     </div>
 
     <!-- Templates -->
     <div>
-      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-1">Templates — pick one</p>
-      <p class="text-[11px] text-stone-400 mb-2">One tap sets caption style, layout and tightening together — modelled on what's working on Reels right now. You can still fine-tune below.</p>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Templates — pick one</p>
+      <p class="text-[11px] text-zinc-500 mb-2">One tap sets caption style, layout and tightening together — modelled on what's working on Reels right now. You can still fine-tune below.</p>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-        <div onclick="pickTemplate('karaoke')" id="tpl-karaoke" class="p-2.5 rounded-2xl cursor-pointer transition border-2 border-teal-600 bg-teal-50">
-          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+        <div onclick="pickTemplate('karaoke')" id="tpl-karaoke" class="p-2.5 rounded-2xl cursor-pointer transition border-2 border-violet-600 bg-violet-500/10">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[9px] font-black text-white whitespace-nowrap">THIS IS <span class="text-yellow-300">THE</span> WAY</span>
           </div>
-          <div class="text-xs font-bold text-stone-900">Viral Karaoke</div>
-          <div class="text-[10px] text-stone-500 mt-0.5">Word-by-word pop — the classic Reels look</div>
+          <div class="text-xs font-bold text-zinc-50">Viral Karaoke</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Word-by-word pop — the classic Reels look</div>
         </div>
         <div onclick="pickTemplate('twowords')" id="tpl-twowords" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
-          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[13px] font-black text-white whitespace-nowrap">TWO <span class="text-yellow-300">WORDS</span></span>
           </div>
-          <div class="text-xs font-bold text-stone-900">Two Words Pop</div>
-          <div class="text-[10px] text-stone-500 mt-0.5">Fastest pacing — humour &amp; podcasts</div>
+          <div class="text-xs font-bold text-zinc-50">Two Words Pop</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Fastest pacing — humour &amp; podcasts</div>
         </div>
         <div onclick="pickTemplate('podcast')" id="tpl-podcast" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
-          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10px] font-extrabold text-white whitespace-nowrap">PODCAST <span class="text-amber-400">BOLD</span></span>
           </div>
-          <div class="text-xs font-bold text-stone-900">Podcast Bold</div>
-          <div class="text-[10px] text-stone-500 mt-0.5">Heavy caps — interviews &amp; two-person shows</div>
+          <div class="text-xs font-bold text-zinc-50">Podcast Bold</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Heavy caps — interviews &amp; two-person shows</div>
         </div>
         <div onclick="pickTemplate('whitecard')" id="tpl-whitecard" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
-          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">TIPS THAT WORK</span>
           </div>
-          <div class="text-xs font-bold text-stone-900">White Card</div>
-          <div class="text-[10px] text-stone-500 mt-0.5">Clean card captions — tips &amp; tutorials</div>
+          <div class="text-xs font-bold text-zinc-50">White Card</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Clean card captions — tips &amp; tutorials</div>
         </div>
         <div onclick="pickTemplate('gameplay')" id="tpl-gameplay" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
           <div class="h-14 rounded-lg relative overflow-hidden mb-2">
-            <div class="absolute inset-x-0 top-0 h-1/2 bg-stone-600"></div>
-            <div class="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-br from-emerald-500 to-teal-700"></div>
+            <div class="absolute inset-x-0 top-0 h-1/2 bg-zinc-600"></div>
+            <div class="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-br from-emerald-500 to-violet-700"></div>
             <span class="absolute bottom-1 left-1/2 -translate-x-1/2 text-[8px] font-black text-white whitespace-nowrap">GAMEPLAY SPLIT</span>
           </div>
-          <div class="text-xs font-bold text-stone-900">Gameplay Split</div>
-          <div class="text-[10px] text-stone-500 mt-0.5">You on top, gameplay below</div>
+          <div class="text-xs font-bold text-zinc-50">Gameplay Split</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">You on top, gameplay below</div>
+        </div>
+        <div onclick="pickTemplate('blurfill')" id="tpl-blurfill" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2 flex items-center justify-center">
+            <div class="absolute inset-0 bg-gradient-to-br from-violet-500/50 to-fuchsia-500/30 blur-[6px]"></div>
+            <div class="relative w-full h-6 bg-zinc-600 flex items-center justify-center">
+              <span class="text-[8px] font-black text-white whitespace-nowrap">FULL VIDEO VISIBLE</span>
+            </div>
+          </div>
+          <div class="text-xs font-bold text-zinc-50">Blur Fill</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Whole frame fits — nothing cropped</div>
         </div>
         <div onclick="pickTemplate('minimal')" id="tpl-minimal" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
-          <div class="h-14 rounded-lg bg-stone-800 relative overflow-hidden mb-2">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[9px] font-medium text-white/85 whitespace-nowrap">clean and quiet</span>
           </div>
-          <div class="text-xs font-bold text-stone-900">Clean Minimal</div>
-          <div class="text-[10px] text-stone-500 mt-0.5">Polished, no hook box — the aesthetic look</div>
+          <div class="text-xs font-bold text-zinc-50">Clean Minimal</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Polished, no hook box — the aesthetic look</div>
         </div>
       </div>
     </div>
 
     <!-- Export options -->
     <div>
-      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">Export options</p>
-      <div class="space-y-2 text-sm text-stone-700">
-        <label class="flex items-center gap-2 cursor-pointer"><input id="opt-silence" type="checkbox" checked class="accent-teal-600" onchange="clearTemplateSelection()"> Remove silences — tighten dead air, captions re-timed</label>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Export options</p>
+      <div class="space-y-2 text-sm text-zinc-200">
+        <label class="flex items-center gap-2 cursor-pointer"><input id="opt-silence" type="checkbox" checked class="accent-violet-600" onchange="clearTemplateSelection()"> Remove silences — tighten dead air, captions re-timed</label>
         <label class="flex items-center gap-2 cursor-pointer">Layout
-          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full">Full frame (speaker)</option><option value="gameplay">Split screen — gameplay below</option></select>
+          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full">Full frame (speaker)</option><option value="gameplay">Split screen — gameplay below</option><option value="blur">Blur fill — whole frame fits, nothing cropped</option></select>
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer">Framing
+          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face">Face Follow — crop tracks the speaker</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option></select>
         </label>
       </div>
     </div>
 
     <!-- Style -->
     <div>
-      <p class="text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">Caption Style</p>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Caption Style</p>
       <div class="grid grid-cols-2 gap-3">
-        <div onclick="pickStyle('hormozi')" id="s-hormozi" class="p-3.5 rounded-2xl border-2 border-teal-600 bg-teal-50 cursor-pointer transition">
+        <div onclick="pickStyle('hormozi')" id="s-hormozi" class="p-3.5 rounded-2xl border-2 border-violet-600 bg-violet-500/10 cursor-pointer transition">
           <div class="font-impact text-sm text-amber-600 uppercase">Hormozi Pop</div>
-          <div class="text-[10px] text-stone-500 mt-1">Bold Yellow — #1 on TikTok & Reels</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Bold Yellow — #1 on TikTok & Reels</div>
         </div>
         <div onclick="pickStyle('mrbeast')" id="s-mrbeast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
-          <div class="font-impact text-sm text-stone-900 uppercase"><span class="bg-blue-600 px-1 rounded">MrBeast</span></div>
-          <div class="text-[10px] text-stone-500 mt-1">High contrast boxes</div>
+          <div class="font-impact text-sm text-zinc-50 uppercase"><span class="bg-blue-600 px-1 rounded">MrBeast</span></div>
+          <div class="text-[10px] text-zinc-400 mt-1">High contrast boxes</div>
         </div>
         <div onclick="pickStyle('neon')" id="s-neon" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="font-bold text-sm text-brand-neon">Cyber Neon</div>
-          <div class="text-[10px] text-stone-500 mt-1">Cyan glow — Gaming & Tech</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Cyan glow — Gaming & Tech</div>
         </div>
         <div onclick="pickStyle('clean')" id="s-clean" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
-          <div class="font-semibold text-sm text-stone-900">Clean Pill</div>
-          <div class="text-[10px] text-stone-500 mt-1">Modern minimalist aesthetic</div>
+          <div class="font-semibold text-sm text-zinc-50">Clean Pill</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Modern minimalist aesthetic</div>
         </div>
         <div onclick="pickStyle('twowords')" id="s-twowords" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
-          <div class="font-impact text-sm text-stone-900 uppercase">Two <span class="text-amber-500">Words</span></div>
-          <div class="text-[10px] text-stone-500 mt-1">Two words at a time — fastest read on Reels</div>
+          <div class="font-impact text-sm text-zinc-50 uppercase">Two <span class="text-amber-500">Words</span></div>
+          <div class="text-[10px] text-zinc-400 mt-1">Two words at a time — fastest read on Reels</div>
         </div>
         <div onclick="pickStyle('whitecard')" id="s-whitecard" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="text-sm"><span class="bg-white border border-stone-300 text-stone-900 font-bold px-1.5 py-0.5 rounded">White Card</span></div>
-          <div class="text-[10px] text-stone-500 mt-1">Dark text on a white card — tips & tutorials</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Dark text on a white card — tips & tutorials</div>
         </div>
         <div onclick="pickStyle('podcast')" id="s-podcast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
-          <div class="font-extrabold text-sm text-stone-900 uppercase">Podcast <span class="text-amber-500">Bold</span></div>
-          <div class="text-[10px] text-stone-500 mt-1">Heavy caps — interviews & podcasts</div>
+          <div class="font-extrabold text-sm text-zinc-50 uppercase">Podcast <span class="text-amber-500">Bold</span></div>
+          <div class="text-[10px] text-zinc-400 mt-1">Heavy caps — interviews & podcasts</div>
         </div>
       </div>
     </div>
 
     <!-- Options -->
     <div class="space-y-2 pt-2 border-t border-brand-border text-xs">
-      <label class="flex items-center space-x-2 text-stone-600 cursor-pointer">
+      <label class="flex items-center space-x-2 text-zinc-300 cursor-pointer">
         <input id="opt-emojis" type="checkbox" checked class="accent-purple-500">
         <span>Auto-insert emojis in captions</span>
       </label>
@@ -699,7 +715,7 @@
 
     <!-- Actions -->
     <div class="flex items-center justify-end space-x-3 pt-2 border-t border-brand-border">
-      <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-brand-border bg-brand-bg hover:bg-brand-cardH text-stone-600 text-xs font-semibold transition">Cancel</button>
+      <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-brand-border bg-brand-bg hover:bg-brand-cardH text-zinc-300 text-xs font-semibold transition">Cancel</button>
       <button onclick="startClipping()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-6 py-2.5 rounded-xl transition">
         Generate clips
       </button>
@@ -713,19 +729,19 @@
 <div id="reaction-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
   <div class="bg-brand-card border border-brand-border rounded-2xl p-5 max-w-sm w-full space-y-4 max-h-[92vh] overflow-y-auto">
     <div>
-      <h3 class="text-base font-bold text-stone-900">Record your reaction</h3>
-      <p class="text-[11px] text-stone-500 mt-1">The clip plays and your camera records your face and voice at the same time. In the export, your reaction sits in the top-left corner with your voice mixed in. Tip: wear headphones — otherwise your mic also catches the clip's sound from your speakers.</p>
+      <h3 class="text-base font-bold text-zinc-50">Record your reaction</h3>
+      <p class="text-[11px] text-zinc-400 mt-1">The clip plays and your camera records your face and voice at the same time. In the export, your reaction sits in the top-left corner with your voice mixed in. Tip: wear headphones — otherwise your mic also catches the clip's sound from your speakers.</p>
     </div>
     <div class="relative w-full aspect-[9/16] max-h-[50vh] mx-auto bg-black rounded-xl overflow-hidden">
       <video id="reac-stage" class="w-full h-full object-cover" playsinline></video>
-      <video id="reac-cam" class="absolute top-2 left-2 w-[30%] aspect-[4/3] object-cover rounded-lg border-2 border-white/80 -scale-x-100 bg-stone-800" muted playsinline autoplay></video>
+      <video id="reac-cam" class="absolute top-2 left-2 w-[30%] aspect-[4/3] object-cover rounded-lg border-2 border-white/80 -scale-x-100 bg-zinc-800" muted playsinline autoplay></video>
       <div id="reac-rec-dot" class="hidden absolute top-2 right-2 items-center gap-1 bg-black/60 text-white text-[10px] font-bold px-2 py-1 rounded-full"><span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>REC</div>
     </div>
-    <div id="reac-msg" class="text-[11px] text-stone-500 min-h-[14px]"></div>
+    <div id="reac-msg" class="text-[11px] text-zinc-400 min-h-[14px]"></div>
     <div class="flex gap-2">
       <button id="reac-start-btn" onclick="startReactionTake()" class="flex-1 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold py-2.5 rounded-xl transition">▶ Start — play clip &amp; record me</button>
-      <button id="reac-stop-btn" onclick="stopReactionTake(true)" class="flex-1 bg-stone-800 hover:bg-stone-700 text-white text-xs font-bold py-2.5 rounded-xl transition hidden">■ Stop &amp; use this take</button>
-      <button onclick="closeReactionRecorder()" class="px-4 py-2.5 rounded-xl border border-brand-border text-stone-600 text-xs font-semibold">Close</button>
+      <button id="reac-stop-btn" onclick="stopReactionTake(true)" class="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold py-2.5 rounded-xl transition hidden">■ Stop &amp; use this take</button>
+      <button onclick="closeReactionRecorder()" class="px-4 py-2.5 rounded-xl border border-brand-border text-zinc-300 text-xs font-semibold">Close</button>
     </div>
   </div>
 </div>
@@ -736,8 +752,8 @@
 <div id="export-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
   <div class="bg-brand-card border border-brand-border rounded-2xl p-6 max-w-sm w-full space-y-4 text-center">
     <div class="w-10 h-10 border-4 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
-    <h3 id="export-modal-title" class="text-base font-bold text-stone-900">Exporting High-Resolution Clip…</h3>
-    <p id="export-modal-desc" class="text-xs text-stone-500">Burning captions · 1080×1920</p>
+    <h3 id="export-modal-title" class="text-base font-bold text-zinc-50">Exporting High-Resolution Clip…</h3>
+    <p id="export-modal-desc" class="text-xs text-zinc-400">Burning captions · 1080×1920</p>
     <div class="w-full bg-brand-bg rounded-full h-2 border border-brand-border overflow-hidden">
       <div id="export-modal-bar" class="bg-brand h-2 rounded-full w-0 transition-all duration-300"></div>
     </div>
@@ -793,8 +809,8 @@ function openCaptionModal() {
   document.querySelectorAll('input[name="cap-lang"]').forEach(r => {
     r.addEventListener('change', () => {
       chosenLang = r.value;
-      document.getElementById('lang-en-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='english'?'border-teal-600 bg-teal-50':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
-      document.getElementById('lang-hi-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='hinglish'?'border-teal-600 bg-teal-50':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+      document.getElementById('lang-en-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='english'?'border-violet-600 bg-violet-500/10':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+      document.getElementById('lang-hi-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='hinglish'?'border-violet-600 bg-violet-500/10':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
     });
   });
 }
@@ -804,7 +820,7 @@ function pickStyle(s, fromTemplate = false) {
   chosenStyle = s;
   ['hormozi','mrbeast','neon','clean','twowords','whitecard','podcast'].forEach(id => {
     const el = document.getElementById(`s-${id}`);
-    if (el) el.className = `p-3.5 rounded-2xl cursor-pointer transition border-2 ${id===s?'border-teal-600 bg-teal-50':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
+    if (el) el.className = `p-3.5 rounded-2xl cursor-pointer transition border-2 ${id===s?'border-violet-600 bg-violet-500/10':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
   });
   if (!fromTemplate) clearTemplateSelection();
 }
@@ -818,13 +834,14 @@ const TEMPLATES = {
   podcast:   { style: 'podcast',   layout: 'full',     silence: true  },
   whitecard: { style: 'whitecard', layout: 'full',     silence: true  },
   gameplay:  { style: 'mrbeast',   layout: 'gameplay', silence: true  },
+  blurfill:  { style: 'hormozi',   layout: 'blur',     silence: false },
   minimal:   { style: 'clean',     layout: 'full',     silence: false },
 };
 let chosenTemplate = 'karaoke';
 function paintTemplateCards() {
   Object.keys(TEMPLATES).forEach(id => {
     const el = document.getElementById(`tpl-${id}`);
-    if (el) el.className = `p-2.5 rounded-2xl cursor-pointer transition border-2 ${id===chosenTemplate?'border-teal-600 bg-teal-50':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
+    if (el) el.className = `p-2.5 rounded-2xl cursor-pointer transition border-2 ${id===chosenTemplate?'border-violet-600 bg-violet-500/10':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
   });
 }
 function pickTemplate(id) {
@@ -884,7 +901,7 @@ async function startClipping() {
 
   try {
     const res = pendingUploadFile
-      ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}`, {
+      ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}&framingStyle=${encodeURIComponent(document.getElementById('opt-framing')?.value || 'face')}`, {
           method: 'POST',
           headers: { 'x-file-name': pendingUploadFile.name },
           body: pendingUploadFile
@@ -892,7 +909,7 @@ async function startClipping() {
       : await fetch('/api/process-video', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: urlInput, captionStyle: chosenStyle, captionLang: chosenLang })
+          body: JSON.stringify({ url: urlInput, captionStyle: chosenStyle, captionLang: chosenLang, framingStyle: document.getElementById('opt-framing')?.value || 'face' })
         });
     pendingUploadFile = null;
     const data = await res.json();
@@ -975,7 +992,7 @@ function drawHeatMap() {
   ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 1.6; ctx.stroke();
   ctx.lineTo(x(duration), heatTop + heatH); ctx.lineTo(x(0), heatTop + heatH); ctx.closePath();
   ctx.fillStyle = grad; ctx.fill();
-  ctx.fillStyle = '#78716c'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillStyle = '#A1A1AA'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'left';
   ctx.fillText('HEAT', 4, heatTop + heatH / 2 + 3);
 
   // Signal rows
@@ -986,7 +1003,7 @@ function drawHeatMap() {
   let ry = heatTop + heatH + 10;
   const rowH = 13, rowGap = 7;
   for (const [label, key, color] of rows) {
-    ctx.fillStyle = '#78716c'; ctx.font = 'bold 9px sans-serif';
+    ctx.fillStyle = '#A1A1AA'; ctx.font = 'bold 9px sans-serif';
     ctx.fillText(label, 4, ry + rowH - 3);
     ctx.fillStyle = color;
     for (const b of hm.series) {
@@ -997,7 +1014,7 @@ function drawHeatMap() {
   }
 
   // Time axis
-  ctx.fillStyle = '#a8a29e'; ctx.font = '9px sans-serif';
+  ctx.fillStyle = '#8E8E99'; ctx.font = '9px sans-serif';
   for (let i = 0; i <= 4; i++) {
     const t = (duration / 4) * i;
     ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
@@ -1090,24 +1107,24 @@ function renderClips(clips, title, heatMap) {
       <!-- Header -->
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-50 text-teal-800 border border-teal-200 flex items-center gap-1">
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-violet-500/10 text-violet-300 border border-violet-500/30 flex items-center gap-1">
             <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-gold"></i>STORY MOMENT
           </span>
-          <span class="text-xs font-mono text-stone-500">${clip.duration}s Short</span>
+          <span class="text-xs font-mono text-zinc-400">${clip.duration}s Short</span>
         </div>
-        <h3 class="text-sm font-bold text-stone-900 line-clamp-1">${escapeHtml(clip.title)}</h3>
-        <p class="text-[11px] text-stone-400 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
+        <h3 class="text-sm font-bold text-zinc-50 line-clamp-1">${escapeHtml(clip.title)}</h3>
+        <p class="text-[11px] text-zinc-500 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
         ${clip.chatSpike ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="messages-square" class="w-3.5 h-3.5"></i>CHAT SPIKE · ${clip.chatSpike.peakCount} msgs in 10s · ${clip.chatSpike.multiple}× normal</div>` : ''}
-        ${clip.heatScore != null ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold ${clip.heatScore >= 70 ? 'bg-rose-50 text-rose-700 border border-rose-200' : clip.heatScore >= 45 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-100 text-stone-600 border border-stone-200'}"><i data-lucide="flame" class="w-3.5 h-3.5"></i>HEAT ${clip.heatScore}</div>` : ''}
+        ${clip.heatScore != null ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold ${clip.heatScore >= 70 ? 'bg-rose-50 text-rose-700 border border-rose-200' : clip.heatScore >= 45 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-zinc-800 text-zinc-300 border border-zinc-800'}"><i data-lucide="flame" class="w-3.5 h-3.5"></i>HEAT ${clip.heatScore}</div>` : ''}
       </div>
 
       <!-- Viral Score (hook / pacing / engagement breakdown) -->
       ${clip.viralScore != null ? `<div class="space-y-1.5 bg-brand-bg border border-brand-border rounded-xl p-3">
         <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-stone-600">Viral Score</span>
-          <span class="text-sm font-bold ${clip.viralScore >= 70 ? 'text-green-700' : clip.viralScore >= 45 ? 'text-amber-600' : 'text-stone-600'}">${clip.viralScore}/100</span>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Viral Score</span>
+          <span class="text-sm font-bold ${clip.viralScore >= 70 ? 'text-green-700' : clip.viralScore >= 45 ? 'text-amber-600' : 'text-zinc-300'}">${clip.viralScore}/100</span>
         </div>
-        ${[['Hook', clip.scoreBreakdown?.hook], ['Pacing', clip.scoreBreakdown?.pacing], ['Engagement', clip.scoreBreakdown?.engagement]].map(([label, v]) => v == null ? '' : `<div class="flex items-center gap-2 text-[10px] text-stone-500"><span class="w-16">${label}</span><div class="flex-1 h-1.5 bg-stone-200 rounded-full overflow-hidden"><div class="h-full bg-brand rounded-full" style="width:${v}%"></div></div><span class="w-6 text-right font-mono">${v}</span></div>`).join('')}
+        ${[['Hook', clip.scoreBreakdown?.hook], ['Pacing', clip.scoreBreakdown?.pacing], ['Engagement', clip.scoreBreakdown?.engagement]].map(([label, v]) => v == null ? '' : `<div class="flex items-center gap-2 text-[10px] text-zinc-400"><span class="w-16">${label}</span><div class="flex-1 h-1.5 bg-zinc-700 rounded-full overflow-hidden"><div class="h-full bg-brand rounded-full" style="width:${v}%"></div></div><span class="w-6 text-right font-mono">${v}</span></div>`).join('')}
       </div>` : ''}
 
       <!-- 9:16 Video Preview (100% Vertical Full Screen Shorts Format) -->
@@ -1122,14 +1139,14 @@ function renderClips(clips, title, heatMap) {
         <!-- Controls Bar -->
         <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 space-y-1.5 z-30">
           <input id="scrub-${idx}" type="range" min="${clip.startTime}" max="${clip.endTime}" value="${clip.startTime}" step="0.5"
-                 oninput="seekTo(${idx}, this.value)" class="w-full h-1.5 bg-stone-200 rounded-lg accent-purple-500 cursor-pointer">
+                 oninput="seekTo(${idx}, this.value)" class="w-full h-1.5 bg-zinc-700 rounded-lg accent-purple-500 cursor-pointer">
           <div class="flex items-center justify-between">
             <div class="flex items-center space-x-2">
               <button onclick="togglePlay(${idx})" id="playbtn-${idx}" class="p-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white transition">
                 <i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>
               </button>
-              <button onclick="toggleMute(${idx})" id="mutebtn-${idx}" class="p-1.5 rounded-lg bg-white/10 border border-white/25 hover:border-white/60 text-stone-900 transition flex items-center gap-1 text-[11px] font-semibold">
-                <i data-lucide="volume-x" class="w-3.5 h-3.5 text-stone-500"></i><span id="mutelabel-${idx}">Unmute</span>
+              <button onclick="toggleMute(${idx})" id="mutebtn-${idx}" class="p-1.5 rounded-lg bg-white/10 border border-white/25 hover:border-white/60 text-zinc-50 transition flex items-center gap-1 text-[11px] font-semibold">
+                <i data-lucide="volume-x" class="w-3.5 h-3.5 text-zinc-400"></i><span id="mutelabel-${idx}">Unmute</span>
               </button>
             </div>
             <span id="timecode-${idx}" class="font-mono text-[10px] text-stone-300">${clip.startTime}s</span>
@@ -1139,38 +1156,47 @@ function renderClips(clips, title, heatMap) {
 
       <!-- Export Button -->
       <div class="space-y-2 pt-2 border-t border-brand-border">
-        ${clip.thumbnailUrl ? `<a href="${clip.thumbnailUrl}" download class="block"><img src="${clip.thumbnailUrl}" alt="AI thumbnail for this clip" class="w-full h-36 object-cover rounded-xl border border-brand-border"><span class="block text-center text-[10px] text-stone-500 mt-1">AI thumbnail — click to download</span></a>` : ''}${clip.thumbWideUrl || clip.thumbSquareUrl ? `<div class="flex gap-1.5 justify-center mt-1.5">${clip.thumbWideUrl ? `<a href="${clip.thumbWideUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-stone-500 hover:border-teal-600">Wide 16:9 thumb</a>` : ''}${clip.thumbSquareUrl ? `<a href="${clip.thumbSquareUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-stone-500 hover:border-teal-600">Square 1:1 thumb</a>` : ''}</div>` : ''}
+        ${clip.thumbnailUrl ? `<a href="${clip.thumbnailUrl}" download class="block"><img src="${clip.thumbnailUrl}" alt="AI thumbnail for this clip" class="w-full h-36 object-cover rounded-xl border border-brand-border"><span class="block text-center text-[10px] text-zinc-400 mt-1">AI thumbnail — click to download</span></a>` : ''}${clip.thumbWideUrl || clip.thumbSquareUrl ? `<div class="flex gap-1.5 justify-center mt-1.5">${clip.thumbWideUrl ? `<a href="${clip.thumbWideUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-zinc-400 hover:border-violet-600">Wide 16:9 thumb</a>` : ''}${clip.thumbSquareUrl ? `<a href="${clip.thumbSquareUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-zinc-400 hover:border-violet-600">Square 1:1 thumb</a>` : ''}</div>` : ''}
         <div class="space-y-2 rounded-xl border border-brand-border bg-brand-bg p-3">
           <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-stone-600">Sticker</span>
-            <button onclick="clearSticker(${idx})" class="text-[10px] text-stone-400 hover:text-rose-600 font-semibold">Clear</button>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Sticker</span>
+            <button onclick="clearSticker(${idx})" class="text-[10px] text-zinc-500 hover:text-rose-600 font-semibold">Clear</button>
           </div>
           <div class="flex flex-wrap gap-1.5" id="stk-row-${idx}">
-            ${['💀','😂','💯','👀','❓','❗','🔥','😮','😱','🤯'].map(e => `<button onclick="pickSticker(${idx}, '${e}', this)" class="text-xl w-9 h-9 rounded-lg border border-brand-border bg-white hover:border-rose-400 transition" title="Add this sticker">${e}</button>`).join('')}
+            ${['💀','😂','💯','👀','❓','❗','🔥','😮','😱','🤯'].map(e => `<button onclick="pickSticker(${idx}, '${e}', this)" class="text-xl w-9 h-9 rounded-lg border border-brand-border bg-brand-card hover:border-rose-400 transition" title="Add this sticker">${e}</button>`).join('')}
           </div>
           <div class="flex gap-2">
-            <select onchange="setStickerPos(${idx}, this.value)" class="flex-1 bg-white border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-stone-700">
+            <select onchange="setStickerPos(${idx}, this.value)" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
               <option value="br">Bottom right</option><option value="tr">Top right</option><option value="tl">Top left</option><option value="bl">Bottom left</option><option value="tc">Top centre</option><option value="bc">Bottom centre</option>
             </select>
-            <select onchange="setStickerWhen(${idx}, this.value)" class="flex-1 bg-white border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-stone-700">
+            <select onchange="setStickerWhen(${idx}, this.value)" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
               <option value="full">Whole clip</option><option value="start">First 3 seconds</option>
             </select>
           </div>
           <div class="flex items-center justify-between pt-1">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-stone-600">Your reaction</span>
-            <span id="reac-state-${idx}" class="text-[10px] text-stone-400">Not recorded</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Music — copyright-free</span>
           </div>
-          <button onclick="openReactionRecorder(${idx})" class="w-full py-2 rounded-lg border border-brand-border bg-white hover:border-rose-400 text-[11px] font-bold text-stone-700 transition flex items-center justify-center gap-1.5">
+          <select onchange="setMusic(${idx}, this.value)" class="w-full bg-brand-card border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
+            <option value="">None — original audio only</option>
+            <option value="chill">Chill pad — generated in-app, no copyright</option>
+            <option value="upbeat">Upbeat pulse — generated in-app, no copyright</option>
+            <option value="cinematic">Cinematic pad — generated in-app, no copyright</option>
+          </select>
+          <div class="flex items-center justify-between pt-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Your reaction</span>
+            <span id="reac-state-${idx}" class="text-[10px] text-zinc-500">Not recorded</span>
+          </div>
+          <button onclick="openReactionRecorder(${idx})" class="w-full py-2 rounded-lg border border-brand-border bg-brand-card hover:border-rose-400 text-[11px] font-bold text-zinc-200 transition flex items-center justify-center gap-1.5">
             <i data-lucide="video" class="w-3.5 h-3.5 text-rose-500"></i><span id="reac-btn-label-${idx}">Record your reaction</span>
           </button>
-          <p class="text-[10px] text-stone-400">Optional — sticker and reaction are burned into the export, like the editor in the reel you sent.</p>
+          <p class="text-[10px] text-zinc-500">Optional — sticker and reaction are burned into the export, like the editor in the reel you sent.</p>
         </div>
         <button onclick="exportClip(${idx})" id="expbtn-${idx}" class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-xs py-3 rounded-xl flex items-center justify-center space-x-1.5 active:scale-[.98] transition">
           <i data-lucide="download" class="w-3.5 h-3.5"></i>
           <span>Export 1080×1920 HD with Captions</span>
         </button>
-        <button onclick="copyCaption(${idx})" class="w-full bg-brand-bg hover:bg-brand-cardH border border-brand-border text-stone-600 text-[11px] font-semibold py-2 rounded-xl flex items-center justify-center space-x-1 transition">
-          <i data-lucide="copy" class="w-3 h-3 text-teal-700"></i><span>Copy Caption + Hashtags</span>
+        <button onclick="copyCaption(${idx})" class="w-full bg-brand-bg hover:bg-brand-cardH border border-brand-border text-zinc-300 text-[11px] font-semibold py-2 rounded-xl flex items-center justify-center space-x-1 transition">
+          <i data-lucide="copy" class="w-3 h-3 text-violet-300"></i><span>Copy Caption + Hashtags</span>
         </button>
       </div>
     </div>`;
@@ -1246,7 +1272,7 @@ function toggleMute(idx) {
   vid.muted = !vid.muted;
   if (vid.muted) {
     label.textContent = 'Unmute';
-    btn.className = 'p-1.5 rounded-lg bg-white/10 border border-white/25 text-stone-900 transition flex items-center gap-1 text-[11px] font-semibold';
+    btn.className = 'p-1.5 rounded-lg bg-white/10 border border-white/25 text-zinc-50 transition flex items-center gap-1 text-[11px] font-semibold';
     btn.querySelector('i').setAttribute('data-lucide', 'volume-x');
   } else {
     label.textContent = 'Mute';
@@ -1276,6 +1302,7 @@ function pickSticker(idx, emoji, btn) {
 }
 function setStickerPos(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].stickerPos = v; }
 function setStickerWhen(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].stickerWhen = v; }
+function setMusic(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].music = v || null; }
 function clearSticker(idx) {
   if (clipExtras[idx]) delete clipExtras[idx].sticker;
   const row = document.getElementById(`stk-row-${idx}`);
@@ -1420,7 +1447,9 @@ async function exportClip(idx) {
         template: document.getElementById('opt-template')?.value || 'full',
         timedCaptions: clip.timedCaptions || [],
         sticker: buildStickerPayload(idx),
-        reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null
+        reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null,
+        framingStyle: clip.framingStyle || 'face',
+        music: (clipExtras[idx] && clipExtras[idx].music) || null
       })
     });
     const data = await res.json();
@@ -1431,6 +1460,10 @@ async function exportClip(idx) {
     if (data.reactionApplied) {
       const s = document.getElementById('drive-status');
       if (s && !data.driveFile?.url) s.textContent = 'Reaction added to your export ✓';
+    }
+    if (data.musicApplied) {
+      const s = document.getElementById('drive-status');
+      if (s && !data.driveFile?.url) s.textContent = 'Copyright-free music added to your export ✓';
     }
     const a = document.createElement('a');
     a.href = data.downloadUrl;
@@ -1558,7 +1591,7 @@ function renderHookPair() {
   const loserText = pair.win === 0 ? pair.b : pair.a;
   a.textContent = '“' + (hookDisplayWin === 0 ? winnerText : loserText) + '”';
   b.textContent = '“' + (hookDisplayWin === 0 ? loserText : winnerText) + '”';
-  [a, b].forEach(btn => { btn.disabled = false; btn.className = 'text-left text-xs font-semibold text-stone-800 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-teal-600 transition'; });
+  [a, b].forEach(btn => { btn.disabled = false; btn.className = 'text-left text-xs font-semibold text-zinc-100 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-violet-600 transition'; });
   if (v) v.textContent = '';
   if (s) s.textContent = hookRound ? `Hook sense: ${hookScore}/${hookRound}` : '';
   hookLocked = false;
@@ -1572,8 +1605,8 @@ function pickHook(choice) {
   const right = choice === hookDisplayWin;
   if (right) hookScore++;
   const winBtn = hookDisplayWin === 0 ? a : b, loseBtn = hookDisplayWin === 0 ? b : a;
-  if (winBtn) winBtn.className = 'text-left text-xs font-semibold text-teal-900 bg-teal-50 border-2 border-teal-600 rounded-xl px-3 py-2.5 transition';
-  if (loseBtn) loseBtn.className = 'text-left text-xs font-semibold text-stone-400 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 transition opacity-60';
+  if (winBtn) winBtn.className = 'text-left text-xs font-semibold text-violet-200 bg-violet-500/10 border-2 border-violet-600 rounded-xl px-3 py-2.5 transition';
+  if (loseBtn) loseBtn.className = 'text-left text-xs font-semibold text-zinc-500 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 transition opacity-60';
   if (a) a.disabled = true;
   if (b) b.disabled = true;
   hookRound++;
@@ -1680,7 +1713,7 @@ async function stopLive() {
 
 function setLivePill(recording) {
   const pill = document.getElementById('live-pill');
-  pill.className = `ml-auto px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${recording ? 'bg-red-50 text-red-600 border-red-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`;
+  pill.className = `ml-auto px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${recording ? 'bg-red-50 text-red-600 border-red-200' : 'bg-zinc-800 text-zinc-400 border-zinc-800'}`;
   pill.innerHTML = recording ? '<span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>RECORDING (real buffer)' : 'Standby';
 }
 
@@ -1759,7 +1792,7 @@ function renderLoudness(history, appendOne) {
   if (!items.length) return;
   box.innerHTML = items.map(h => {
     const pct = Math.max(4, Math.min(100, ((Number(h.rmsDb) + 60) / 60) * 100));
-    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${pct > 75 ? '#E5323F' : '#14B8A6'}"></div>`;
+    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${pct > 75 ? '#E5323F' : '#8B5CF6'}"></div>`;
   }).join('');
 }
 
@@ -1768,15 +1801,15 @@ function renderLiveInsight(s) {
   if (tBox) {
     const lines = s.transcriptTail || [];
     tBox.innerHTML = lines.length
-      ? lines.map(t => `<p class="text-xs text-stone-600 leading-relaxed">${escapeHtml(t)}</p>`).join('')
-      : '<p class="text-xs text-stone-400">Speech from the stream will appear here as each 30s segment is transcribed…</p>';
+      ? lines.map(t => `<p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(t)}</p>`).join('')
+      : '<p class="text-xs text-zinc-500">Speech from the stream will appear here as each 30s segment is transcribed…</p>';
   }
   const vBox = document.getElementById('live-verdicts');
   if (vBox) {
     const verdicts = (s.verdicts || []).slice().reverse();
     vBox.innerHTML = verdicts.length
-      ? verdicts.map(v => `<p class="text-[11px] text-stone-500"><span class="font-mono text-stone-400">@ ${fmtClock(v.t)}</span> ${escapeHtml(v.result)}</p>`).join('')
-      : '<p class="text-xs text-stone-400">Every AI check — clipped or skipped, and why — shows up here.</p>';
+      ? verdicts.map(v => `<p class="text-[11px] text-zinc-400"><span class="font-mono text-zinc-500">@ ${fmtClock(v.t)}</span> ${escapeHtml(v.result)}</p>`).join('')
+      : '<p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>';
   }
   const chip = document.getElementById('live-chat-chip');
   if (chip) {
@@ -1788,37 +1821,37 @@ function renderLiveInsight(s) {
 
 function renderLivePeaks(peaks) {
   const feed = document.getElementById('live-feed');
-  if (!peaks.length) { feed.innerHTML = '<p class="text-xs text-stone-400 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>'; return; }
+  if (!peaks.length) { feed.innerHTML = '<p class="text-xs text-zinc-500 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>'; return; }
   feed.innerHTML = peaks.map(m => `
     <div class="bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
       <div class="flex items-center justify-between">
         <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-500/20 text-red-700">${m.score ? `PEAK · score ${m.score}` : 'SPIKE'}</span>
-        <span class="text-xs font-mono text-stone-500">@ ${fmtClock(m.at)} · ${escapeHtml(m.status)}</span>
+        <span class="text-xs font-mono text-zinc-400">@ ${fmtClock(m.at)} · ${escapeHtml(m.status)}</span>
       </div>
-      <p class="text-[11px] text-stone-500">${escapeHtml(m.reason)}</p>
-      ${m.status === 'detected' ? `<button onclick="makePeakClip('${m.id}')" class="w-full bg-brand-card hover:bg-purple-600/20 text-teal-800 text-[11px] font-bold py-1.5 rounded-lg border border-purple-500/30 transition">Make clip from this peak</button>` : ''}
+      <p class="text-[11px] text-zinc-400">${escapeHtml(m.reason)}</p>
+      ${m.status === 'detected' ? `<button onclick="makePeakClip('${m.id}')" class="w-full bg-brand-card hover:bg-purple-600/20 text-violet-300 text-[11px] font-bold py-1.5 rounded-lg border border-purple-500/30 transition">Make clip from this peak</button>` : ''}
     </div>`).join('');
 }
 
 function clipCardHtml(c) {
-  const drive = c.driveFile?.url ? `<a class="underline text-teal-800" target="_blank" rel="noopener" href="${escapeAttribute(c.driveFile.url)}">Open in Google Drive</a>` : (c.driveError ? `<span class="text-stone-400">Drive sync failed: ${escapeHtml(c.driveError)}</span>` : '');
+  const drive = c.driveFile?.url ? `<a class="underline text-violet-300" target="_blank" rel="noopener" href="${escapeAttribute(c.driveFile.url)}">Open in Google Drive</a>` : (c.driveError ? `<span class="text-zinc-500">Drive sync failed: ${escapeHtml(c.driveError)}</span>` : '');
   const body = c.status === 'ready'
-    ? `<a href="${escapeAttribute(c.downloadUrl)}" download class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-[11px] py-2 rounded-lg flex items-center justify-center gap-1.5">Download 1080×1920 clip</a><div class="flex gap-1.5"><button onclick="shareClip('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Share link</button><button onclick="goToPage('studio');scheduleFor('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Schedule</button></div>${drive ? `<div class="text-[11px]">${drive}</div>` : ''}`
+    ? `<a href="${escapeAttribute(c.downloadUrl)}" download class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-[11px] py-2 rounded-lg flex items-center justify-center gap-1.5">Download 1080×1920 clip</a><div class="flex gap-1.5"><button onclick="shareClip('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button><button onclick="goToPage('studio');scheduleFor('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Schedule</button></div>${drive ? `<div class="text-[11px]">${drive}</div>` : ''}`
     : c.status === 'failed'
     ? `<p class="text-[11px] text-red-700">${escapeHtml(c.error || 'Clip failed.')}</p>`
-    : `<p class="text-[11px] text-stone-500">Processing — transcribing and exporting…</p>`;
+    : `<p class="text-[11px] text-zinc-400">Processing — transcribing and exporting…</p>`;
   return `<div class="bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
     <div class="flex items-center justify-between">
-      <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-teal-800">LIVE CLIP${c.score ? ` · score ${c.score}` : ''}</span>
-      <span class="text-xs font-mono text-stone-500">@ ${fmtClock(c.startSec)} · ${c.duration}s · ${escapeHtml(c.status)}</span>
+      <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-violet-300">LIVE CLIP${c.score ? ` · score ${c.score}` : ''}</span>
+      <span class="text-xs font-mono text-zinc-400">@ ${fmtClock(c.startSec)} · ${c.duration}s · ${escapeHtml(c.status)}</span>
     </div>
-    <p class="text-[11px] text-stone-500">${escapeHtml(c.reason || '')}</p>${body}</div>`;
+    <p class="text-[11px] text-zinc-400">${escapeHtml(c.reason || '')}</p>${body}</div>`;
 }
 
 function renderLiveClips(clips) {
   const list = document.getElementById('live-clips-list');
   if (!list) return;
-  list.innerHTML = clips.length ? clips.map(clipCardHtml).join('') : '<p class="text-xs text-stone-400 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>';
+  list.innerHTML = clips.length ? clips.map(clipCardHtml).join('') : '<p class="text-xs text-zinc-500 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>';
 }
 
 const escReq = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1830,13 +1863,13 @@ async function loadWatch() {
     if (!data.success) return;
     const box = document.getElementById('watch-list');
     if (!box) return;
-    if (!data.watchlist.length) { box.innerHTML = '<p class="text-xs text-slate-400">No channels being watched yet.</p>'; return; }
+    if (!data.watchlist.length) { box.innerHTML = '<p class="text-xs text-zinc-500">No channels being watched yet.</p>'; return; }
     box.innerHTML = data.watchlist.map(w => `
       <div class="flex flex-wrap items-center gap-3 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
-        <span class="text-xs font-mono text-slate-700 truncate max-w-md">${escReq(w.url)}</span>
+        <span class="text-xs font-mono text-zinc-200 truncate max-w-md">${escReq(w.url)}</span>
         ${w.state === 'recording'
           ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-600 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>Recording now</span>'
-          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500">Waiting for them to go live</span>'}
+          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">Waiting for them to go live</span>'}
         <button onclick="removeWatchChannel('${w.id}')" class="ml-auto text-slate-300 hover:text-red-500 transition" title="Stop watching"><i data-lucide="x" class="w-4 h-4 pointer-events-none"></i></button>
       </div>`).join('');
     lucide.createIcons();
@@ -1874,25 +1907,25 @@ function renderRequests({ requests, earned }) {
   const box = document.getElementById('req-list');
   if (!box) return;
   if (!requests.length) {
-    box.innerHTML = '<p class="text-xs text-slate-400">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>';
+    box.innerHTML = '<p class="text-xs text-zinc-500">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>';
     return;
   }
   const chipFor = st => st === 'waiting'
     ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700">Waiting for payment</span>'
     : st === 'paid'
-      ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-600/10 text-teal-700">Paid — ready to clip</span>'
-      : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500">Clipped ✓</span>';
+      ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/10 text-violet-300">Paid — ready to clip</span>'
+      : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">Clipped ✓</span>';
   box.innerHTML = requests.map(r => `
     <div class="flex flex-wrap items-center gap-3 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
       <div class="min-w-0">
-        <span class="text-xs font-semibold text-slate-800">${escReq(r.name)}</span>
-        <span class="text-xs font-mono font-semibold text-teal-700 ml-1">₹${r.amount || 0}</span>
-        ${r.message ? `<span class="block text-[11px] text-slate-500 truncate max-w-md">“${escReq(r.message)}”</span>` : ''}
+        <span class="text-xs font-semibold text-zinc-100">${escReq(r.name)}</span>
+        <span class="text-xs font-mono font-semibold text-violet-300 ml-1">₹${r.amount || 0}</span>
+        ${r.message ? `<span class="block text-[11px] text-zinc-400 truncate max-w-md">“${escReq(r.message)}”</span>` : ''}
       </div>
       <div class="ml-auto flex items-center gap-2">
         ${chipFor(r.status)}
-        ${r.status === 'waiting' ? `<button onclick="reqMarkPaid('${r.id}')" class="text-[11px] font-semibold bg-white border border-brand-border hover:border-teal-600 hover:text-teal-700 rounded-lg px-2.5 py-1.5 transition">Mark paid</button>` : ''}
-        ${r.status === 'paid' ? `<button onclick="reqMakeClip('${r.id}', this)" class="text-[11px] font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-lg px-3 py-1.5 transition">Make the clip</button>` : ''}
+        ${r.status === 'waiting' ? `<button onclick="reqMarkPaid('${r.id}')" class="text-[11px] font-semibold bg-brand-card border border-brand-border hover:border-violet-600 hover:text-violet-300 rounded-lg px-2.5 py-1.5 transition">Mark paid</button>` : ''}
+        ${r.status === 'paid' ? `<button onclick="reqMakeClip('${r.id}', this)" class="text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-lg px-3 py-1.5 transition">Make the clip</button>` : ''}
         <button onclick="reqDismiss('${r.id}')" class="text-slate-300 hover:text-red-500 transition" title="Remove request"><i data-lucide="x" class="w-4 h-4 pointer-events-none"></i></button>
       </div>
     </div>`).join('');
@@ -2051,15 +2084,15 @@ async function refreshExports() {
     const data = await (await fetch('/api/exports')).json();
     box.innerHTML = data.files.length ? data.files.map(f => `
       <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
-        <span class="text-xs font-mono text-stone-700 truncate max-w-[260px]">${escapeHtml(f.name)}</span>
-        <span class="text-[10px] text-stone-400">${(f.size / 1048576).toFixed(1)} MB</span>
+        <span class="text-xs font-mono text-zinc-200 truncate max-w-[260px]">${escapeHtml(f.name)}</span>
+        <span class="text-[10px] text-zinc-500">${(f.size / 1048576).toFixed(1)} MB</span>
         <span class="ml-auto flex gap-1.5">
-          <a href="/exports/${encodeURIComponent(f.name)}" download class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Download</a>
-          <button onclick="shareClip('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Share link</button>
+          <a href="/exports/${encodeURIComponent(f.name)}" download class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Download</a>
+          <button onclick="shareClip('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button>
           <button onclick="scheduleFor('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand text-brand-ink">Schedule</button>
         </span>
-      </div>`).join('') : '<p class="text-xs text-stone-400">No exported clips yet.</p>';
-  } catch { box.innerHTML = '<p class="text-xs text-stone-400">Could not load exports.</p>'; }
+      </div>`).join('') : '<p class="text-xs text-zinc-500">No exported clips yet.</p>';
+  } catch { box.innerHTML = '<p class="text-xs text-zinc-500">Could not load exports.</p>'; }
 }
 async function shareClip(filename) {
   try {
@@ -2087,17 +2120,17 @@ async function refreshSchedule() {
     const data = await (await fetch('/api/schedule')).json();
     box.innerHTML = data.items.length ? data.items.map(i => `
       <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
-        <span class="text-xs font-semibold text-stone-800">${escapeHtml(i.platform)}</span>
-        <span class="text-xs text-stone-600 truncate max-w-[220px]">${escapeHtml(i.title)}</span>
-        <span class="text-[10px] text-stone-400">${new Date(i.at).toLocaleString()}</span>
-        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${i.status === 'posted' ? 'bg-teal-100 text-teal-800' : i.status === 'failed' ? 'bg-red-100 text-red-700' : i.status === 'manual' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">${escapeHtml(i.status)}</span>
-        ${i.result ? `<span class="text-[10px] text-stone-400 truncate max-w-[280px]">${escapeHtml(i.result)}</span>` : ''}
+        <span class="text-xs font-semibold text-zinc-100">${escapeHtml(i.platform)}</span>
+        <span class="text-xs text-zinc-300 truncate max-w-[220px]">${escapeHtml(i.title)}</span>
+        <span class="text-[10px] text-zinc-500">${new Date(i.at).toLocaleString()}</span>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${i.status === 'posted' ? 'bg-violet-500/15 text-violet-300' : i.status === 'failed' ? 'bg-red-100 text-red-700' : i.status === 'manual' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-800 text-zinc-300'}">${escapeHtml(i.status)}</span>
+        ${i.result ? `<span class="text-[10px] text-zinc-500 truncate max-w-[280px]">${escapeHtml(i.result)}</span>` : ''}
         <span class="ml-auto flex gap-1.5">
-          ${i.status === 'queued' || i.status === 'failed' ? `<button onclick="postNow('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-teal-600">Post now</button>` : ''}
+          ${i.status === 'queued' || i.status === 'failed' ? `<button onclick="postNow('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Post now</button>` : ''}
           <button onclick="removeSchedule('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-red-400">Remove</button>
         </span>
-      </div>`).join('') : '<p class="text-xs text-stone-400">Nothing scheduled.</p>';
-  } catch { box.innerHTML = '<p class="text-xs text-stone-400">Could not load the schedule.</p>'; }
+      </div>`).join('') : '<p class="text-xs text-zinc-500">Nothing scheduled.</p>';
+  } catch { box.innerHTML = '<p class="text-xs text-zinc-500">Could not load the schedule.</p>'; }
 }
 async function postNow(id) { await fetch('/api/schedule/post-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
 async function removeSchedule(id) { await fetch('/api/schedule/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
@@ -2106,7 +2139,7 @@ async function refreshWorkspaces() {
   if (!box) return;
   try {
     const ws = await (await fetch('/api/workspaces')).json();
-    box.innerHTML = ws.list.map(w => `<button onclick="activateWorkspace('${w.id}')" class="text-[11px] font-semibold px-3 py-1.5 rounded-full border ${w.id === ws.active ? 'bg-brand text-brand-ink border-transparent' : 'border-brand-border text-stone-600'}">${escapeHtml(w.name)}${w.id === ws.active ? ' · active' : ''}</button>`).join('');
+    box.innerHTML = ws.list.map(w => `<button onclick="activateWorkspace('${w.id}')" class="text-[11px] font-semibold px-3 py-1.5 rounded-full border ${w.id === ws.active ? 'bg-brand text-brand-ink border-transparent' : 'border-brand-border text-zinc-300'}">${escapeHtml(w.name)}${w.id === ws.active ? ' · active' : ''}</button>`).join('');
   } catch {}
 }
 async function addWorkspace() {
@@ -2128,16 +2161,16 @@ async function renderMyClips() {
   try {
     const res = await fetch('/api/live/clips');
     const data = await res.json();
-    liveBox.innerHTML = (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs text-stone-400">No live clips yet. Start a live session to create some.</p>';
-  } catch { liveBox.innerHTML = '<p class="text-xs text-stone-400">Could not load live clips.</p>'; }
+    liveBox.innerHTML = (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs text-zinc-500">No live clips yet. Start a live session to create some.</p>';
+  } catch { liveBox.innerHTML = '<p class="text-xs text-zinc-500">Could not load live clips.</p>'; }
   vodBox.innerHTML = generatedClips.length ? generatedClips.map((clip, idx) => `
     <div class="bg-brand-card border border-brand-border rounded-xl p-3 flex items-center justify-between gap-3">
       <div class="min-w-0">
-        <div class="text-xs font-bold text-stone-900 truncate">${escapeHtml(clip.title)}</div>
-        <div class="text-[11px] text-stone-400">${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s · framing: ${escapeHtml(clip.previewMode || '—')}</div>
+        <div class="text-xs font-bold text-zinc-50 truncate">${escapeHtml(clip.title)}</div>
+        <div class="text-[11px] text-zinc-500">${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s · framing: ${escapeHtml(clip.previewMode || '—')}</div>
       </div>
       <button onclick="exportClip(${idx})" class="shrink-0 bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold px-3 py-2 rounded-lg">Export 1080×1920</button>
-    </div>`).join('') : '<p class="text-xs text-stone-400">No VOD highlights yet in this session. Clip a VOD first.</p>';
+    </div>`).join('') : '<p class="text-xs text-zinc-500">No VOD highlights yet in this session. Clip a VOD first.</p>';
   lucide.createIcons();
 }
 </script>
