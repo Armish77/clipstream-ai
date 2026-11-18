@@ -4,32 +4,39 @@
 //    missing, or the URL is not actually live, start() fails with a clear error
 //    — it never pretends to be recording. A YouTube channel or @handle link is
 //    rewritten to its /live page first (PeakCut-style).
-//  • ffmpeg records the stream into 30-second segments (a rolling buffer on
-//    disk). Segments older than ~10 minutes are deleted, except segments an
-//    in-progress clip export is using.
-//  • Every finished segment is measured per second (ffmpeg astats) and
-//    transcribed with the same faster-whisper worker the VOD flow uses, so a
-//    live transcript builds as the stream runs. A spike watcher compares the
-//    last 5 seconds of loudness against the trailing ~3-minute baseline
-//    (PeakCut-style): a jump of roughly +60% (scaled by sensitivity) marks a
-//    spike. On Twitch streams, anonymous chat is counted per second and a
-//    chat surge marks a spike too. Chat is only ever counted, never invented.
-//  • Spikes, a periodic check every ~2.5 minutes, and someone in the stream
+//  • ffmpeg records the stream into 10-second segments (a rolling buffer on
+//    disk, per-session length: 20 minutes by default, 5–120 configurable) AND
+//    pipes the audio out raw (16 kHz mono) at the same time, PeakCut-style.
+//    The audio clock is the master clock: per-second loudness is computed in
+//    Node from the pipe, and the pending audio is transcribed in ~7-second
+//    steps, each cut at the quietest second nearby so words are not split —
+//    so "what was just said" really is only seconds old. If a source gives
+//    ffmpeg no audio pipe, the engine falls back to measuring and
+//    transcribing each finished segment instead (the pre-pipe behaviour).
+//  • A spike watcher compares the last 5 seconds of loudness against the
+//    trailing ~3-minute baseline (PeakCut-style): a jump of roughly +60%
+//    (scaled by sensitivity) marks a spike. On Twitch streams, anonymous
+//    chat is counted per second and a chat surge marks a spike too. Chat is
+//    only ever counted, never invented.
+//  • Spikes, a periodic check every 3 minutes, and someone in the stream
 //    saying "clip it" all send the surrounding transcript window to the AI
 //    judge (deps.judgeLiveWindow: Gemini when a key is set, the local scorer
 //    otherwise). A clip is made when the words judge finds a moment AND the
 //    room reacted (the window overlaps a spike, or its loudness sits clearly
-//    above baseline) — two judges, like PeakCut. Every decision is recorded
-//    as a verdict the UI shows.
+//    above baseline) — two judges, like PeakCut. In "either" judge mode a
+//    words score of 90+ clips on its own. A must-clip setting can force the
+//    best moment when nothing has clipped for a while, and the creator's own
+//    trigger phrases (default "clip it, clip that") clip instantly with no
+//    AI check at all. Every decision is recorded as a verdict the UI shows.
 //  • Clips are assembled from the buffer and exported through the same
 //    vertical reframing + karaoke-caption path as VOD exports. If a window
 //    has no speech, the clip fails honestly — no fake captions are burned in.
 //  • Segment-boundary drift fix: stream-copy segments are cut on keyframes,
-//    so a "30-second" segment is really 30s ± a keyframe interval, and the
+//    so a segment is really its nominal length ± a keyframe interval, and the
 //    error compounds over hours. Every segment's true duration is measured
 //    once (ffprobe) and kept as a time map; transcript times, loudness
 //    positions and clip trims are all computed from real segment starts,
-//    not from index × 30.
+//    not from index × the nominal length.
 //  • Restart recovery (PeakCut-style): if the server restarts mid-recording,
 //    clips that died mid-render are re-rendered from the surviving buffer,
 //    and a session whose stream is still live (same stream id) resumes
@@ -41,10 +48,14 @@ import tls from 'tls';
 import { execFile, spawn } from 'child_process';
 import { createHash } from 'crypto';
 
-const SEGMENT_SECONDS = 30;
-const BUFFER_WINDOW_SECONDS = 10 * 60;
+const SEGMENT_SECONDS = 10;
+const DEFAULT_BUFFER_MIN = 20; // PeakCut buffer_min default (theirs: 5–120)
+const AUDIO_SR = 16000;        // the raw audio pipe: 16 kHz mono s16le
+const AUDIO_STEP_SECONDS = 7;  // transcribe the pending audio about every 7 s (PeakCut-style)
+const AUDIO_MAX_STEP_SECONDS = 30; // a step never takes more than this; it grows only when ASR lags
 const HOOK_WORDS = /\b(why|how|what if|wait|imagine|suddenly|actually|finally|secret|mistake|never|always|kyun|kaise|socho|lekin|phir|sach|bhai)\b/gi;
 const CLIP_WORDS = /\bclip(\s+(it|that|this))?\b/i;
+const AI_CHECK_EVERY_SECONDS = 180; // PeakCut ai_every_min = 3
 const AI_WINDOW_SECONDS = 240;
 const SPIKE_GAP_SECONDS = 45;
 const CLIP_GAP_SECONDS = 60;
@@ -184,11 +195,78 @@ export function jumpRatio(baselineAmps, currentAmps) {
   return cur / base - 1;
 }
 
-function medianValue(values) {
-  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
-  if (!sorted.length) return null;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+// Choose how many seconds of pending audio the next transcription step takes.
+// PeakCut cuts each step at the quietest moment between 4 and ~7 seconds in,
+// so a word is not split across steps; here the quietest *second* in that
+// range wins (the pipe gives us per-second loudness). When ASR has fallen
+// behind (a long backlog), the step grows — up to AUDIO_MAX_STEP_SECONDS —
+// again ending on a quiet second, so the transcript catches up in fewer,
+// bigger bites instead of spinning.
+export function pickQuietCutSecond(levelsDb, baseSec, pendingSec) {
+  if (pendingSec <= AUDIO_STEP_SECONDS) return pendingSec;
+  const lo = pendingSec > AUDIO_MAX_STEP_SECONDS ? 10 : 4;
+  const hi = Math.min(pendingSec > AUDIO_MAX_STEP_SECONDS ? AUDIO_MAX_STEP_SECONDS : AUDIO_STEP_SECONDS, Math.floor(pendingSec));
+  let best = hi, bestDb = Infinity;
+  for (let len = lo; len <= hi; len++) {
+    const db = levelsDb[Math.floor(baseSec) + len - 1];
+    const v = Number.isFinite(db) ? db : -70;
+    if (v < bestDb) { bestDb = v; best = len; }
+  }
+  return best;
+}
+
+// The creator's own trigger phrases ("clip it, clip that" by default in
+// PeakCut): matched against the live transcript's word stream, they clip
+// instantly with no AI check. Returns the parsed phrase list.
+export function parseTriggerPhrases(raw) {
+  return String(raw ?? 'clip it, clip that').split(',').map(p => p.trim().toLowerCase()).filter(Boolean).slice(0, 8);
+}
+
+function normToken(w) { return String(w || '').toLowerCase().replace(/[^a-z0-9']/g, ''); }
+
+// Find trigger-phrase matches in new transcript cues. Word times are
+// interpolated inside each cue (the live transcript is segment-timed, not
+// word-timed), which is plenty for a "clip the last 30 seconds" decision.
+export function findTriggerPhrases(cues, phrases) {
+  const hits = [];
+  if (!cues?.length || !phrases?.length) return hits;
+  const tokens = [];
+  for (const cue of cues) {
+    const words = String(cue.text || '').split(/\s+/).filter(Boolean);
+    words.forEach((w, i) => {
+      const tok = normToken(w);
+      if (tok) tokens.push({ tok, t: cue.start + (words.length > 1 ? (i / words.length) * Math.max(0, cue.end - cue.start) : 0) });
+    });
+  }
+  for (const phrase of phrases) {
+    const parts = String(phrase).split(/\s+/).map(normToken).filter(Boolean);
+    if (!parts.length || parts.length > tokens.length) continue;
+    for (let i = 0; i + parts.length <= tokens.length; i++) {
+      if (parts.every((p, j) => tokens[i + j].tok === p)) { hits.push({ phrase, t: tokens[i].t }); break; }
+    }
+  }
+  return hits;
+}
+
+// The words judge's 0–100 score for one picked moment, from the words alone
+// (hook words and excitement carry it; speech density, lively cue turnover
+// and a clip-shaped duration support it) — the reaction judge never feeds
+// into it, like PeakCut's split. Calibrated so plain narration lands under
+// 40, a decent moment sits in the 50s–70s, and only a genuinely electric
+// stretch reaches 90+. Used by either-mode (90+) and the must-clip floor (40+).
+export function wordsJudgeScore(cues, m) {
+  const mc = (cues || []).filter(c => c.end > m.start && c.start < m.end);
+  const text = mc.map(c => c.text).join(' ');
+  const words = text.match(/[\p{L}\p{N}']+/gu) || [];
+  if (words.length < 8) return 0;
+  const hookHits = (text.match(HOOK_WORDS) || []).length;
+  const excitement = Math.min(1, ((text.match(/!/g) || []).length) / 3);
+  const dur = Math.max(1, m.end - m.start);
+  const wps = words.length / dur;
+  const density = wps >= 2.2 ? 16 : wps >= 1.6 ? 10 : wps >= 1.0 ? 5 : 0;
+  const durBonus = dur >= 20 && dur <= 60 ? 10 : 4;
+  const score = Math.min(44, hookHits * 11) + excitement * 20 + density + Math.min(10, mc.length * 2) + durBonus;
+  return Math.round(Math.min(100, score));
 }
 
 // PeakCut-style channel links: youtube.com/@name or /channel/ID means the
@@ -200,7 +278,7 @@ export function normalizeLiveUrl(rawUrl) {
 
 export function createLiveManager(deps) {
   const { downloadsDir, exportsDir, dataDir, asrWorkerPath, runPythonJson,
-          buildVerticalFilter, buildKaraokeAss, makeKaraokeCues, driveUpload, broadcast, judgeLiveWindow, judgeLiveSignals } = deps;
+          buildVerticalFilter, buildKaraokeAss, makeKaraokeCues, driveUpload, broadcast, judgeLiveWindow } = deps;
   const sessionsFile = path.join(dataDir, 'live-sessions.json');
   const sessions = new Map();
 
@@ -217,10 +295,10 @@ export function createLiveManager(deps) {
       captionLang: s.captionLang, captionStyle: s.captionStyle,
       sensitivity: s.sensitivity, clipSeconds: s.clipSeconds,
       clipsPerHour: s.clipsPerHour ?? 4, minGapMin: s.minGapMin ?? 2,
-      aiEveryMin: s.aiEveryMin ?? 3, minClipScore: s.minClipScore ?? 55,
-      decisionMode: s.decisionMode || 'both', mustClipMin: s.mustClipMin ?? 0,
-      bufferMinutes: s.bufferMinutes ?? 10, triggerWords: s.triggerWords || [],
-      aiChecks: s.aiChecks || 0, aiSkipped: s.aiSkipped || 0, aiRejected: s.aiRejected || 0,
+      bufferMin: s.bufferMin ?? DEFAULT_BUFFER_MIN,
+      decideMode: s.decideMode || 'both',
+      mustClipMin: s.mustClipMin ?? 0,
+      triggerWords: s.triggerWords ?? 'clip it, clip that',
       transcribePeaks: s.transcribePeaks,
       elapsedSeconds: s.status === 'recording'
         ? Math.floor((Date.now() - new Date(s.startedAt).getTime()) / 1000)
@@ -233,7 +311,6 @@ export function createLiveManager(deps) {
       transcribedUpTo: Math.round(s.transcribedUpTo || 0),
       chatOn: !!s.chatOn,
       chatTotal: s.chatTotal || 0,
-      pendingJudgments: s.pendingAiQueue?.length || 0,
       chatLevels: chatCounts,
       spikes: s.spikes || 0,
       verdicts: (s.verdicts || []).slice(-6),
@@ -259,12 +336,15 @@ export function createLiveManager(deps) {
       if (!fs.existsSync(sessionsFile)) return;
       for (const raw of JSON.parse(fs.readFileSync(sessionsFile, 'utf8'))) {
         if (raw.status === 'recording') { raw.status = 'interrupted'; raw.error = 'Server restarted while recording.'; }
-        sessions.set(raw.id, { ...raw, proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(),
+        sessions.set(raw.id, { ...raw, proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(), analysisChain: Promise.resolve(),
           segDurations: raw.segDurations || {}, recoveryAttempted: !!raw.recoveryAttempted,
           levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
-          spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: 0, lastSaidAt: -999,
-          aiChecks: raw.aiChecks || 0, aiSkipped: raw.aiSkipped || 0, aiRejected: raw.aiRejected || 0,
-          verdicts: raw.verdicts || [], spikes: raw.spikes || 0, autoClipTimes: [] });
+          spike: null, pendingAi: null, lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999, verdicts: raw.verdicts || [], spikes: raw.spikes || 0, autoClipTimes: [],
+          bufferMin: raw.bufferMin ?? DEFAULT_BUFFER_MIN, decideMode: raw.decideMode || 'both', mustClipMin: raw.mustClipMin ?? 0,
+          triggerWords: raw.triggerWords ?? 'clip it, clip that', triggerPhrases: parseTriggerPhrases(raw.triggerWords),
+          lastClipWallAt: Date.now(), lastTriggerAt: -999,
+          audioBuf: Buffer.alloc(0), audioTotalBytes: 0, audioBaseSamples: 0, audioLevelSec: 0, audioStartSec: 0,
+          audioPipeSeen: false, audioDead: false, audioStepBusy: false, lagWarned: false, asrWarned: false });
       }
     } catch (err) { console.warn('Could not load persisted live sessions:', err.message); }
   }
@@ -282,7 +362,7 @@ export function createLiveManager(deps) {
 
   // True stream-time at which a segment starts, from the measured duration
   // map. Unknown segments count as the nominal length. This map is the fix
-  // for segment-boundary drift: index × 30 quietly diverges from the real
+  // for segment-boundary drift: index × the nominal length quietly diverges from the real
   // content over a long stream because stream-copy cuts land on keyframes.
   function segStartAt(s, index) {
     let t = 0;
@@ -312,9 +392,9 @@ export function createLiveManager(deps) {
     const workDir = path.join(segmentDir(s), `work-${clipId}`);
     try {
       const segments = listSegments(s);
-      if (!segments.length) throw new Error('The rolling buffer is empty — wait for the first 30s segment to finish recording.');
+      if (!segments.length) throw new Error('The rolling buffer is empty — wait for the first segment to finish recording.');
       const chosen = segments.filter(seg => segEndAt(s, seg.index) > startSec && segStartAt(s, seg.index) < startSec + durationSec);
-      if (!chosen.length) throw new Error('That part of the stream has already rolled out of the 10-minute buffer.');
+      if (!chosen.length) throw new Error(`That part of the stream has already rolled out of the ${s.bufferMin ?? DEFAULT_BUFFER_MIN}-minute buffer.`);
       chosen.forEach(seg => s.inUse.add(seg.name));
       fs.mkdirSync(workDir, { recursive: true });
       try {
@@ -373,6 +453,9 @@ export function createLiveManager(deps) {
   }
 
   function queueClip(s, opts) {
+    // Any clip — judged, manual, trigger, requested — resets the must-clip
+    // clock (PeakCut measures "no clip for a while" from the last clip made).
+    s.lastClipWallAt = Date.now();
     // Serialize exports per session so live transcription/exports don't pile up.
     const run = s.clipChain.then(() => exportWindowClip(s, opts));
     s.clipChain = run.catch(() => {});
@@ -381,32 +464,9 @@ export function createLiveManager(deps) {
 
   // ── Verdicts: every judging decision, shown in the UI ─────────────────────
   function addVerdict(s, atSec, result) {
-    if (/^Skipped:/i.test(result)) s.aiSkipped = (s.aiSkipped || 0) + 1;
-    if (/judge said no|below the minimum score|not enough reaction/i.test(result)) s.aiRejected = (s.aiRejected || 0) + 1;
     s.verdicts.push({ t: Math.round(atSec), result });
     if (s.verdicts.length > 6) s.verdicts.splice(0, s.verdicts.length - 6);
     broadcast('live_verdict', { sessionId: s.id, verdict: s.verdicts.at(-1) });
-  }
-
-  // Keep separate triggers while transcription catches up. A single pending
-  // slot used to let a later spike overwrite the earlier one.
-  function enqueueJudgment(s, item) {
-    const queue = s.pendingAiQueue || (s.pendingAiQueue = []);
-    const anchor = Number.isFinite(item.anchorSec) ? item.anchorSec : item.windowStart;
-    const duplicate = queue.find(q => Math.abs((q.anchorSec ?? q.windowStart) - anchor) < 12);
-    if (duplicate) {
-      duplicate.peakId ||= item.peakId || null;
-      duplicate.windowStart = Math.min(duplicate.windowStart, item.windowStart);
-      duplicate.windowEnd = Math.max(duplicate.windowEnd, item.windowEnd);
-      duplicate.why = [...new Set([duplicate.why, item.why].filter(Boolean))].join(' · ');
-      return;
-    }
-    queue.push({ ...item, anchorSec: anchor, queuedAt: Date.now() });
-    queue.sort((a, b) => a.windowEnd - b.windowEnd);
-    if (queue.length > 12) {
-      const dropped = queue.shift();
-      addVerdict(s, dropped.anchorSec, 'Skipped: too many moments queued while transcription caught up');
-    }
   }
 
   // ── Spike watcher (PeakCut-style) ─────────────────────────────────────────
@@ -417,10 +477,7 @@ export function createLiveManager(deps) {
     if (n < 60) return;
     const jumpThreshold = 1.1 - (s.sensitivity / 100) * 0.8; // sens 0→+110% … 60→+62% … 100→+30%
     const amps = s.levelsDb.map(db => Math.pow(10, db / 20));
-    const baseline = medianValue(amps.slice(Math.max(0, n - 190), n - 10));
-    const current = medianValue(amps.slice(n - 5));
-    // Median windows require a sustained rise and ignore one-frame pops.
-    const loudJump = baseline > 0 && current > 0 ? current / baseline - 1 : null;
+    const loudJump = jumpRatio(amps.slice(Math.max(0, n - 190), n - 10), amps.slice(n - 5));
     const why = [];
     if (loudJump !== null && loudJump >= jumpThreshold) why.push(`loudness +${Math.round(loudJump * 100)}%`);
     if (s.chatOn || s.chatTotal > 0) {
@@ -445,59 +502,40 @@ export function createLiveManager(deps) {
     // The AI judges the stretch around the jump once its transcript is ready.
     // Chat spikes are mapped back from the live edge to buffer time first.
     const isChatOnly = why.every(w => w.startsWith('chat'));
-    // Chat is timestamped at the live edge, while video trails it. Anchor it
-    // to current stream time minus ingest lag, not the older segment being analyzed.
-    const nowSec = Math.floor((Date.now() - new Date(s.startedAt).getTime()) / 1000);
-    const center = isChatOnly ? Math.max(0, nowSec - CHAT_LAG_SECONDS) : atSec;
-    enqueueJudgment(s, { windowStart: Math.max(0, center - 30), windowEnd: center + 20,
-      anchorSec: center, why: reason, peakId: peak.id });
+    const center = isChatOnly ? Math.max(0, atSec + 30 - CHAT_LAG_SECONDS) : atSec;
+    s.pendingAi = { windowStart: Math.max(0, center - 30), windowEnd: center + 20, why: reason, peakId: peak.id };
   }
 
   // ── The two judges ────────────────────────────────────────────────────────
   // Judge 1 (words) picks a moment from the transcript window. Judge 2 (the
   // room) confirms it: the window came from a spike or a "clip it", or the
   // moment's own loudness sits clearly above the trailing baseline.
-  function momentReactionScore(s, m) {
+  function momentLoudnessOk(s, m) {
     const levels = s.levelsDb;
     const a = Math.max(0, Math.floor(m.start)), b = Math.min(levels.length, Math.ceil(m.end));
-    if (b - a < 3) return { score: 0, audio: 0, chat: 0, evidence: 'no signal window' };
-    const momentAvg = medianValue(levels.slice(a, b));
+    if (b - a < 3) return false;
+    const momentAvg = levels.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
     const baseSlice = levels.slice(Math.max(0, a - 190), Math.max(0, a - 10));
-    if (baseSlice.length < 20) return { score: 0, audio: 0, chat: 0, evidence: 'warming up' };
-    const baseAvg = medianValue(baseSlice);
-    if (momentAvg == null || baseAvg == null) return { score: 0, audio: 0, chat: 0, evidence: 'audio unavailable' };
-    const threshold = 1.1 - (s.sensitivity / 100) * 0.8;
-    const audioRatio = Math.pow(10, (momentAvg - baseAvg) / 20);
-    const audio = Math.max(0, Math.min(100, Math.round(((audioRatio - 1) / threshold) * 65)));
-    let chat = 0;
-    if (s.chatOn || s.chatTotal > 0) {
-      const lag = /^https?:\/\/(?:www\.)?twitch\.tv\//i.test(s.url || '') ? CHAT_LAG_SECONDS : 0;
-      const chatStart = Math.max(0, Math.floor(m.start + lag));
-      const chatEnd = Math.min(Math.floor((Date.now() - new Date(s.startedAt).getTime()) / 1000), Math.ceil(m.end + lag));
-      const baseStart = Math.max(0, chatStart - 190), baseEnd = Math.max(baseStart, chatStart - 10);
-      const baseCount = Array.from({ length: Math.max(0, baseEnd - baseStart) }, (_, i) => s.chatPerSec[baseStart + i] || 0);
-      const eventCount = Array.from({ length: Math.max(0, chatEnd - chatStart) }, (_, i) => s.chatPerSec[chatStart + i] || 0);
-      const baseRate = baseCount.reduce((sum, n) => sum + n, 0) / Math.max(1, baseCount.length);
-      const eventRate = eventCount.reduce((sum, n) => sum + n, 0) / Math.max(1, eventCount.length);
-      const ratio = eventRate / Math.max(0.02, baseRate);
-      if (eventRate >= 0.4) chat = Math.max(0, Math.min(100, Math.round(((ratio - 1) / threshold) * 65)));
-    }
-    const score = audio && chat ? Math.round(audio * 0.55 + chat * 0.45) : Math.max(audio, chat);
-    const evidence = [audio >= 65 ? `audio +${(momentAvg - baseAvg).toFixed(1)} dB` : '', chat >= 65 ? 'Twitch chat surge' : ''].filter(Boolean).join(' · ') || 'no audience signal';
-    return { score, audio, chat, evidence };
+    if (baseSlice.length < 20) return true; // not enough history to argue
+    const baseAvg = baseSlice.reduce((x, y) => x + y, 0) / baseSlice.length;
+    return momentAvg >= baseAvg + 2.5;
   }
 
-  async function aiCheck(s, { windowStart, windowEnd, why, peakId = null, anchorSec = null }) {
+  async function aiCheck(s, { windowStart, windowEnd, why, peakId = null }) {
     const cues = (s.transcript || []).filter(c => c.end > windowStart && c.start < windowEnd);
     if (cues.length < 3) { addVerdict(s, windowEnd, `Skipped: not enough speech in the window (${why})`); return; }
-    const mustDue = (s.mustClipMin || 0) > 0 && windowEnd - (s.lastClipMadeAt || 0) >= s.mustClipMin * 60;
-    if (!mustDue && windowEnd - s.lastClipMadeAt < (s.minGapMin ?? 2) * 60 && s.lastClipMadeAt > 0) {
+    if (windowEnd - s.lastClipMadeAt < (s.minGapMin ?? 2) * 60 && s.lastClipMadeAt > 0) {
       addVerdict(s, windowEnd, 'Skipped: too close to the last clip (min gap)');
       return;
     }
     const nowMs = Date.now();
+    // Must-clip (PeakCut): when nothing has clipped for mustClipMin minutes,
+    // the best moment is forced through — it bypasses the hourly cap and the
+    // reaction gate, but still needs a words score of 40+.
+    const must = (s.mustClipMin ?? 0) > 0
+      && nowMs - (s.lastClipWallAt || new Date(s.startedAt).getTime()) >= s.mustClipMin * 60000;
     s.autoClipTimes = (s.autoClipTimes || []).filter(t => nowMs - t < 3600_000);
-    if (s.autoClipTimes.length >= (s.clipsPerHour ?? 4) && !mustDue) {
+    if (s.autoClipTimes.length >= (s.clipsPerHour ?? 4) && !must) {
       addVerdict(s, windowEnd, `Skipped: ${s.clipsPerHour ?? 4} clips this hour already`);
       return;
     }
@@ -506,63 +544,158 @@ export function createLiveManager(deps) {
       return;
     }
     let moments = [];
-    s.aiChecks = (s.aiChecks || 0) + 1;
-    try { moments = await judgeLiveWindow(cues, windowStart, { title: s.title, uploader: s.url, aiEveryMin: s.aiEveryMin, mustDue }); }
+    try { moments = await judgeLiveWindow(cues, windowStart); }
     catch (err) { addVerdict(s, windowEnd, `AI error: ${String(err.message).slice(0, 90)}`); return; }
     if (!moments.length) { addVerdict(s, windowEnd, `Words judge: nothing clip-worthy (${why})`); return; }
-    const valid = moments.filter(m => Number.isFinite(Number(m.start)) && Number.isFinite(Number(m.end)) && Number(m.end) > Number(m.start));
-    if (!valid.length) { addVerdict(s, windowEnd, `Skipped: the words judge returned no usable timestamps (${why})`); return; }
-    const distanceToAnchor = m => !Number.isFinite(anchorSec) ? 0
-      : anchorSec < m.start ? m.start - anchorSec : anchorSec > m.end ? anchorSec - m.end : 0;
-    valid.sort((a, b) => distanceToAnchor(a) - distanceToAnchor(b) || (Number(b.score) || 0) - (Number(a.score) || 0));
-    const m = valid[0];
-    if (Number.isFinite(anchorSec) && distanceToAnchor(m) > 18) {
-      addVerdict(s, windowEnd, `Skipped: no transcript moment close enough to the ${why.toLowerCase()} trigger`);
-      return;
-    }
-    const wordsScore = Math.max(0, Math.min(100, Number(m.score) || 0));
-    const minimumScore = mustDue ? Math.min(40, s.minClipScore) : s.minClipScore;
-    if (wordsScore < minimumScore) {
-      addVerdict(s, windowEnd, `Words judge said no: score ${Math.round(wordsScore)} is below the ${Math.round(minimumScore)} minimum`);
-      return;
-    }
+    const m = moments[0];
+    const score = wordsJudgeScore(cues, m);
     const fromTrigger = /jump|clip/i.test(why);
-    let signalMoments = null;
-    if (typeof judgeLiveSignals === 'function') {
-      const sigStart = Math.max(0, Math.floor(windowStart));
-      const sigEnd = Math.min(s.levelsDb.length, Math.ceil(windowEnd));
-      const chatLag = /^https?:\/\/(?:www\.)?twitch\.tv\//i.test(s.url || '') ? CHAT_LAG_SECONDS : 0;
-      const chatStart = Math.max(0, sigStart + chatLag);
-      const chatEnd = Math.max(chatStart, sigEnd + chatLag);
-      try {
-        signalMoments = await judgeLiveSignals({ levels: s.levelsDb.slice(sigStart, sigEnd), baselineLevels: s.levelsDb,
-          chat: Array.from({ length: Math.max(0, chatEnd - chatStart) }, (_, i) => s.chatPerSec[chatStart + i] || 0),
-          start: sigStart, end: sigEnd });
-      } catch { signalMoments = null; }
+    let confirmed = fromTrigger || momentLoudnessOk(s, m);
+    let how = fromTrigger ? why.toLowerCase() : 'both judges agreed';
+    if (!confirmed && s.decideMode === 'either' && score >= 90) {
+      // Either-mode (PeakCut): the words judge alone, when it is very sure.
+      confirmed = true;
+      how = `words judge very sure (score ${score}/100)`;
     }
-    const signalMatches = Array.isArray(signalMoments) ? signalMoments.filter(signal =>
-      signal.end >= m.start - 10 && signal.start <= m.end + 10 && signal.score >= 50) : [];
-    const reaction = momentReactionScore(s, m);
-    const reactionScore = signalMoments ? Math.max(0, ...signalMatches.map(signal => signal.score)) : reaction.score;
-    const bothJudges = signalMoments ? signalMatches.length > 0 : reactionScore >= 65;
-    const wordsSure = s.decisionMode === 'either' && wordsScore >= 90;
-    if (!bothJudges && !wordsSure && !mustDue) {
-      const signalEvidence = signalMoments ? 'no matching audience-reaction moment' : reaction.evidence;
-      addVerdict(s, windowEnd, `Reaction judge said no: words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} (${signalEvidence})`);
+    if (!confirmed && must && score >= 40) {
+      confirmed = true;
+      how = `must-clip: no clip for ${s.mustClipMin} min, best moment forced (score ${score}/100)`;
+    }
+    if (!confirmed) {
+      addVerdict(s, windowEnd, must
+        ? `Must-clip was due, but the best moment only scored ${score}/100 — not forced`
+        : `Reaction judge said no: words scored ${score}/100 but the room stayed quiet`);
       return;
     }
-    const durationSec = clamp(s.clipSeconds, 15, 90, 45);
-    const startSec = Math.max(0, Math.round((Number(m.start) + Number(m.end) - durationSec) / 2));
-    const decision = mustDue && !bothJudges && !wordsSure ? 'scheduled fallback' : wordsSure && !bothJudges ? 'high-confidence words judge' : 'both judges agreed';
-    const signalReason = signalMatches[0]?.reason || reaction.evidence;
-    const reason = `PeakCut dual judge: ${(m.reason || m.title || 'transcript moment')} · words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} (${signalReason}) · ${decision}${fromTrigger ? ` · ${why.toLowerCase()}` : ''}`;
+    const durationSec = Math.min(90, Math.max(15, Math.round(m.end - m.start)));
+    const reason = `AI judge: ${(m.reason || m.title || 'transcript moment')} · words score ${score}/100 · confirmed by ${how}`;
     s.lastClipMadeAt = m.start;
     s.autoClipTimes.push(Date.now());
-    addVerdict(s, windowEnd, `Clipped: ${decision}${fromTrigger ? ` · ${why.toLowerCase()}` : ''}`);
+    addVerdict(s, windowEnd, `Clipped: ${how}`);
     const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
     if (peak) peak.status = 'clipping';
-    queueClip(s, { startSec, durationSec, score: Number.isFinite(Number(m.score)) ? Math.round(Number(m.score)) : null, reason })
+    queueClip(s, { startSec: Math.max(0, m.start), durationSec, score, reason })
       .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } });
+  }
+
+  // ── Triggers in new transcript cues (shared by both transcription paths) ──
+  // The built-in "clip it" queues an AI check around the moment; the
+  // creator's own trigger phrases clip instantly, no judges involved.
+  function scanTriggers(s, newCues) {
+    for (const cue of newCues) {
+      if (CLIP_WORDS.test(cue.text) && cue.start - s.lastSaidAt > SPIKE_GAP_SECONDS) {
+        s.lastSaidAt = cue.start;
+        s.pendingAi = { windowStart: Math.max(0, cue.start - 60), windowEnd: cue.start + 15, why: 'Someone said "clip"', peakId: null };
+      }
+    }
+    for (const hit of findTriggerPhrases(newCues, s.triggerPhrases || [])) {
+      if (hit.t - (s.lastTriggerAt ?? -999) <= SPIKE_GAP_SECONDS) continue;
+      s.lastTriggerAt = hit.t;
+      s.lastClipMadeAt = hit.t; // the judges' min-gap now measures from here too
+      addVerdict(s, hit.t, `Clipped: trigger phrase "${hit.phrase}" — no AI check`);
+      queueClip(s, { startSec: Math.max(0, hit.t - 30), durationSec: 32, reason: `Trigger phrase: "${hit.phrase}"` });
+    }
+  }
+
+  // ── Judging that is due (shared): a queued spike/"clip" check first, else
+  // the scheduled check over the recent transcript.
+  async function dispatchChecks(s) {
+    if (s.pendingAi && s.transcribedUpTo >= s.pendingAi.windowEnd) {
+      const pending = s.pendingAi; s.pendingAi = null;
+      await aiCheck(s, pending);
+    } else if (s.transcribedUpTo - s.lastAiCheckAt >= AI_CHECK_EVERY_SECONDS && s.transcribedUpTo > AI_WINDOW_SECONDS / 2) {
+      s.lastAiCheckAt = s.transcribedUpTo;
+      await aiCheck(s, { windowStart: Math.max(0, s.transcribedUpTo - AI_WINDOW_SECONDS), windowEnd: s.transcribedUpTo, why: 'scheduled check' });
+    }
+  }
+
+  // ── The raw audio pipe (PeakCut's engine core) ────────────────────────────
+  // ffmpeg's second output is 16 kHz mono s16le on stdout. The samples are
+  // the session's master clock: per-second loudness is computed here, and
+  // the not-yet-transcribed audio waits in s.audioBuf for the next step.
+  function writeWavFile(filePath, pcm) {
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
+    header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22); header.writeUInt32LE(AUDIO_SR, 24); header.writeUInt32LE(AUDIO_SR * 2, 28);
+    header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34); header.write('data', 36);
+    header.writeUInt32LE(pcm.length, 40);
+    fs.writeFileSync(filePath, Buffer.concat([header, pcm]));
+  }
+
+  function feedAudio(s, chunk) {
+    if (!chunk?.length || s.status !== 'recording') return;
+    s.audioPipeSeen = true;
+    s.audioBuf = s.audioBuf?.length ? Buffer.concat([s.audioBuf, chunk]) : chunk;
+    s.audioTotalBytes += chunk.length;
+    const totalSamples = Math.floor(s.audioTotalBytes / 2);
+    // Turn every newly completed second into a loudness reading.
+    const readySecs = Math.floor(totalSamples / AUDIO_SR);
+    while (s.audioLevelSec < readySecs) {
+      const secIndex = Math.floor((s.audioStartSec || 0) + s.audioLevelSec);
+      const offset = (s.audioLevelSec * AUDIO_SR - s.audioBaseSamples) * 2;
+      let sum = 0;
+      for (let i = 0; i < AUDIO_SR; i++) {
+        const v = s.audioBuf.readInt16LE(offset + i * 2) / 32768;
+        sum += v * v;
+      }
+      const db = sum > 0 ? Math.max(-70, 20 * Math.log10(Math.sqrt(sum / AUDIO_SR))) : -70;
+      while (s.levelsDb.length < secIndex) s.levelsDb.push(-70);
+      s.levelsDb[secIndex] = Number(db.toFixed(1));
+      s.audioLevelSec += 1;
+    }
+    if (s.levelsDb.length) {
+      const last = s.levelsDb[s.levelsDb.length - 1];
+      broadcast('live_status', { sessionId: s.id, status: s.status, elapsedSeconds: publicSession(s).elapsedSeconds, loudness: { at: s.levelsDb.length - 1, rmsDb: last, peakDb: last } });
+    }
+    watchSpikes(s);
+    // Transcribe in ~7-second steps, serialized with everything else.
+    const pendingSec = (Math.floor(s.audioTotalBytes / 2) - s.audioBaseSamples) / AUDIO_SR;
+    if (pendingSec >= AUDIO_STEP_SECONDS && !s.audioStepBusy) {
+      s.audioStepBusy = true;
+      s.analysisChain = (s.analysisChain || Promise.resolve())
+        .then(() => transcribeStep(s))
+        .catch(err => console.warn('Live transcription step failed:', err.message))
+        .finally(() => { s.audioStepBusy = false; });
+    }
+  }
+
+  async function transcribeStep(s, flush = false) {
+    let pendingSec = (Math.floor(s.audioTotalBytes / 2) - s.audioBaseSamples) / AUDIO_SR;
+    if (pendingSec < 1 || (!flush && pendingSec < AUDIO_STEP_SECONDS)) return;
+    if (pendingSec > 120) {
+      // ASR is far behind the stream: drop a minute of untranscribed audio
+      // rather than letting the pending buffer grow for hours.
+      const dropSamples = 60 * AUDIO_SR;
+      s.audioBuf = s.audioBuf.subarray(dropSamples * 2);
+      s.audioBaseSamples += dropSamples;
+      pendingSec -= 60;
+      if (!s.lagWarned) { s.lagWarned = true; addVerdict(s, s.audioStartSec + s.audioBaseSamples / AUDIO_SR, 'Live transcription fell behind; skipped 60s of audio to catch up'); }
+    }
+    const baseSec = (s.audioStartSec || 0) + s.audioBaseSamples / AUDIO_SR;
+    const cutSec = flush ? Math.min(pendingSec, AUDIO_MAX_STEP_SECONDS) : pickQuietCutSecond(s.levelsDb, baseSec, pendingSec);
+    const cutSamples = Math.max(1, Math.floor(cutSec * AUDIO_SR));
+    const pcm = s.audioBuf.subarray(0, cutSamples * 2);
+    const wavPath = path.join(segmentDir(s), `step-${Math.round(baseSec * 10)}.wav`);
+    let newCues = [];
+    try {
+      writeWavFile(wavPath, pcm);
+      const asr = await runPythonJson(asrWorkerPath, [wavPath, s.captionLang], 20 * 60 * 1000);
+      newCues = (asr.segments || []).map(c => ({ start: baseSec + Number(c.start || 0), end: baseSec + Number(c.end || 0), text: String(c.text || '') })).filter(c => c.text.trim());
+    } catch (err) {
+      if (!s.asrWarned) { s.asrWarned = true; addVerdict(s, baseSec, 'Live transcription unavailable; peaks use loudness only'); }
+    } finally {
+      try { fs.rmSync(wavPath, { force: true }); } catch { /* best effort */ }
+    }
+    // Consume the audio either way: a failed step must not spin forever.
+    s.audioBuf = s.audioBuf.subarray(cutSamples * 2);
+    if (!s.audioBuf.length) s.audioBuf = Buffer.alloc(0);
+    s.audioBaseSamples += cutSamples;
+    if (newCues.length) s.transcript.push(...newCues);
+    s.transcribedUpTo = Math.max(s.transcribedUpTo, baseSec + cutSec);
+    scanTriggers(s, newCues);
+    await dispatchChecks(s);
+    persist();
   }
 
   // ── Segment analysis: loudness per second, live transcript, triggers ─────
@@ -583,51 +716,15 @@ export function createLiveManager(deps) {
       for (let i = 0; i < s.levelsDb.length; i++) if (s.levelsDb[i] === undefined) s.levelsDb[i] = -70;
     } catch (err) { console.warn(`Loudness failed for ${seg.name}:`, err.message); }
 
-    // 2) Live transcription of this segment (the transcript everything reads).
+    // 2) Live transcription of this segment (fallback path: only used when
+    // the source gave ffmpeg no audio pipe — see poll()).
     try {
       const asr = await runPythonJson(asrWorkerPath, [seg.filePath, s.captionLang], 20 * 60 * 1000);
       const newCues = (asr.segments || []).map(c => ({ start: atSec + Number(c.start || 0), end: atSec + Number(c.end || 0), text: String(c.text || '') })).filter(c => c.text.trim());
-      if (newCues.length) s.transcript.push(...newCues);
-      // Advance the analyzed media clock even through silent segments, so a
-      // queued chat/audio event does not wait forever for new speech.
-      s.transcribedUpTo = Math.max(s.transcribedUpTo, atSec + (s.segDurations[seg.index] || SEGMENT_SECONDS));
       if (newCues.length) {
-        // "Clip it" said out loud in the stream queues an AI check at once.
-        for (const cue of newCues) {
-          if (CLIP_WORDS.test(cue.text) && cue.start - s.lastSaidAt > SPIKE_GAP_SECONDS) {
-            s.lastSaidAt = cue.start;
-            enqueueJudgment(s, { windowStart: Math.max(0, cue.start - 30), windowEnd: cue.start + 15,
-              anchorSec: cue.start, why: 'Someone said "clip"', peakId: null });
-          }
-        }
-        const phrases = s.triggerWords || [];
-        if (phrases.length) {
-          const normalize = value => String(value || '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-          const recent = s.transcript.filter(c => c.end >= atSec - 35);
-          const joined = normalize(recent.map(c => c.text).join(' '));
-          const matched = phrases.find(phrase => {
-            const needle = normalize(phrase);
-            return needle.length >= 3 && (` ${joined} `).includes(` ${needle} `);
-          });
-          if (matched && newCues.at(-1).start - s.lastCustomTriggerAt > SPIKE_GAP_SECONDS) {
-            const anchor = newCues.at(-1).start;
-            const nowMs = Date.now();
-            s.autoClipTimes = (s.autoClipTimes || []).filter(t => nowMs - t < 3600_000);
-            if (s.autoClipTimes.length >= s.clipsPerHour) {
-              addVerdict(s, anchor, `Skipped: ${s.clipsPerHour} clips this hour already`);
-            } else if (s.lastClipMadeAt > 0 && anchor - s.lastClipMadeAt < s.minGapMin * 60) {
-              addVerdict(s, anchor, 'Skipped: too close to the last clip (min gap)');
-            } else {
-              s.lastCustomTriggerAt = anchor;
-              s.lastClipMadeAt = anchor;
-              s.autoClipTimes.push(nowMs);
-              const durationSec = s.clipSeconds;
-              const startSec = Math.max(0, Math.round(anchor - durationSec * 0.4));
-              addVerdict(s, anchor, `Clipped directly: spoken trigger “${matched}”`);
-              queueClip(s, { startSec, durationSec, reason: `Spoken trigger: ${matched}` });
-            }
-          }
-        }
+        s.transcript.push(...newCues);
+        s.transcribedUpTo = Math.max(s.transcribedUpTo, atSec + (s.segDurations[seg.index] || SEGMENT_SECONDS));
+        scanTriggers(s, newCues);
       }
     } catch (err) {
       if (!s.asrWarned) { s.asrWarned = true; addVerdict(s, atSec, 'Live transcription unavailable; peaks use loudness only'); }
@@ -635,14 +732,7 @@ export function createLiveManager(deps) {
 
     // 3) Spikes, then any judging that is due.
     watchSpikes(s);
-    const pending = s.pendingAiQueue?.[0];
-    if (pending && s.transcribedUpTo >= pending.windowEnd) {
-      s.pendingAiQueue.shift();
-      await aiCheck(s, pending);
-    } else if (!pending && s.transcribedUpTo - s.lastAiCheckAt >= (s.aiEveryMin || 3) * 60 && s.transcribedUpTo > AI_WINDOW_SECONDS / 2) {
-      s.lastAiCheckAt = s.transcribedUpTo;
-      await aiCheck(s, { windowStart: Math.max(0, s.transcribedUpTo - AI_WINDOW_SECONDS), windowEnd: s.transcribedUpTo, why: 'scheduled check' });
-    }
+    await dispatchChecks(s);
     persist();
   }
 
@@ -686,19 +776,36 @@ export function createLiveManager(deps) {
     if (s.status !== 'recording') return;
     const segments = listSegments(s);
     // A segment is "complete" when a newer segment exists (ffmpeg closed it).
-    for (const seg of segments.slice(0, -1)) {
-      if (s.processed.has(seg.name)) continue;
-      s.processed.add(seg.name);
-      // Serialize per session so the live transcript stays in stream order.
-      s.analysisChain = (s.analysisChain || Promise.resolve())
-        .then(() => analyzeSegment(s, seg))
-        .catch(err => console.warn('Segment analysis failed:', err.message));
+    const complete = segments.slice(0, -1);
+    // Keep the true-duration time map current either way (one cheap ffprobe
+    // per finished segment) — clip assembly reads segment times from it.
+    if (!s.segDurations) s.segDurations = {};
+    for (const seg of complete) {
+      if (!(seg.index in s.segDurations)) {
+        try { s.segDurations[seg.index] = await segmentDuration(seg.filePath); } catch { /* nominal length is the fallback */ }
+      }
     }
-    // Rolling window cleanup (~10 min), protecting in-use / unprocessed segments.
+    // Watchdog: if the audio pipe has produced nothing ~25 s in, this
+    // source gave ffmpeg no usable audio track — fall back to analysing
+    // each finished segment (loudness + transcription) as before.
+    if (!s.audioPipeSeen && !s.audioDead && Date.now() - new Date(s.startedAt).getTime() > 25000) s.audioDead = true;
+    if (s.audioDead) {
+      for (const seg of complete) {
+        if (s.processed.has(seg.name)) continue;
+        s.processed.add(seg.name);
+        // Serialize per session so the live transcript stays in stream order.
+        s.analysisChain = (s.analysisChain || Promise.resolve())
+          .then(() => analyzeSegment(s, seg))
+          .catch(err => console.warn('Segment analysis failed:', err.message));
+      }
+    }
+    // Rolling window cleanup (the session's buffer length), protecting
+    // in-use segments — and, on the fallback path, unprocessed ones.
     const newestStart = segments.length ? segStartAt(s, segments.at(-1).index) : 0;
+    const keepSec = (s.bufferMin ?? DEFAULT_BUFFER_MIN) * 60;
     for (const seg of segments) {
       const segStart = segStartAt(s, seg.index);
-      if (newestStart - segStart > (s.bufferMinutes || (BUFFER_WINDOW_SECONDS / 60)) * 60 && !s.inUse.has(seg.name) && s.processed.has(seg.name)) {
+      if (newestStart - segStart > keepSec && !s.inUse.has(seg.name) && (!s.audioDead || s.processed.has(seg.name))) {
         try { fs.unlinkSync(seg.filePath); } catch { /* already gone */ }
       }
     }
@@ -709,13 +816,21 @@ export function createLiveManager(deps) {
   // numbering when a recording is resumed after a restart.
   function beginIngest(s, mediaUrl, startNumber) {
     fs.mkdirSync(segmentDir(s), { recursive: true });
+    if (s.audioStartSec == null) s.audioStartSec = startNumber > 0 ? segStartAt(s, startNumber) : 0;
     const segPattern = path.join(segmentDir(s), 'seg-%05d.ts');
-    const args = ['-y', '-i', mediaUrl, '-c', 'copy', '-f', 'segment',
+    // Two outputs (PeakCut-style): the video buffer as stream-copy segments,
+    // and the audio again as raw 16 kHz mono on stdout — the pipe that
+    // drives per-second loudness and the ~7-second transcription steps.
+    // The audio maps are optional (?) so a video-only source still records;
+    // poll()'s watchdog then falls back to per-segment analysis.
+    const args = ['-y', '-i', mediaUrl, '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-f', 'segment',
       '-segment_time', String(SEGMENT_SECONDS), '-segment_format', 'mpegts', '-reset_timestamps', '1'];
     if (startNumber > 0) args.push('-segment_start_number', String(startNumber));
-    args.push(segPattern);
+    args.push(segPattern, '-map', '0:a:0?', '-vn', '-ac', '1', '-ar', String(AUDIO_SR), '-f', 's16le', 'pipe:1');
     const proc = spawn('ffmpeg', args, { windowsHide: true });
     s.proc = proc;
+    proc.stdout.on('data', d => feedAudio(s, d));
+    proc.stdout.on('end', () => { if (s.status === 'recording') s.audioDead = true; });
     let stderrTail = '';
     proc.stderr.on('data', d => { stderrTail = (stderrTail + d.toString()).slice(-2000); });
     proc.on('error', err => {
@@ -813,20 +928,21 @@ export function createLiveManager(deps) {
       transcribePeaks: !!opts.transcribePeaks,
       clipsPerHour: clamp(opts.clipsPerHour, 1, 60, 4),
       minGapMin: clamp(opts.minGapMin, 0, 60, 2),
-      aiEveryMin: clamp(opts.aiEveryMin, 1, 30, 3),
-      minClipScore: clamp(opts.minClipScore, 0, 100, 55),
-      decisionMode: opts.decisionMode === 'either' ? 'either' : 'both',
+      bufferMin: clamp(opts.bufferMin, 5, 120, DEFAULT_BUFFER_MIN),
+      decideMode: opts.decideMode === 'either' ? 'either' : 'both',
       mustClipMin: clamp(opts.mustClipMin, 0, 240, 0),
-      bufferMinutes: clamp(opts.bufferMinutes, 5, 120, 10),
-      triggerWords: String(opts.triggerWords || '').split(',').map(x => x.trim()).filter(x => x.length >= 3 && x.length <= 80).slice(0, 12),
+      triggerWords: String(opts.triggerWords ?? 'clip it, clip that').slice(0, 200),
+      triggerPhrases: parseTriggerPhrases(opts.triggerWords),
+      lastClipWallAt: Date.now(), lastTriggerAt: -999,
       autoClipTimes: [],
-      aiChecks: 0, aiSkipped: 0, aiRejected: 0,
       peaks: [], clips: [], loudnessHistory: [], error: null,
-      proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(), segDurations: {},
+      proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(), analysisChain: Promise.resolve(), segDurations: {},
       streamId: streamId || null,
       levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
-      spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: 0, lastSaidAt: -999, lastCustomTriggerAt: -999,
+      spike: null, pendingAi: null, lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999,
       verdicts: [], spikes: 0, asrWarned: false,
+      audioBuf: Buffer.alloc(0), audioTotalBytes: 0, audioBaseSamples: 0, audioLevelSec: 0, audioStartSec: 0,
+      audioPipeSeen: false, audioDead: false, audioStepBusy: false, lagWarned: false,
     };
     sessions.set(id, s);
     startChat(s);
@@ -846,7 +962,13 @@ export function createLiveManager(deps) {
       try { s.proc?.kill('SIGTERM'); } catch { /* already gone */ }
       try { s.chatSocket?.destroy(); } catch { /* already gone */ }
       s.chatOn = false;
-      // Analyze the final complete segments we already have (skip the partial last one).
+      // Flush whatever audio is still waiting so the saved transcript is
+      // complete (no new AI checks are started after a user stop).
+      if (s.audioPipeSeen && !s.audioDead) {
+        s.analysisChain = (s.analysisChain || Promise.resolve())
+          .then(() => transcribeStep(s, true))
+          .catch(err => console.warn('Final transcription flush failed:', err.message));
+      }
       persist();
       broadcast('live_status', { sessionId: s.id, status: 'ended' });
     }
@@ -858,7 +980,7 @@ export function createLiveManager(deps) {
     if (!s) throw new Error('Live session not found.');
     const secs = clamp(seconds, 15, 90, s.clipSeconds);
     const segments = listSegments(s);
-    if (segments.length < 2) throw new Error('Not enough of the stream has been recorded yet — wait for at least one full 30s segment.');
+    if (segments.length < 2) throw new Error('Not enough of the stream has been recorded yet — wait for at least two segments.');
     const totalSec = segStartAt(s, segments.at(-1).index); // start of the last (still-recording) segment, on the true time map
     const startSec = Math.max(0, totalSec - secs);
     return queueClip(s, { startSec, durationSec: secs, reason: `Manual clip of the last ${secs}s` });
@@ -870,7 +992,7 @@ export function createLiveManager(deps) {
     const peak = s.peaks.find(p => p.id === peakId);
     if (!peak) throw new Error('Peak not found.');
     peak.status = 'clipping'; persist();
-    const clip = await queueClip(s, { startSec: Math.max(0, Math.round(peak.at - s.clipSeconds / 2)), durationSec: s.clipSeconds, score: peak.score, reason: peak.reason });
+    const clip = await queueClip(s, { startSec: Math.max(0, peak.at - 5), durationSec: s.clipSeconds, score: peak.score, reason: peak.reason });
     peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist();
     return clip;
   }
@@ -885,22 +1007,10 @@ export function createLiveManager(deps) {
       fs.writeFileSync(watchFile, JSON.stringify(watchlist, null, 2));
     } catch (err) { console.warn('Could not persist watchlist:', err.message); }
   }
-  function addWatch(rawUrl, options = {}) {
+  function addWatch(rawUrl) {
     const url = validateStreamUrl(normalizeLiveUrl(String(rawUrl || '').trim()));
     if (watchlist.some(w => w.url === url)) throw new Error('That channel is already on the watchlist.');
-    const w = {
-      id: `watch-${Date.now().toString(36)}`, url, addedAt: new Date().toISOString(), lastState: 'waiting',
-      options: {
-        captionLang: options.captionLang === 'english' || options.captionLang === 'hinglish' ? options.captionLang : 'hinglish',
-        captionStyle: String(options.captionStyle || 'hormozi').slice(0, 40),
-        sensitivity: clamp(options.sensitivity, 0, 100, 60), clipSeconds: clamp(options.clipSeconds, 15, 90, 45),
-        clipsPerHour: clamp(options.clipsPerHour, 1, 60, 4), minGapMin: clamp(options.minGapMin, 0, 60, 2),
-        aiEveryMin: clamp(options.aiEveryMin, 1, 30, 3), minClipScore: clamp(options.minClipScore, 0, 100, 55),
-        decisionMode: options.decisionMode === 'either' ? 'either' : 'both',
-        mustClipMin: clamp(options.mustClipMin, 0, 240, 0), bufferMinutes: clamp(options.bufferMinutes, 5, 120, 10),
-        triggerWords: String(options.triggerWords || '').split(',').map(x => x.trim()).filter(x => x.length >= 3 && x.length <= 80).slice(0, 12).join(', '),
-      },
-    };
+    const w = { id: `watch-${Date.now().toString(36)}`, url, addedAt: new Date().toISOString(), lastState: 'waiting' };
     watchlist.unshift(w); persistWatch();
     return w;
   }
@@ -929,7 +1039,7 @@ export function createLiveManager(deps) {
         try {
           const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', w.url], 45000);
           if (/^true$/i.test(out.trim())) {
-            await start({ ...w.options, url: w.url });
+            await start({ url: w.url, captionLang: 'hinglish', captionStyle: 'hormozi', sensitivity: 60, clipSeconds: 45, clipsPerHour: 4, minGapMin: 2 });
             w.lastState = 'recording';
           }
         } catch { /* not live yet, or yt-dlp could not tell — try again next minute */ }
@@ -989,7 +1099,7 @@ export function createLiveManager(deps) {
     const s = (r.sessionId && sessions.get(r.sessionId)) || [...sessions.values()].find(x => x.status === 'recording');
     if (!s || s.status !== 'recording') throw new Error('No live session is recording — start live clipping first, then make the sponsored clip.');
     const segments = listSegments(s);
-    if (segments.length < 2) throw new Error('Not enough of the stream has been recorded yet — wait for at least one full 30s segment.');
+    if (segments.length < 2) throw new Error('Not enough of the stream has been recorded yet — wait for at least two segments.');
     const totalSec = segStartAt(s, segments.at(-1).index);
     const startSec = Math.max(0, totalSec - r.seconds);
     const clip = await queueClip(s, { startSec, durationSec: r.seconds, reason: `Paid clip request by ${r.name}`, sponsor: r.name });

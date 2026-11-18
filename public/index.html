@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ClipStream AI — Video Clipper</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -13,22 +13,23 @@
         extend: {
           colors: {
             brand: {
-              DEFAULT: '#0F766E', 500: '#0D9488', 600: '#0F766E',
-              press: '#115E59', ink: '#FFFFFF', soft: '#CCFBF1',
-              line: '#99F6E4', deep: '#0F766E',
-              neon: '#0F766E', gold: '#B7791F',
-              bg: '#F4F7F7', card: '#FFFFFF', cardH: '#F0F7F6',
-              border: '#DCE6E5'
+              DEFAULT: '#7C3AED', 500: '#8B5CF6', 600: '#7C3AED',
+              press: '#6D28D9', ink: '#FFFFFF', soft: '#241B3A',
+              line: '#4A3A75', deep: '#C4B5FD',
+              neon: '#8B5CF6', gold: '#F59E0B',
+              bg: '#0C0C11', card: '#15151D', cardH: '#1E1E29',
+              border: '#272733'
             },
-            frame: { DEFAULT: '#18252B', 2: '#22343A', text: '#F3F7F6', dim: '#A9B9B8' },
-            purple: { 50: '#F0FDFA', 100: '#CCFBF1', 200: '#99F6E4', 300: '#5EEAD4', 400: '#2DD4BF', 500: '#0D9488', 600: '#0F766E', 700: '#115E59' },
-            violet: { 50: '#F0FDFA', 100: '#CCFBF1', 200: '#99F6E4', 300: '#5EEAD4', 400: '#2DD4BF', 500: '#0D9488', 600: '#0F766E', 700: '#115E59' },
-            indigo: { 500: '#0D9488', 600: '#0F766E', 700: '#115E59' }
+            frame: { DEFAULT: '#08080B', 2: '#121218', text: '#F4F4F5', dim: '#9C9CA8' },
+            // The old purple/indigo accents are remapped to a warm, professional
+            // scale so every existing accent class renders in the new palette.
+            purple: { 50: '#F5F3FF', 100: '#EDE9FE', 200: '#DDD6FE', 300: '#C4B5FD', 400: '#A78BFA', 500: '#8B5CF6', 600: '#7C3AED', 700: '#6D28D9' },
+            indigo: { 500: '#8B5CF6', 600: '#7C3AED', 700: '#6D28D9' }
           },
           fontFamily: {
-            sans: ['DM Sans', 'system-ui', 'sans-serif'],
-            display: ['Manrope', 'DM Sans', 'sans-serif'],
-            impact: ['Manrope', 'Impact', 'sans-serif']
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            display: ['Sora', 'Inter', 'sans-serif'],
+            impact: ['Montserrat', 'Impact', 'sans-serif']
           }
         }
       }
@@ -36,34 +37,14 @@
   </script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
-    html { color-scheme: light; }
+    html { color-scheme: dark; }
     body { -webkit-font-smoothing: antialiased; }
-    ::selection { background: #99F6E4; color: #102A2A; }
-    :focus-visible { outline: 2px solid #0D9488; outline-offset: 2px; }
+    ::selection { background: #7C3AED; color: #fff; }
+    :focus-visible { outline: 2px solid #8B5CF6; outline-offset: 2px; }
     ::-webkit-scrollbar { width: 10px; height: 10px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #CBD7D6; border-radius: 999px; border: 3px solid #F4F7F7; }
-    .phone-shadow { box-shadow: 0 0 0 1px rgba(26,50,48,.14), 0 18px 38px -20px rgba(15,45,43,.34); }
-    #app-shell { background: #F4F7F7; color: #172B2D; }
-    #app-shell .text-zinc-50, #app-shell .text-zinc-100 { color: #172B2D !important; }
-    #app-shell .text-zinc-200 { color: #33494A !important; }
-    #app-shell .text-zinc-300 { color: #506466 !important; }
-    #app-shell .text-zinc-400 { color: #687B7C !important; }
-    #app-shell .text-zinc-500 { color: #78898A !important; }
-    #app-shell .bg-brand-card { box-shadow: 0 1px 2px rgba(23,43,45,.035); }
-    .fixed.inset-0 .text-zinc-50, .fixed.inset-0 .text-zinc-100 { color: #172B2D !important; }
-    .fixed.inset-0 .text-zinc-200, .fixed.inset-0 .text-zinc-300 { color: #42595A !important; }
-    .fixed.inset-0 .text-zinc-400, .fixed.inset-0 .text-zinc-500 { color: #687B7C !important; }
-    .fixed.inset-0 .bg-brand-card { background: #FFFFFF; }
-    #app-shell input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-    #app-shell select, #app-shell textarea { color: #172B2D; }
-    #app-shell input::placeholder, #app-shell textarea::placeholder { color: #92A0A0; }
-    #app-shell main { animation: workspace-in .28s ease-out both; }
-    #app-shell h1, #app-shell h2, #app-shell h3 { font-family: 'Manrope', 'DM Sans', sans-serif; letter-spacing: -.025em; }
-    #app-shell .rounded-2xl { border-radius: 18px; }
-    #app-shell button { transition: background-color .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
-    #app-shell button:active { transform: translateY(1px); }
-    @keyframes workspace-in { from { opacity: .7; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    ::-webkit-scrollbar-thumb { background: #2E2E3A; border-radius: 999px; border: 3px solid #0C0C11; }
+    .phone-shadow { box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 16px 36px -16px rgba(0,0,0,.7); }
     .caption-overlay {
       position: absolute; bottom: 85px; left: 12px; right: 12px;
       text-align: center; pointer-events: none; z-index: 20;
@@ -92,9 +73,9 @@
     .caption-text.whitecard .caption-word.active { color: #7C3AED; }
     .caption-text.podcast { text-transform: uppercase; font-weight: 800; }
     .caption-text.podcast .caption-word.active { color: #FFCC00; }
-    .pill-active { background: #CCFBF1; border-color: #0D9488; color: #115E59; }
-    h1, h2 { font-family: 'Manrope', 'DM Sans', sans-serif; letter-spacing: -0.025em; }
-    input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #0D9488; }
+    .pill-active { background: #241B3A; border-color: #7C3AED; color: #C4B5FD; }
+    h1, h2 { font-family: 'Sora', 'Inter', sans-serif; letter-spacing: -0.01em; }
+    input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #7C3AED; }
   </style>
 </head>
 <body class="bg-frame font-sans flex flex-col md:grid md:grid-cols-[240px_minmax(0,1fr)] h-screen overflow-hidden">
@@ -137,70 +118,52 @@
     </div>
   </aside>
 
-  <!-- Main workspace -->
-  <div class="flex-1 min-w-0 min-h-0 p-0 md:py-3 md:pr-3 md:pl-0">
-    <div id="app-shell" class="bg-brand-bg text-zinc-50 rounded-none md:rounded-[22px] h-full overflow-y-auto">
+  <!-- Content frame (PeakCut-style: light panel inside the dark frame) -->
+  <div class="flex-1 min-w-0 min-h-0 p-2 md:py-2 md:pr-2 md:pl-0">
+    <div class="bg-brand-bg text-zinc-50 rounded-2xl h-full overflow-y-auto">
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- PAGE 1: VOD CLIPPER                                                        -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<main id="page-vod" class="flex-1 max-w-[1480px] w-full mx-auto p-4 md:p-9 space-y-7">
+<main id="page-vod" class="flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-8">
 
-  <!-- Workspace heading -->
-  <div class="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-5 pt-1">
-    <div class="space-y-2">
-      <p class="text-[11px] font-bold uppercase tracking-[.16em] text-brand-600">CLIPSTREAM / WORKSPACE</p>
-      <h1 class="text-3xl md:text-[40px] leading-tight font-extrabold text-zinc-50 tracking-tight">Start with a video.</h1>
-      <p class="max-w-2xl text-sm text-zinc-400 leading-relaxed">Find the best moments, shape them for vertical, and export clips that are ready to post.</p>
-    </div>
-    <div class="flex items-center gap-2 text-xs text-zinc-500 bg-white border border-brand-border rounded-xl px-3.5 py-2.5 shadow-sm">
-      <span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>Local processing</span><span class="text-zinc-300">·</span><span>1080 × 1920 export</span>
-    </div>
+  <!-- Hero -->
+  <div class="max-w-2xl space-y-3">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Video clipper</p>
+    <h1 class="text-3xl md:text-4xl font-bold text-zinc-50 tracking-tight">Turn long videos into vertical clips</h1>
+    <p class="text-sm text-zinc-400 leading-relaxed">Paste a public video link (YouTube, Twitch, Kick, Google Drive, Dropbox, Loom, Rumble or a direct video file) or upload a video. ClipStream reads the timestamped transcript, selects the strongest moments, scores them for virality, and exports timed English or Hinglish captions.</p>
   </div>
 
-  <!-- Source intake and workflow overview -->
-  <div class="grid lg:grid-cols-[minmax(0,1.6fr)_minmax(275px,.75fr)] gap-5 items-stretch">
-    <section class="bg-white border border-brand-border rounded-2xl p-5 md:p-7 space-y-5 shadow-sm">
-      <div class="flex items-start justify-between gap-4">
-        <div><p class="text-[10px] font-bold uppercase tracking-[.15em] text-brand-600">01 / SOURCE</p><h2 class="text-lg font-bold text-zinc-50 mt-1">Import your video</h2><p class="text-xs text-zinc-400 mt-1">Paste a public link or upload a file from this device.</p></div>
-        <div class="hidden sm:flex w-10 h-10 items-center justify-center rounded-xl bg-teal-50 text-brand-600"><i data-lucide="film" class="w-5 h-5"></i></div>
+  <!-- Input Card -->
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-6 md:p-8 space-y-5">
+    <div class="flex flex-col md:flex-row items-stretch gap-3">
+      <div class="flex-1 flex items-center space-x-3 bg-[#FBFAF8] border border-brand-border rounded-xl px-4 py-3.5 focus-within:border-brand-500 transition">
+        <i data-lucide="link" class="w-5 h-5 text-zinc-400 shrink-0"></i>
+        <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a video link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-zinc-50 focus:outline-none flex-1 font-mono">
       </div>
-      <div class="flex flex-col sm:flex-row items-stretch gap-2.5">
-        <div class="flex-1 min-w-0 flex items-center gap-3 bg-[#F7FAFA] border border-brand-border rounded-xl px-4 py-4 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-teal-500/10 transition">
-          <i data-lucide="link-2" class="w-5 h-5 text-zinc-400 shrink-0"></i>
-          <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a YouTube, Twitch, Kick, Drive or Dropbox link" class="w-full min-w-0 bg-transparent text-sm text-zinc-50 focus:outline-none">
-        </div>
-        <button id="start-btn" onclick="openCaptionModal()" class="bg-brand hover:bg-brand-press text-brand-ink text-sm font-bold px-6 py-4 rounded-xl flex items-center justify-center gap-2 shrink-0 active:scale-[.98] transition shadow-sm shadow-teal-900/10">
-          <i data-lucide="wand-sparkles" class="w-4 h-4"></i><span>Choose clip settings</span><i data-lucide="arrow-right" class="w-4 h-4 ml-1"></i>
-        </button>
-      </div>
-      <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
-        <label for="vod-file" class="inline-flex justify-center items-center gap-2 px-4 py-2.5 rounded-xl border border-brand-border bg-white hover:bg-brand-cardH text-zinc-200 cursor-pointer text-xs font-semibold transition">
-          <i data-lucide="upload" class="w-4 h-4"></i><span id="vod-file-label">Upload a video file</span>
-        </label>
-        <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
-        <span class="text-[11px] text-zinc-500">MP4, MOV, WebM · transcribed locally with Whisper</span>
-      </div>
-      <div id="upload-status" class="text-xs text-zinc-400 hidden"></div>
-      <div class="flex flex-wrap gap-2 pt-4 border-t border-brand-border text-[10px] font-semibold text-zinc-500">
-        <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F7FAFA] border border-brand-border px-3 py-1.5"><i data-lucide="audio-lines" class="w-3.5 h-3.5 text-brand-600"></i>Transcript-led picks</span>
-        <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F7FAFA] border border-brand-border px-3 py-1.5"><i data-lucide="scan-face" class="w-3.5 h-3.5 text-brand-600"></i>Speaker-aware crop</span>
-        <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F7FAFA] border border-brand-border px-3 py-1.5"><i data-lucide="captions" class="w-3.5 h-3.5 text-brand-600"></i>Timed captions</span>
-      </div>
-    </section>
+      <button id="start-btn" onclick="openCaptionModal()" class="bg-brand hover:bg-brand-press text-brand-ink text-sm font-bold px-8 py-4 rounded-xl flex items-center justify-center gap-2 shrink-0 active:scale-[.98] transition">
+        <i data-lucide="scissors" class="w-4 h-4"></i><span>Start Clipping</span>
+      </button>
+    </div>
+    <div class="flex items-center gap-3 text-xs text-zinc-400">
+      <span>or</span>
+      <label for="vod-file" class="px-3 py-2 rounded-lg border border-brand-border bg-brand-bg hover:border-purple-500 text-zinc-200 cursor-pointer flex items-center gap-2">
+        <i data-lucide="upload" class="w-3.5 h-3.5"></i><span id="vod-file-label">Upload a video file (MP4, MOV, WebM)</span>
+      </label>
+      <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
+      <span class="text-zinc-500">Uploaded files are transcribed locally with Whisper.</span>
+    </div>
+    <div id="upload-status" class="text-xs text-zinc-400 hidden"></div>
 
-    <aside class="relative overflow-hidden bg-[#E9F5F3] border border-[#D1E7E3] rounded-2xl p-5 md:p-6 flex flex-col justify-between min-h-[250px]">
-      <div class="absolute -right-12 -top-14 w-48 h-48 rounded-full border-[28px] border-white/50"></div>
-      <div class="relative">
-        <p class="text-[10px] font-bold uppercase tracking-[.15em] text-teal-800/70">YOUR WORKFLOW</p>
-        <h2 class="text-lg font-bold text-[#173D3B] mt-1">From long video<br>to post-ready clips.</h2>
-      </div>
-      <div class="relative space-y-3 mt-6">
-        <div class="flex items-center gap-3"><span class="w-7 h-7 rounded-lg bg-white text-teal-800 flex items-center justify-center text-[11px] font-bold shadow-sm">1</span><div><p class="text-xs font-bold text-[#244442]">Find story moments</p><p class="text-[10px] text-teal-900/60">Transcript + hook scoring</p></div></div>
-        <div class="flex items-center gap-3"><span class="w-7 h-7 rounded-lg bg-white text-teal-800 flex items-center justify-center text-[11px] font-bold shadow-sm">2</span><div><p class="text-xs font-bold text-[#244442]">Style your short</p><p class="text-[10px] text-teal-900/60">Captions, layout and framing</p></div></div>
-        <div class="flex items-center gap-3"><span class="w-7 h-7 rounded-lg bg-white text-teal-800 flex items-center justify-center text-[11px] font-bold shadow-sm">3</span><div><p class="text-xs font-bold text-[#244442]">Export and share</p><p class="text-[10px] text-teal-900/60">Vertical HD with optional music</p></div></div>
-      </div>
-    </aside>
+    <!-- Features row -->
+    <div class="flex flex-wrap gap-2 pt-4 border-t border-brand-border text-[11px] text-zinc-400">
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">AI hook detection</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">Face-aware framing</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">English &amp; Hinglish captions</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">Viral score per clip</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">AI thumbnails</span>
+      <span class="px-2.5 py-1 rounded-md bg-brand-bg border border-brand-border">Batch ZIP export</span>
+    </div>
   </div>
 
   <!-- Progress -->
@@ -278,84 +241,70 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- PAGE 2: LIVE STREAM CLIPPER                                                 -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<main id="page-live" class="hidden flex-1 max-w-[1560px] w-full mx-auto p-4 md:p-7 space-y-5">
+<main id="page-live" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
 
+  <!-- Live section: light studio layout -->
   <div class="space-y-5">
-    <section class="relative overflow-hidden rounded-[26px] bg-[#14252A] px-5 py-6 md:px-8 md:py-7 shadow-lg shadow-slate-900/10">
-      <div class="pointer-events-none absolute -right-12 -top-28 h-72 w-72 rounded-full bg-teal-400/10 blur-3xl"></div>
-      <div class="pointer-events-none absolute right-1/4 -bottom-40 h-72 w-72 rounded-full bg-cyan-400/5 blur-3xl"></div>
-      <div class="relative flex flex-wrap items-start justify-between gap-4">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2"><span class="h-2 w-2 rounded-full bg-teal-400"></span><p class="text-[10px] font-bold uppercase tracking-[.2em] text-teal-300">CLIPSTREAM / LIVE CONTROL ROOM</p></div>
-          <h2 id="live-title" class="text-3xl md:text-4xl font-extrabold tracking-tight text-white truncate mt-2">Live stream radar</h2>
-          <p class="text-sm text-slate-300 mt-2 max-w-2xl">Two independent judges watch the story and the room. ClipStream records, finds the moment, then exports your captioned vertical clip.</p>
-        </div>
-        <span id="live-pill" class="px-4 py-2 rounded-full text-[11px] font-bold bg-white/10 text-slate-200 border border-white/15 shrink-0">Standby</span>
-      </div>
-      <div class="relative mt-6 flex flex-col sm:flex-row items-stretch gap-2 rounded-2xl border border-white/10 bg-black/20 p-2">
-        <div class="flex min-w-0 flex-1 items-center gap-3 px-3">
-          <i data-lucide="radio" class="w-5 h-5 text-teal-300 shrink-0"></i>
-          <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL…" class="w-full min-w-0 bg-transparent py-3 text-sm text-white font-mono placeholder:text-slate-400 focus:outline-none">
-        </div>
-        <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-white/10 hover:bg-red-500/20 text-white font-semibold text-sm px-6 py-3 rounded-xl border border-white/10 transition items-center justify-center gap-2 shrink-0">
-          <i data-lucide="square" class="w-4 h-4"></i>Stop stream
-        </button>
-        <button id="live-start-btn" onclick="startLive()" class="bg-teal-500 hover:bg-teal-400 text-[#102126] font-bold text-sm px-6 py-3 rounded-xl transition flex items-center justify-center gap-2 shrink-0 shadow-md shadow-teal-950/30">
-          <i data-lucide="play" class="w-4 h-4"></i>Start live engine
-        </button>
-      </div>
-      <div class="relative mt-3 flex flex-wrap gap-2 text-[10px] font-semibold text-slate-300">
-        <span class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5">TRANSCRIPT JUDGE</span><span class="text-teal-300 self-center">+</span>
-        <span class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5">REACTION JUDGE</span><span class="text-teal-300 self-center">→</span>
-        <span class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5">CAPTIONED 9:16 CLIP</span>
-      </div>
-    </section>
+    <div class="flex items-center gap-3 px-1">
+      <span class="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
+      <h2 id="live-title" class="text-[15px] font-semibold tracking-tight text-zinc-50 truncate">Live Clipping</h2>
+      <p class="text-xs text-zinc-500 hidden lg:block truncate">Watches the stream, transcribes it as it happens, clips the moments the room reacts to.</p>
+      <span id="live-pill" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-800 shrink-0">Standby</span>
+    </div>
+
+    <div class="flex items-center gap-2 bg-brand-card border border-zinc-800 rounded-2xl p-2">
+      <i data-lucide="link-2" class="w-4 h-4 text-slate-300 ml-2 shrink-0"></i>
+      <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL…" class="flex-1 min-w-0 bg-transparent px-1 py-2 text-sm text-zinc-50 font-mono placeholder:text-zinc-500 focus:outline-none">
+      <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-brand-card hover:bg-zinc-900 text-zinc-200 font-semibold text-sm px-5 py-2.5 rounded-xl border border-zinc-800 transition items-center justify-center gap-2 shrink-0">
+        <i data-lucide="square" class="w-4 h-4"></i>Stop
+      </button>
+      <button id="live-start-btn" onclick="startLive()" class="bg-red-600 hover:bg-red-500 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shrink-0">
+        <i data-lucide="play" class="w-4 h-4"></i>Start Live Clipping
+      </button>
+    </div>
     <div id="live-error" class="hidden bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-700 font-medium"></div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.8fr)_minmax(290px,0.9fr)] gap-4 items-stretch">
-      <div class="relative w-full min-h-[280px] aspect-video bg-[#101D21] border border-[#25383D] rounded-2xl overflow-hidden shadow-md shadow-slate-900/10">
+    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.9fr)_minmax(240px,1fr)] gap-5 items-start">
+      <div class="relative w-full aspect-video bg-zinc-800 border border-zinc-800 rounded-2xl overflow-hidden">
         <div id="live-preview" class="absolute inset-0"></div>
         <div id="live-preview-empty" class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-center p-6">
-          <div class="w-14 h-14 rounded-2xl bg-teal-400/10 border border-teal-300/15 flex items-center justify-center">
-            <i data-lucide="radio" class="w-6 h-6 text-teal-300"></i>
+          <div class="w-12 h-12 rounded-full bg-brand-card border border-zinc-800 flex items-center justify-center">
+            <i data-lucide="radio" class="w-5 h-5 text-zinc-500"></i>
           </div>
-          <p class="text-base font-semibold text-white">Your stream monitor</p>
-          <p class="text-xs text-slate-400 max-w-xs leading-relaxed">Start a stream to see the live preview, audio levels, transcript, and clip decisions here.</p>
+          <p class="text-sm font-medium text-zinc-300">Stream preview</p>
+          <p class="text-xs text-zinc-500 max-w-xs leading-relaxed">The stream plays here while ClipStream records and clips it.</p>
         </div>
-        <span class="absolute left-4 top-4 rounded-full bg-black/55 border border-white/10 px-3 py-1.5 text-[10px] font-bold tracking-[.14em] text-white">STREAM MONITOR</span>
       </div>
 
-      <div class="bg-white border border-brand-border rounded-2xl p-5 shadow-sm flex flex-col gap-4">
-        <div class="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
-          <div><span class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500"><i data-lucide="timer" class="w-3 h-3"></i>Session runtime</span><span id="live-elapsed" class="block text-4xl leading-none font-bold font-mono tracking-tight text-[#172B30] mt-2">0:00</span></div>
-          <span class="rounded-xl bg-teal-50 px-3 py-2 text-[10px] font-bold text-teal-800 border border-teal-100">LIVE ENGINE</span>
+      <div class="bg-brand-card border border-zinc-800 rounded-2xl p-5 space-y-4">
+        <div>
+          <span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500"><i data-lucide="timer" class="w-3 h-3"></i>Session time</span>
+          <span id="live-elapsed" class="block text-[30px] leading-9 font-semibold font-mono tracking-tight text-zinc-50 mt-1">0:00</span>
         </div>
-        <div class="grid grid-cols-2 gap-2">
-          <div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-teal-600"></i>Audio</span><span id="live-loudness" class="block mt-2 text-xs leading-5 font-mono font-semibold text-[#1D3439]">Waiting for stream</span></div>
-          <div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500"><i data-lucide="captions" class="w-3.5 h-3.5 text-teal-600"></i>Transcript</span><span id="live-transcribed" class="block mt-2 text-sm font-mono font-semibold text-[#1D3439]">—</span></div>
-          <div class="rounded-xl bg-slate-50 border border-slate-100 p-3 col-span-2"><span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500"><i data-lucide="messages-square" class="w-3.5 h-3.5 text-teal-600"></i>Live audience signal</span><span id="live-chat-chip" class="block mt-2 text-sm font-mono font-semibold text-[#1D3439]">Twitch chat connects automatically</span></div>
+        <div class="divide-y divide-slate-100 text-xs">
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-slate-300"></i>Loudness</span><span id="live-loudness" class="font-mono font-semibold text-violet-400">—</span></div>
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="captions" class="w-3.5 h-3.5 text-slate-300"></i>Transcribed</span><span id="live-transcribed" class="font-mono font-semibold text-zinc-200">—</span></div>
+          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="messages-square" class="w-3.5 h-3.5 text-slate-300"></i>Chat</span><span id="live-chat-chip" class="font-mono font-semibold text-zinc-200">Twitch only</span></div>
         </div>
-        <div class="mt-auto rounded-xl bg-[#F1F6F5] p-3">
-          <div class="flex items-center justify-between gap-2 mb-2"><span class="text-[10px] font-bold uppercase tracking-[.13em] text-slate-600">Manual highlight</span><span id="live-queued" class="text-[10px] font-semibold text-teal-700">AI queue clear</span></div>
-          <div class="flex gap-1 rounded-lg bg-white p-1 border border-slate-200">
-            <button onclick="manualLiveClip(30)" class="flex-1 rounded-md px-2 py-2 text-xs font-bold text-slate-600 hover:bg-teal-50 hover:text-teal-800 transition">Last 30s</button>
-            <button onclick="manualLiveClip(45)" class="flex-1 rounded-md px-2 py-2 text-xs font-bold text-slate-600 hover:bg-teal-50 hover:text-teal-800 transition">Last 45s</button>
-            <button onclick="manualLiveClip(60)" class="flex-1 rounded-md px-2 py-2 text-xs font-bold text-slate-600 hover:bg-teal-50 hover:text-teal-800 transition">Last 60s</button>
+        <div>
+          <span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-2">Clip last</span>
+          <div class="inline-flex bg-zinc-800 rounded-full p-1">
+            <button onclick="manualLiveClip(30)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">30s</button>
+            <button onclick="manualLiveClip(45)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">45s</button>
+            <button onclick="manualLiveClip(60)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">60s</button>
           </div>
         </div>
       </div>
     </div>
 
-    <section class="bg-white border border-brand-border rounded-2xl p-5 space-y-4 shadow-sm">
-    <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-[10px] font-bold uppercase tracking-[.16em] text-teal-700">CLIP OUTPUT</p><h3 class="text-base font-bold text-[#172B30] mt-1">Choose how the engine cuts</h3></div><span class="text-[11px] text-slate-500">Settings are saved with Auto-Watch channels</span></div>
-    <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 items-end gap-x-5 gap-y-3">
+    <div class="flex flex-wrap items-end gap-x-7 gap-y-3 px-1">
       <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Caption language</span>
-        <select id="live-lang" class="bg-transparent border-b border-brand-border focus:border-brand-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+        <select id="live-lang" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="hinglish">Roman Hinglish</option>
           <option value="english">English</option>
         </select></label>
       <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Caption style</span>
-        <select id="live-style" class="bg-transparent border-b border-brand-border focus:border-brand-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+        <select id="live-style" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="hormozi">Hormozi Pop</option>
           <option value="mrbeast">MrBeast</option>
           <option value="neon">Cyber Neon</option>
@@ -365,13 +314,13 @@
           <option value="podcast">Podcast Bold</option>
         </select></label>
       <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Clip length</span>
-        <select id="live-clip-seconds" class="bg-transparent border-b border-brand-border focus:border-brand-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+        <select id="live-clip-seconds" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="30">30 seconds</option>
           <option value="45" selected>45 seconds</option>
           <option value="60">60 seconds</option>
         </select></label>
       <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Clips per hour</span>
-        <select id="live-per-hour" class="bg-transparent border-b border-brand-border focus:border-brand-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+        <select id="live-per-hour" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="2">2</option>
           <option value="4" selected>4</option>
           <option value="6">6</option>
@@ -379,63 +328,64 @@
           <option value="20">20</option>
         </select></label>
       <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Min gap</span>
-        <select id="live-min-gap" class="bg-transparent border-b border-brand-border focus:border-brand-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+        <select id="live-min-gap" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
           <option value="0">No gap</option>
           <option value="1">1 min</option>
           <option value="2" selected>2 min</option>
           <option value="5">5 min</option>
         </select></label>
-      <label class="block min-w-[230px]"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Reaction threshold · <span id="live-sens-val" class="text-brand-600">60</span></span>
-        <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="updateSensitivityReadout(this.value)" class="w-full accent-teal-600 block py-1.5">
-        <span id="live-sens-threshold" class="block text-[10px] text-zinc-500">Audio/chat needs about 1.62× its recent baseline</span>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Peak sensitivity · <span id="live-sens-val" class="text-violet-400">60</span></span>
+        <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="document.getElementById('live-sens-val').textContent=this.value" class="w-44 accent-red-500 block py-1.5">
       </label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Judges</span>
+        <select id="live-decidemode" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+          <option value="both" selected>Both judges must agree</option>
+          <option value="either">Either — words judge at 90+ clips alone</option>
+        </select></label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Must-clip</span>
+        <select id="live-mustclip" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+          <option value="0" selected>Off</option>
+          <option value="15">If no clip for 15 min</option>
+          <option value="30">If no clip for 30 min</option>
+          <option value="60">If no clip for 1 hour</option>
+          <option value="120">If no clip for 2 hours</option>
+        </select></label>
+      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Buffer kept</span>
+        <select id="live-buffer" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
+          <option value="10">10 minutes</option>
+          <option value="20" selected>20 minutes</option>
+          <option value="30">30 minutes</option>
+          <option value="60">1 hour</option>
+        </select></label>
     </div>
 
-    <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-teal-50/70 border border-teal-100 px-4 py-3 text-[11px] text-slate-600">
+    <label class="block px-1"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Trigger phrases — said out loud in the stream, these clip instantly (no AI check)</span>
+      <input id="live-triggers" type="text" value="clip it, clip that" class="w-full bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none" placeholder="clip it, clip that">
+    </label>
+
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-1 text-[11px] text-zinc-500">
       <label class="flex items-center gap-1.5">
         <input id="live-transcribe-peaks" type="checkbox" class="accent-violet-600" checked disabled>
-        <span>Transcript and reaction judging are built in; an AI key enables PeakCut’s separate AI judges.</span>
+        <span>Live transcription &amp; AI judging built in — Gemini picks the moments when your key is set</span>
       </label>
-        <span>Audio and speech work on supported streams; live chat reactions are available on Twitch.</span>
+      <span>Only clip streams you have the rights to clip. Nothing here is simulated.</span>
     </div>
-
-    <details open class="bg-[#F9FBFA] border border-teal-200 rounded-2xl shadow-sm group">
-      <summary class="cursor-pointer list-none px-5 py-4 flex items-center justify-between gap-3">
-        <span><span class="block text-sm font-bold text-[#172B30]">Live engine controls</span><span class="block text-xs text-zinc-500 mt-0.5">Tune judge confidence, clip cadence, buffer, and spoken triggers.</span></span>
-        <i data-lucide="chevron-down" class="w-4 h-4 text-zinc-400 transition-transform group-open:rotate-180"></i>
-      </summary>
-      <div class="border-t border-brand-border px-5 py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">AI check cadence</span>
-          <select id="live-ai-every" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><option value="1">Every minute</option><option value="2">Every 2 minutes</option><option value="3" selected>Every 3 minutes</option><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option></select></label>
-        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Minimum story score</span>
-          <input id="live-min-score" type="number" min="0" max="100" value="55" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"></label>
-        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Decision policy</span>
-          <select id="live-decide-mode" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><option value="both" selected>Require story + audience signal</option><option value="either">Allow exceptional story score (90+)</option></select></label>
-        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Fallback clip interval</span>
-          <select id="live-must-clip-min" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><option value="0" selected>Off</option><option value="15">At least every 15 min</option><option value="30">At least every 30 min</option><option value="60">At least every hour</option><option value="120">At least every 2 hours</option></select></label>
-        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Rolling buffer retention (minutes)</span>
-          <input id="live-buffer-min" type="number" min="5" max="120" value="10" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"></label>
-        <label class="block sm:col-span-2 lg:col-span-1"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Spoken clip trigger phrases</span>
-          <input id="live-trigger-words" type="text" placeholder="clip that, save this" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><span class="block text-[10px] text-zinc-500 mt-1">Comma-separated. A match makes a clip directly.</span></label>
-      </div>
-    </details>
-    </section>
   </div>
 
   <!-- Auto-Watch (PeakCut-style) -->
-  <div class="bg-white border border-brand-border rounded-2xl p-5 space-y-3 shadow-sm">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
     <div class="flex items-center gap-3">
-      <div class="p-2.5 rounded-xl bg-teal-50 text-teal-700 border border-teal-100">
+      <div class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20">
         <i data-lucide="eye" class="w-5 h-5"></i>
       </div>
       <div>
-        <h3 class="text-sm font-bold text-[#172B30]">Creator Auto-Watch</h3>
-        <p class="text-xs text-slate-500">Add a channel once. ClipStream checks every minute, starts recording when it goes live, and uses the settings above.</p>
+        <h3 class="text-sm font-semibold text-zinc-50">Auto-Watch</h3>
+        <p class="text-xs text-zinc-400">Add a channel once — ClipStream checks every minute and starts recording by itself when they go live. No need to be sitting here when the stream starts.</p>
       </div>
     </div>
     <div class="flex flex-col sm:flex-row gap-2">
       <input id="watch-url" type="text" placeholder="Channel link — youtube.com/@creator, twitch.tv/creator, kick.com/creator" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 font-mono focus:outline-none focus:border-violet-600">
-      <button onclick="addWatchChannel()" class="bg-teal-700 hover:bg-teal-600 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition shrink-0">Add creator</button>
+      <button onclick="addWatchChannel()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition shrink-0">Watch this channel</button>
     </div>
     <div id="watch-list" class="space-y-2">
       <p class="text-xs text-zinc-500">No channels being watched yet.</p>
@@ -443,17 +393,16 @@
   </div>
 
   <!-- Paid Clip Requests -->
-  <details class="bg-white border border-brand-border rounded-2xl shadow-sm">
-    <summary class="cursor-pointer list-none p-5 flex items-center gap-3">
-      <span class="p-2 rounded-xl bg-amber-50 text-amber-700 border border-amber-100"><i data-lucide="indian-rupee" class="w-5 h-5"></i></span>
-      <span><span class="block text-sm font-bold text-[#172B30]">Paid Clip Requests</span><span class="block text-xs text-slate-500 mt-0.5">Open this panel to manage viewer-requested clips.</span></span>
-      <span id="req-earned" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-100 shrink-0">Earned ₹0</span>
-    </summary>
-    <div class="border-t border-slate-100 p-5 space-y-4">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
     <div class="flex items-center gap-3">
-      <div>
-        <p class="text-xs text-slate-500">Fans can pay you to cut a specific moment; their name is burned into the export.</p>
+      <div class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20">
+        <i data-lucide="indian-rupee" class="w-5 h-5"></i>
       </div>
+      <div>
+        <h3 class="text-sm font-semibold text-zinc-50">Paid Clip Requests</h3>
+        <p class="text-xs text-zinc-400">Fans pay you to clip a moment — their name is burned into the clip as the requester. That's what makes it worth paying for.</p>
+      </div>
+      <span id="req-earned" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-violet-500/10 text-violet-300 border border-teal-600/20 shrink-0">Earned ₹0</span>
     </div>
 
     <div class="flex flex-col sm:flex-row gap-2">
@@ -478,13 +427,12 @@
     <div id="req-list" class="space-y-2">
       <p class="text-xs text-zinc-500">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>
     </div>
-    </div>
-  </details>
+  </div>
 
   <!-- Live Workspace -->
   <div id="live-panel" class="hidden space-y-6">
     <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-2">
-      <span class="font-semibold text-zinc-300 text-xs flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-brand-neon"></i>Loudness, second by second (real astats RMS)</span>
+      <span class="font-semibold text-zinc-300 text-xs flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-brand-neon"></i>Loudness, second by second (live from the audio pipe)</span>
       <div id="live-loudness-bars" class="flex items-end gap-1 h-14 bg-brand-bg rounded-xl border border-brand-border p-2 overflow-hidden">
         <span class="text-[11px] text-zinc-500">Waiting for the first segment…</span>
       </div>
@@ -498,7 +446,7 @@
         </div>
       </div>
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Judge verdicts</h3><span id="live-judge-stats" class="text-[10px] font-mono text-zinc-400">0 checks · 0 skipped · 0 rejected</span></div>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Judge verdicts</h3>
         <div id="live-verdicts" class="space-y-1.5">
           <p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>
         </div>
@@ -1740,24 +1688,6 @@ function showLiveError(msg) {
 }
 function hideLiveError() { document.getElementById('live-error').classList.add('hidden'); }
 
-function liveSettingsFromControls() {
-  return {
-    captionLang: document.getElementById('live-lang').value,
-    captionStyle: document.getElementById('live-style').value,
-    sensitivity: Number(document.getElementById('live-sensitivity').value),
-    clipSeconds: Number(document.getElementById('live-clip-seconds').value),
-    clipsPerHour: Number(document.getElementById('live-per-hour').value),
-    minGapMin: Number(document.getElementById('live-min-gap').value),
-    aiEveryMin: Number(document.getElementById('live-ai-every').value),
-    minClipScore: Number(document.getElementById('live-min-score').value),
-    decisionMode: document.getElementById('live-decide-mode').value,
-    mustClipMin: Number(document.getElementById('live-must-clip-min').value),
-    bufferMinutes: Number(document.getElementById('live-buffer-min').value),
-    triggerWords: document.getElementById('live-trigger-words').value,
-    transcribePeaks: document.getElementById('live-transcribe-peaks').checked,
-  };
-}
-
 async function startLive() {
   hideLiveError();
   const url = document.getElementById('live-url').value.trim();
@@ -1767,7 +1697,20 @@ async function startLive() {
   try {
     const res = await fetch('/api/live/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, ...liveSettingsFromControls() })
+      body: JSON.stringify({
+        url,
+        captionLang: document.getElementById('live-lang').value,
+        captionStyle: document.getElementById('live-style').value,
+        sensitivity: Number(document.getElementById('live-sensitivity').value),
+        clipSeconds: Number(document.getElementById('live-clip-seconds').value),
+        clipsPerHour: Number(document.getElementById('live-per-hour').value),
+        minGapMin: Number(document.getElementById('live-min-gap').value),
+        bufferMin: Number(document.getElementById('live-buffer').value),
+        decideMode: document.getElementById('live-decidemode').value,
+        mustClipMin: Number(document.getElementById('live-mustclip').value),
+        triggerWords: document.getElementById('live-triggers').value,
+        transcribePeaks: document.getElementById('live-transcribe-peaks').checked
+      })
     });
     const data = await res.json();
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not start live clipping.'); return; }
@@ -1796,19 +1739,10 @@ async function stopLive() {
   document.getElementById('live-stop-btn').classList.add('hidden');
 }
 
-function updateSensitivityReadout(value) {
-  const sensitivity = Math.max(0, Math.min(100, Number(value) || 0));
-  const threshold = 2.1 - (sensitivity / 100) * 0.8;
-  const valueEl = document.getElementById('live-sens-val');
-  const thresholdEl = document.getElementById('live-sens-threshold');
-  if (valueEl) valueEl.textContent = String(Math.round(sensitivity));
-  if (thresholdEl) thresholdEl.textContent = `Signal needs about ${threshold.toFixed(2)}× its recent baseline${sensitivity >= 80 ? ' · more sensitive' : sensitivity <= 30 ? ' · fewer, stronger triggers' : ' · balanced'}`;
-}
-
 function setLivePill(recording) {
   const pill = document.getElementById('live-pill');
-  pill.className = `px-3.5 py-2 rounded-full text-[11px] font-bold border flex items-center gap-1.5 ${recording ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white text-zinc-500 border-brand-border'}`;
-  pill.innerHTML = recording ? '<span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>RECORDING' : 'Standby';
+  pill.className = `ml-auto px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${recording ? 'bg-red-50 text-red-600 border-red-200' : 'bg-zinc-800 text-zinc-400 border-zinc-800'}`;
+  pill.innerHTML = recording ? '<span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>RECORDING (real buffer)' : 'Standby';
 }
 
 function connectLiveSse() {
@@ -1886,8 +1820,7 @@ function renderLoudness(history, appendOne) {
   if (!items.length) return;
   box.innerHTML = items.map(h => {
     const pct = Math.max(4, Math.min(100, ((Number(h.rmsDb) + 60) / 60) * 100));
-    const color = pct > 75 ? '#D45D4C' : pct > 48 ? '#D5A448' : '#0F9488';
-    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${color}"></div>`;
+    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${pct > 75 ? '#E5323F' : '#8B5CF6'}"></div>`;
   }).join('');
 }
 
@@ -1906,17 +1839,9 @@ function renderLiveInsight(s) {
       ? verdicts.map(v => `<p class="text-[11px] text-zinc-400"><span class="font-mono text-zinc-500">@ ${fmtClock(v.t)}</span> ${escapeHtml(v.result)}</p>`).join('')
       : '<p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>';
   }
-  const queued = document.getElementById('live-queued');
-  if (queued) queued.textContent = s.pendingJudgments ? `${s.pendingJudgments} awaiting transcript` : 'AI queue clear';
-  const stats = document.getElementById('live-judge-stats');
-  if (stats) stats.textContent = `${s.aiChecks || 0} checks · ${s.aiSkipped || 0} skipped · ${s.aiRejected || 0} rejected`;
   const chip = document.getElementById('live-chat-chip');
   if (chip) {
-    const isTwitch = /(?:^|\.)twitch\.tv\//i.test(String(s.url || '').replace(/^https?:\/\//, ''));
-    chip.textContent = s.chatOn ? `${s.chatTotal || 0} msgs · live`
-      : s.chatTotal ? `${s.chatTotal} msgs · reconnecting`
-      : isTwitch ? 'Connecting…' : 'Twitch only';
-    chip.title = isTwitch ? 'Twitch chat is read-only and used as an audience-reaction signal.' : 'Live chat integration currently supports Twitch only.';
+    chip.textContent = s.chatOn ? `${s.chatTotal || 0} msgs · live` : (s.chatTotal ? `${s.chatTotal} msgs` : 'Twitch only');
   }
   const tr = document.getElementById('live-transcribed');
   if (tr) tr.textContent = s.transcribedUpTo ? fmtClock(s.transcribedUpTo) : '—';
@@ -1983,7 +1908,7 @@ async function addWatchChannel() {
   const url = document.getElementById('watch-url').value.trim();
   if (!url) { showLiveError('Paste a channel link to watch.'); return; }
   try {
-    const res = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, options: liveSettingsFromControls() }) });
+    const res = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
     const data = await res.json();
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not add that channel.'); return; }
     document.getElementById('watch-url').value = '';
