@@ -84,34 +84,45 @@ async function pythonBin() {
 }
 
 // YouTube intermittently bot-walls yt-dlp ("Sign in to confirm you're not a
-// bot") — it can work at 14:26 and block at 15:41 from the same PC. The cure
-// yt-dlp itself names is borrowing the sign-in cookies of a browser the user
-// is logged into. So: run plain first; on a bot-wall error, retry with
-// --cookies-from-browser chrome, then edge, then firefox, and remember the
-// browser that worked for every later call. CLIPSTREAM_YT_COOKIES can force
-// one browser, or 'none' to disable borrowing.
-let ytCookieBrowser = process.env.CLIPSTREAM_YT_COOKIES || null;
-const YT_COOKIE_BROWSERS = ['chrome', 'edge', 'firefox'];
+// bot") — it can work at 14:26 and block at 15:41 from the same PC. Defences,
+// tried in order until one works, then remembered for every later call:
+//   1. a cookies.txt in the app's data folder (or CLIPSTREAM_COOKIES_FILE)
+//   2. borrowed browser sign-in cookies (chrome — newest Chrome's app-bound
+//      encryption defeats this on some PCs, hence the other routes)
+//   3. alternate YouTube player clients (android_vr, then ios) — these often
+//      dodge the wall with no sign-in at all
+//   4. edge / firefox cookies
+// CLIPSTREAM_YT_COOKIES forces one browser, or 'none' to disable borrowing.
+let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies-from-browser', 'chrome']
+function ytWorkaroundCandidates() {
+  const list = [];
+  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.resolve('data/cookies.txt');
+  try { if (fs.existsSync(cookieFile)) list.push(['--cookies', cookieFile]); } catch { /* no file, no problem */ }
+  const forced = process.env.CLIPSTREAM_YT_COOKIES;
+  if (forced && forced !== 'none') list.push(['--cookies-from-browser', forced]);
+  list.push(['--cookies-from-browser', 'chrome']);
+  list.push(['--extractor-args', 'youtube:player_client=android_vr']);
+  list.push(['--extractor-args', 'youtube:player_client=ios']);
+  list.push(['--cookies-from-browser', 'edge']);
+  list.push(['--cookies-from-browser', 'firefox']);
+  return list;
+}
 async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
-  const withCookies = browser => (browser && browser !== 'none' ? ['--cookies-from-browser', browser, ...args] : args);
+  const attempt = async prefix => (await execFileP(bin, ['-m', 'yt_dlp', ...(prefix || []), ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   try {
-    const { stdout } = await execFileP(bin, ['-m', 'yt_dlp', ...withCookies(ytCookieBrowser)], timeout, 16 * 1024 * 1024);
-    return stdout.trim();
+    return await attempt(ytWorkaround);
   } catch (err) {
     if (/No module named yt_dlp/i.test(err.message)) {
       throw new Error('yt-dlp is not installed for this Python. Install it (pip install yt-dlp) and restart the server.');
     }
-    if (!/not a bot|Sign in to confirm/i.test(err.message) || ytCookieBrowser === 'none') throw err;
-    for (const browser of YT_COOKIE_BROWSERS) {
-      if (browser === ytCookieBrowser) continue;
-      try {
-        const { stdout } = await execFileP(bin, ['-m', 'yt_dlp', ...withCookies(browser)], timeout, 16 * 1024 * 1024);
-        ytCookieBrowser = browser;
-        return stdout.trim();
-      } catch { /* that browser has no usable sign-in — try the next one */ }
+    if (!/not a bot|Sign in to confirm/i.test(err.message) || process.env.CLIPSTREAM_YT_COOKIES === 'none') throw err;
+    for (const prefix of ytWorkaroundCandidates()) {
+      if (ytWorkaround && prefix.join(' ') === ytWorkaround.join(' ')) continue;
+      try { const out = await attempt(prefix); ytWorkaround = prefix; return out; }
+      catch { /* that route is walled too — try the next one */ }
     }
-    throw new Error('YouTube is asking for a sign-in check (its bot wall) and no browser sign-in could be borrowed. Open Chrome on this PC, make sure you are signed in to YouTube there, then try again.');
+    throw new Error('YouTube is asking for a sign-in check (its bot wall) and every workaround failed. Make sure you are signed in to YouTube in Chrome on this PC, then try again.');
   }
 }
 

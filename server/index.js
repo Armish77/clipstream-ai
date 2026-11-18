@@ -1209,9 +1209,22 @@ async function analyzeWithAI(duration, cues, localPath) {
 
 // ─── Fetch Real Video & Captions via yt-dlp ───────────────────────────────────
 // Same YouTube bot-wall defence as live.js: on a "Sign in to confirm you're
-// not a bot" error, retry with --cookies-from-browser (chrome → edge →
-// firefox) and remember the browser that worked.
-let ytCookieBrowserVod = process.env.CLIPSTREAM_YT_COOKIES || null;
+// not a bot" error, walk the workaround list (cookies.txt → browser cookies
+// → alternate player clients → other browsers) and remember what worked.
+let ytWorkaroundVod = null;
+function ytWorkaroundCandidatesVod() {
+  const list = [];
+  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.resolve('data/cookies.txt');
+  try { if (fs.existsSync(cookieFile)) list.push(['--cookies', cookieFile]); } catch { /* no file */ }
+  const forced = process.env.CLIPSTREAM_YT_COOKIES;
+  if (forced && forced !== 'none') list.push(['--cookies-from-browser', forced]);
+  list.push(['--cookies-from-browser', 'chrome']);
+  list.push(['--extractor-args', 'youtube:player_client=android_vr']);
+  list.push(['--extractor-args', 'youtube:player_client=ios']);
+  list.push(['--cookies-from-browser', 'edge']);
+  list.push(['--cookies-from-browser', 'firefox']);
+  return list;
+}
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
   const host = parsed.hostname.toLowerCase();
@@ -1226,15 +1239,15 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const fallbackId = extractYouTubeId(inputUrl) || `vid_${createHash('md5').update(inputUrl).digest('hex').slice(0, 8)}`;
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile('python', ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
   const run = async (args, timeout = 300000) => {
-    const withCookies = browser => (browser && browser !== 'none' ? ['--cookies-from-browser', browser, ...args] : args);
-    try { return await runOnce(withCookies(ytCookieBrowserVod), timeout); }
+    const attempt = prefix => runOnce([...(prefix || []), ...args], timeout);
+    try { return await attempt(ytWorkaroundVod); }
     catch (err) {
-      if (!/not a bot|Sign in to confirm/i.test(err.message) || ytCookieBrowserVod === 'none') throw err;
-      for (const browser of ['chrome', 'edge', 'firefox']) {
-        if (browser === ytCookieBrowserVod) continue;
-        try { const out = await runOnce(withCookies(browser), timeout); ytCookieBrowserVod = browser; return out; } catch { /* try the next browser */ }
+      if (!/not a bot|Sign in to confirm/i.test(err.message) || process.env.CLIPSTREAM_YT_COOKIES === 'none') throw err;
+      for (const prefix of ytWorkaroundCandidatesVod()) {
+        if (ytWorkaroundVod && prefix.join(' ') === ytWorkaroundVod.join(' ')) continue;
+        try { const out = await attempt(prefix); ytWorkaroundVod = prefix; return out; } catch { /* try the next workaround */ }
       }
-      throw new Error('YouTube is asking for a sign-in check (its bot wall) and no browser sign-in could be borrowed. Open Chrome on this PC, make sure you are signed in to YouTube there, then try again.');
+      throw new Error('YouTube is asking for a sign-in check (its bot wall) and every workaround failed. Make sure you are signed in to YouTube in Chrome on this PC, then try again.');
     }
   };
   const info = await run(['--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', inputUrl], 90000);
