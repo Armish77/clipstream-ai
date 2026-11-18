@@ -1739,13 +1739,25 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ connected: fs.existsSync(DRIVE_TOKEN_FILE), youtube }));
     return;
   }
-  if (url.pathname === '/api/drive/connect' && req.method === 'GET') {
+  if ((url.pathname === '/api/drive/connect' || url.pathname === '/api/youtube/connect') && req.method === 'GET') {
     try {
       const auth = driveOAuthClient();
       const state = randomBytes(24).toString('hex');
       oauthStates.set(state, Date.now() + 10 * 60 * 1000);
+      const isYoutube = url.pathname === '/api/youtube/connect' || url.searchParams.get('service') === 'youtube';
+      const targetScope = isYoutube
+        ? 'https://www.googleapis.com/auth/youtube.upload'
+        : 'https://www.googleapis.com/auth/drive.file';
       const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-      authUrl.search = new URLSearchParams({ client_id: auth.clientId, redirect_uri: auth.redirectUri, response_type: 'code', scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/youtube.upload', access_type: 'offline', prompt: 'consent', state }).toString();
+      authUrl.search = new URLSearchParams({
+        client_id: auth.clientId,
+        redirect_uri: auth.redirectUri,
+        response_type: 'code',
+        scope: targetScope,
+        access_type: 'offline',
+        prompt: 'consent',
+        state
+      }).toString();
       res.writeHead(302, { Location: authUrl.toString() }); res.end();
     } catch (err) {
       res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(err.message);
@@ -1768,7 +1780,10 @@ const server = http.createServer((req, res) => {
       if (!response.ok) throw new Error(tokens.error_description || 'Google did not issue an access token.');
       tokens.expires_at = Date.now() + Number(tokens.expires_in || 3600) * 1000;
       if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(DRIVE_TOKEN_FILE, JSON.stringify(tokens, null, 2));
+      let existingTokens = {};
+      try { existingTokens = JSON.parse(fs.readFileSync(DRIVE_TOKEN_FILE, 'utf8')); } catch {}
+      const mergedTokens = { ...existingTokens, ...tokens };
+      fs.writeFileSync(DRIVE_TOKEN_FILE, JSON.stringify(mergedTokens, null, 2));
       res.writeHead(302, { Location: '/?drive=connected' }); res.end();
     })().catch(err => { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(`Drive connection failed: ${err.message}`); });
     return;
