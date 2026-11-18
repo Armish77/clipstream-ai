@@ -291,6 +291,7 @@ export function createLiveManager(deps) {
     }
     return {
       id: s.id, url: s.url, title: s.title, status: s.status,
+      creatorId: s.creatorId || null, creatorName: s.creatorName || null,
       startedAt: s.startedAt, endedAt: s.endedAt || null,
       captionLang: s.captionLang, captionStyle: s.captionStyle,
       sensitivity: s.sensitivity, clipSeconds: s.clipSeconds,
@@ -960,6 +961,7 @@ export function createLiveManager(deps) {
     const id = `${Date.now().toString(36)}${createHash('md5').update(url + Date.now()).digest('hex').slice(0, 6)}`;
     const s = {
       id, url, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,
+      creatorId: opts.creatorId || null, creatorName: opts.creatorName || null,
       captionLang: (opts.captionLang === 'english' || opts.captionLang === 'hinglish' || /^[a-z]{2,3}$/.test(String(opts.captionLang || ''))) ? String(opts.captionLang).toLowerCase() : 'hinglish',
       captionStyle: String(opts.captionStyle || 'hormozi').slice(0, 40),
       sensitivity: clamp(opts.sensitivity, 0, 100, 60),
@@ -1069,7 +1071,7 @@ export function createLiveManager(deps) {
   }
   let watchBusy = false;
   async function pollWatch() {
-    if (watchBusy || !watchlist.length) return;
+    if (watchBusy) return;
     watchBusy = true;
     try {
       for (const w of watchlist) {
@@ -1084,11 +1086,152 @@ export function createLiveManager(deps) {
           }
         } catch { /* not live yet, or yt-dlp could not tell — try again next minute */ }
       }
-      persistWatch();
+      if (watchlist.length) persistWatch();
+      await pollCreators();
     } finally { watchBusy = false; }
   }
   const watchTimer = setInterval(() => { pollWatch().catch(() => {}); }, 60000);
   if (watchTimer.unref) watchTimer.unref();
+
+  // ── Creators (PeakCut's model): save a creator once — every channel they
+  // stream on, their own clipping settings, optional auto-record — instead
+  // of pasting a fresh link for every session.
+  const creatorsFile = path.join(dataDir, 'creators.json');
+  let creators = [];
+  try { if (fs.existsSync(creatorsFile)) creators = JSON.parse(fs.readFileSync(creatorsFile, 'utf8')); } catch { creators = []; }
+  const channelState = new Map(); // channel url -> { live, checkedAt }
+  function persistCreators() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(creatorsFile, JSON.stringify(creators, null, 2));
+    } catch (err) { console.warn('Could not persist creators:', err.message); }
+  }
+  function platformOf(url) {
+    if (/twitch\.tv/i.test(url)) return 'Twitch';
+    if (/kick\.com/i.test(url)) return 'Kick';
+    return 'YouTube';
+  }
+  function deriveCreatorName(url) {
+    const tw = /twitch\.tv\/([A-Za-z0-9_]+)/i.exec(url); if (tw) return tw[1];
+    const kk = /kick\.com\/([A-Za-z0-9_]+)/i.exec(url); if (kk) return kk[1];
+    const yt = /youtube\.com\/@([A-Za-z0-9_.-]+)/i.exec(url); if (yt) return yt[1];
+    return 'Creator';
+  }
+  function cleanCreatorSettings(raw = {}) {
+    return {
+      captionLang: ['english', 'hinglish'].includes(raw.captionLang) ? raw.captionLang : 'hinglish',
+      captionStyle: String(raw.captionStyle || 'hormozi').slice(0, 40),
+      clipSeconds: clamp(raw.clipSeconds, 15, 90, 45),
+      clipsPerHour: clamp(raw.clipsPerHour, 1, 60, 4),
+      minGapMin: clamp(raw.minGapMin, 0, 60, 2),
+      sensitivity: clamp(raw.sensitivity, 0, 100, 60),
+      bufferMin: clamp(raw.bufferMin, 5, 120, DEFAULT_BUFFER_MIN),
+      decideMode: raw.decideMode === 'either' ? 'either' : 'both',
+      mustClipMin: clamp(raw.mustClipMin, 0, 240, 0),
+      triggerWords: String(raw.triggerWords ?? 'clip it, clip that').slice(0, 200),
+    };
+  }
+  function publicCreator(c) {
+    const active = [...sessions.values()].find(x => x.creatorId === c.id && x.status === 'recording');
+    return {
+      id: c.id, name: c.name, autoRecord: !!c.autoRecord, recordFrom: c.recordFrom || null,
+      settings: c.settings, createdAt: c.createdAt,
+      channels: (c.channels || []).map(url => ({ url, platform: platformOf(url), live: channelState.get(url)?.live ?? null })),
+      live: (c.channels || []).some(url => channelState.get(url)?.live),
+      activeSessionId: active?.id || null,
+    };
+  }
+  function listCreators() { return creators.map(publicCreator); }
+  function getCreator(id) {
+    const c = creators.find(x => x.id === id);
+    if (!c) throw new Error('Creator not found.');
+    return c;
+  }
+  function addCreator({ url, name }) {
+    const clean = validateStreamUrl(normalizeLiveUrl(String(url || '').trim()));
+    const owner = creators.find(c => (c.channels || []).includes(clean));
+    if (owner) throw new Error(`That channel already belongs to ${owner.name}.`);
+    const c = {
+      id: `creator-${Date.now().toString(36)}${createHash('md5').update(clean + Date.now()).digest('hex').slice(0, 5)}`,
+      name: String(name || '').trim().slice(0, 60) || deriveCreatorName(clean),
+      channels: [clean], recordFrom: clean, autoRecord: false,
+      settings: cleanCreatorSettings(), createdAt: new Date().toISOString(),
+    };
+    creators.unshift(c); persistCreators();
+    return publicCreator(c);
+  }
+  function addCreatorChannel(id, url) {
+    const c = getCreator(id);
+    const clean = validateStreamUrl(normalizeLiveUrl(String(url || '').trim()));
+    const owner = creators.find(x => (x.channels || []).includes(clean));
+    if (owner) throw new Error(`That channel already belongs to ${owner.name}.`);
+    c.channels.push(clean);
+    if (!c.recordFrom) c.recordFrom = clean;
+    persistCreators();
+    return publicCreator(c);
+  }
+  function removeCreatorChannel(id, url) {
+    const c = getCreator(id);
+    c.channels = (c.channels || []).filter(u => u !== url);
+    if (c.recordFrom === url) c.recordFrom = c.channels[0] || null;
+    persistCreators();
+    return publicCreator(c);
+  }
+  function updateCreator(id, patch = {}) {
+    const c = getCreator(id);
+    if (patch.name != null) c.name = String(patch.name).trim().slice(0, 60) || c.name;
+    if (patch.autoRecord != null) c.autoRecord = !!patch.autoRecord;
+    if (patch.recordFrom != null && (c.channels || []).includes(patch.recordFrom)) c.recordFrom = patch.recordFrom;
+    if (patch.settings) c.settings = cleanCreatorSettings({ ...c.settings, ...patch.settings });
+    persistCreators();
+    return publicCreator(c);
+  }
+  function removeCreator(id) {
+    const before = creators.length;
+    creators = creators.filter(c => c.id !== id);
+    if (creators.length === before) throw new Error('Creator not found.');
+    persistCreators();
+    return { ok: true };
+  }
+  async function channelIsLive(url) {
+    try {
+      const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', url], 45000);
+      const live = /^true$/i.test(out.trim());
+      channelState.set(url, { live, checkedAt: Date.now() });
+      return live;
+    } catch { channelState.set(url, { live: false, checkedAt: Date.now() }); return false; }
+  }
+  async function recordCreator(id) {
+    const c = getCreator(id);
+    const candidates = [c.recordFrom, ...(c.channels || []).filter(u => u !== c.recordFrom)].filter(Boolean);
+    if (!candidates.length) throw new Error(`${c.name} has no channels yet — add one first.`);
+    for (const url of candidates) {
+      if (await channelIsLive(url)) {
+        return start({ url, ...c.settings, creatorId: c.id, creatorName: c.name });
+      }
+    }
+    throw new Error(`None of ${c.name}'s channels are live right now.`);
+  }
+  async function pollCreators() {
+    if (!creators.length) return;
+    let checked = 0;
+    for (const c of creators) {
+      const candidates = [c.recordFrom, ...(c.channels || []).filter(u => u !== c.recordFrom)].filter(Boolean);
+      for (const url of candidates) {
+        if (checked >= 12) break;
+        checked++;
+        await channelIsLive(url);
+      }
+      if (!c.autoRecord) continue;
+      const already = [...sessions.values()].some(x => x.status === 'recording' && (x.creatorId === c.id || candidates.includes(x.url)));
+      if (already) continue;
+      const liveUrl = candidates.find(u => channelState.get(u)?.live);
+      if (liveUrl) {
+        try { await start({ url: liveUrl, ...c.settings, creatorId: c.id, creatorName: c.name }); }
+        catch { /* could not start (tools missing, resolve failed) — try again next minute */ }
+      }
+    }
+  }
 
   // ── Paid clip requests: fans pay, their name goes on the clip ──────────
   const requestsFile = path.join(dataDir, 'live-requests.json');
@@ -1227,6 +1370,7 @@ export function createLiveManager(deps) {
 
   return {
     start, stop, manualClip, clipPeak, shutdown, addRequest, listRequests, setRequestPaid, dismissRequest, clipRequest, makeRecap, addWatch, removeWatch, listWatch,
+    listCreators, addCreator, addCreatorChannel, removeCreatorChannel, updateCreator, removeCreator, recordCreator,
     getSession: id => { const s = sessions.get(id); return s ? publicSession(s) : null; },
     listSessions: () => [...sessions.values()].map(publicSession),
     listClips: sessionId => sessionId

@@ -7,7 +7,6 @@ import { createHash, randomBytes } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
-import { askPeakCutJudge, buildPeakCutSignalPrompt, buildPeakCutTranscriptPrompt, parsePeakCutMoments } from './peakcut-live-brain.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1169,7 +1168,7 @@ async function analyzeWithAI(duration, cues, localPath) {
   try {
   const perChunk = await mapLimit(chunks, 3, async (chunkText, i) => {
     const found = [];
-    const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Score narrative quality from 0 to 100: 90+ only for an unusually strong, self-contained moment; 70-89 for a clear hook and payoff; below 60 for weak or incomplete moments. Return only JSON: {"clips":[{"start":number,"end":number,"score":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
+    const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
     let responseText;
     if (process.env.GEMINI_API_KEY) {
       const model = process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash';
@@ -1193,7 +1192,7 @@ async function analyzeWithAI(duration, cues, localPath) {
       const end = Math.min(duration, Number(clip.end));
       if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 15 || end - start > 60) continue;
       const clipCues = cues.filter(c => c.end > start && c.start < end);
-      if (clipCues.length) found.push({ start, end, cues: clipCues, score: Math.max(0, Math.min(100, Number(clip.score) || 0)), title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
+      if (clipCues.length) found.push({ start, end, cues: clipCues, score: 0, title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
     }
     return found;
   });
@@ -1652,42 +1651,16 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
 // a key is set, the local transcript + loudness scorer otherwise), run on one
 // live transcript window. Cues arrive in stream time; the picker works in
 // window-relative time, so shift in and shift the moments back out.
-async function judgeLiveWindow(cues, windowStart, context = {}) {
-  const peakCutPrompt = buildPeakCutTranscriptPrompt({
-    cues, start: windowStart, end: Math.max(...cues.map(c => Number(c.end) || 0)),
-    title: context.title, uploader: context.uploader, minLen: 15, maxLen: 60,
-    n: context.aiEveryMin <= 2 ? 1 : 2, must: context.mustDue,
-  });
-  if (peakCutPrompt && (process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY)) {
-    try {
-      const moments = parsePeakCutMoments(await askPeakCutJudge(peakCutPrompt, 'transcript judge'));
-      globalThis.lastClipSelectionEngine = 'PeakCut MIT live transcript judge';
-      return moments;
-    } catch (err) { console.warn('PeakCut transcript judge failed; using ClipStream fallback:', err.message); }
-  }
+async function judgeLiveWindow(cues, windowStart) {
   const rel = cues.map(c => ({ ...c, start: Math.max(0, c.start - windowStart), end: Math.max(0, c.end - windowStart) }));
   const duration = rel.reduce((max, c) => Math.max(max, c.end), 0);
   if (duration < 10 || rel.length < 3) return [];
   const moments = await analyzeWithAI(duration, rel, null);
-  const localScorer = /^local/i.test(globalThis.lastClipSelectionEngine || '');
-  return moments.slice(0, 2).map(m => {
-    const rawScore = Number(m.score) || 0;
-    const score = localScorer ? Math.max(0, Math.min(100, Math.round(rawScore * 10))) : rawScore;
-    return { ...m, score, start: m.start + windowStart, end: m.end + windowStart };
-  });
-}
-
-async function judgeLiveSignals({ levels, baselineLevels, chat, start, end }) {
-  const prompt = buildPeakCutSignalPrompt({ levels, baselineLevels, chat, start, end });
-  if (!prompt || !(process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY)) return null;
-  try {
-    const moments = parsePeakCutMoments(await askPeakCutJudge(prompt, 'reaction judge'));
-    globalThis.lastClipSelectionEngine = 'PeakCut MIT dual live judges';
-    return moments;
-  } catch (err) {
-    console.warn('PeakCut reaction judge failed; using ClipStream signal fallback:', err.message);
-    return null;
-  }
+  return moments.slice(0, 2).map(m => ({
+    ...m,
+    start: m.start + windowStart,
+    end: m.end + windowStart,
+  }));
 }
 
 const live = createLiveManager({
@@ -1702,7 +1675,6 @@ const live = createLiveManager({
   driveUpload,
   broadcast: broadcastSSE,
   judgeLiveWindow,
-  judgeLiveSignals,
 });
 
 function sendJson(res, status, obj) {
@@ -2004,7 +1976,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/live/watch' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, watch: live.addWatch(payload.url, payload.options || {}) }); }
+      try { sendJson(res, 200, { success: true, watch: live.addWatch(payload.url) }); }
       catch (err) { sendJson(res, 422, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -2013,6 +1985,53 @@ const server = http.createServer((req, res) => {
     readJsonBody(req).then(async payload => {
       try { sendJson(res, 200, { success: true, ...live.removeWatch(payload.id) }); }
       catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/creators' && req.method === 'GET') {
+    try { sendJson(res, 200, { success: true, creators: live.listCreators() }); }
+    catch (err) { sendJson(res, 500, { error: err.message }); }
+    return;
+  }
+  if (url.pathname === '/api/live/creators' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, creator: live.addCreator(payload) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/creators/channel' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, creator: live.addCreatorChannel(payload.id, payload.url) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/creators/channel/remove' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, creator: live.removeCreatorChannel(payload.id, payload.url) }); }
+      catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/creators/update' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, creator: live.updateCreator(payload.id, payload) }); }
+      catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/creators/remove' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, ...live.removeCreator(payload.id) }); }
+      catch (err) { sendJson(res, 404, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/live/creators/record' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, session: await live.recordCreator(payload.id) }); }
+      catch (err) { sendJson(res, 422, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
