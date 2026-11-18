@@ -45,7 +45,6 @@ const SEGMENT_SECONDS = 30;
 const BUFFER_WINDOW_SECONDS = 10 * 60;
 const HOOK_WORDS = /\b(why|how|what if|wait|imagine|suddenly|actually|finally|secret|mistake|never|always|kyun|kaise|socho|lekin|phir|sach|bhai)\b/gi;
 const CLIP_WORDS = /\bclip(\s+(it|that|this))?\b/i;
-const AI_CHECK_EVERY_SECONDS = 180; // PeakCut ai_every_min = 3
 const AI_WINDOW_SECONDS = 240;
 const SPIKE_GAP_SECONDS = 45;
 const CLIP_GAP_SECONDS = 60;
@@ -218,6 +217,10 @@ export function createLiveManager(deps) {
       captionLang: s.captionLang, captionStyle: s.captionStyle,
       sensitivity: s.sensitivity, clipSeconds: s.clipSeconds,
       clipsPerHour: s.clipsPerHour ?? 4, minGapMin: s.minGapMin ?? 2,
+      aiEveryMin: s.aiEveryMin ?? 3, minClipScore: s.minClipScore ?? 55,
+      decisionMode: s.decisionMode || 'both', mustClipMin: s.mustClipMin ?? 0,
+      bufferMinutes: s.bufferMinutes ?? 10, triggerWords: s.triggerWords || [],
+      aiChecks: s.aiChecks || 0, aiSkipped: s.aiSkipped || 0, aiRejected: s.aiRejected || 0,
       transcribePeaks: s.transcribePeaks,
       elapsedSeconds: s.status === 'recording'
         ? Math.floor((Date.now() - new Date(s.startedAt).getTime()) / 1000)
@@ -259,7 +262,9 @@ export function createLiveManager(deps) {
         sessions.set(raw.id, { ...raw, proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(),
           segDurations: raw.segDurations || {}, recoveryAttempted: !!raw.recoveryAttempted,
           levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
-          spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999, verdicts: raw.verdicts || [], spikes: raw.spikes || 0, autoClipTimes: [] });
+          spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: 0, lastSaidAt: -999,
+          aiChecks: raw.aiChecks || 0, aiSkipped: raw.aiSkipped || 0, aiRejected: raw.aiRejected || 0,
+          verdicts: raw.verdicts || [], spikes: raw.spikes || 0, autoClipTimes: [] });
       }
     } catch (err) { console.warn('Could not load persisted live sessions:', err.message); }
   }
@@ -376,6 +381,8 @@ export function createLiveManager(deps) {
 
   // ── Verdicts: every judging decision, shown in the UI ─────────────────────
   function addVerdict(s, atSec, result) {
+    if (/^Skipped:/i.test(result)) s.aiSkipped = (s.aiSkipped || 0) + 1;
+    if (/judge said no|below the minimum score|not enough reaction/i.test(result)) s.aiRejected = (s.aiRejected || 0) + 1;
     s.verdicts.push({ t: Math.round(atSec), result });
     if (s.verdicts.length > 6) s.verdicts.splice(0, s.verdicts.length - 6);
     broadcast('live_verdict', { sessionId: s.id, verdict: s.verdicts.at(-1) });
@@ -450,28 +457,47 @@ export function createLiveManager(deps) {
   // Judge 1 (words) picks a moment from the transcript window. Judge 2 (the
   // room) confirms it: the window came from a spike or a "clip it", or the
   // moment's own loudness sits clearly above the trailing baseline.
-  function momentLoudnessOk(s, m) {
+  function momentReactionScore(s, m) {
     const levels = s.levelsDb;
     const a = Math.max(0, Math.floor(m.start)), b = Math.min(levels.length, Math.ceil(m.end));
-    if (b - a < 3) return false;
+    if (b - a < 3) return { score: 0, audio: 0, chat: 0, evidence: 'no signal window' };
     const momentAvg = medianValue(levels.slice(a, b));
     const baseSlice = levels.slice(Math.max(0, a - 190), Math.max(0, a - 10));
-    if (baseSlice.length < 20) return true; // not enough history to argue
+    if (baseSlice.length < 20) return { score: 0, audio: 0, chat: 0, evidence: 'warming up' };
     const baseAvg = medianValue(baseSlice);
-    if (momentAvg == null || baseAvg == null) return false;
-    return momentAvg >= baseAvg + 2.5;
+    if (momentAvg == null || baseAvg == null) return { score: 0, audio: 0, chat: 0, evidence: 'audio unavailable' };
+    const threshold = 1.1 - (s.sensitivity / 100) * 0.8;
+    const audioRatio = Math.pow(10, (momentAvg - baseAvg) / 20);
+    const audio = Math.max(0, Math.min(100, Math.round(((audioRatio - 1) / threshold) * 65)));
+    let chat = 0;
+    if (s.chatOn || s.chatTotal > 0) {
+      const lag = /^https?:\/\/(?:www\.)?twitch\.tv\//i.test(s.url || '') ? CHAT_LAG_SECONDS : 0;
+      const chatStart = Math.max(0, Math.floor(m.start + lag));
+      const chatEnd = Math.min(Math.floor((Date.now() - new Date(s.startedAt).getTime()) / 1000), Math.ceil(m.end + lag));
+      const baseStart = Math.max(0, chatStart - 190), baseEnd = Math.max(baseStart, chatStart - 10);
+      const baseCount = Array.from({ length: Math.max(0, baseEnd - baseStart) }, (_, i) => s.chatPerSec[baseStart + i] || 0);
+      const eventCount = Array.from({ length: Math.max(0, chatEnd - chatStart) }, (_, i) => s.chatPerSec[chatStart + i] || 0);
+      const baseRate = baseCount.reduce((sum, n) => sum + n, 0) / Math.max(1, baseCount.length);
+      const eventRate = eventCount.reduce((sum, n) => sum + n, 0) / Math.max(1, eventCount.length);
+      const ratio = eventRate / Math.max(0.02, baseRate);
+      if (eventRate >= 0.4) chat = Math.max(0, Math.min(100, Math.round(((ratio - 1) / threshold) * 65)));
+    }
+    const score = audio && chat ? Math.round(audio * 0.55 + chat * 0.45) : Math.max(audio, chat);
+    const evidence = [audio >= 65 ? `audio +${(momentAvg - baseAvg).toFixed(1)} dB` : '', chat >= 65 ? 'Twitch chat surge' : ''].filter(Boolean).join(' · ') || 'no audience signal';
+    return { score, audio, chat, evidence };
   }
 
   async function aiCheck(s, { windowStart, windowEnd, why, peakId = null, anchorSec = null }) {
     const cues = (s.transcript || []).filter(c => c.end > windowStart && c.start < windowEnd);
     if (cues.length < 3) { addVerdict(s, windowEnd, `Skipped: not enough speech in the window (${why})`); return; }
-    if (windowEnd - s.lastClipMadeAt < (s.minGapMin ?? 2) * 60 && s.lastClipMadeAt > 0) {
+    const mustDue = (s.mustClipMin || 0) > 0 && windowEnd - (s.lastClipMadeAt || 0) >= s.mustClipMin * 60;
+    if (!mustDue && windowEnd - s.lastClipMadeAt < (s.minGapMin ?? 2) * 60 && s.lastClipMadeAt > 0) {
       addVerdict(s, windowEnd, 'Skipped: too close to the last clip (min gap)');
       return;
     }
     const nowMs = Date.now();
     s.autoClipTimes = (s.autoClipTimes || []).filter(t => nowMs - t < 3600_000);
-    if (s.autoClipTimes.length >= (s.clipsPerHour ?? 4)) {
+    if (s.autoClipTimes.length >= (s.clipsPerHour ?? 4) && !mustDue) {
       addVerdict(s, windowEnd, `Skipped: ${s.clipsPerHour ?? 4} clips this hour already`);
       return;
     }
@@ -480,6 +506,7 @@ export function createLiveManager(deps) {
       return;
     }
     let moments = [];
+    s.aiChecks = (s.aiChecks || 0) + 1;
     try { moments = await judgeLiveWindow(cues, windowStart); }
     catch (err) { addVerdict(s, windowEnd, `AI error: ${String(err.message).slice(0, 90)}`); return; }
     if (!moments.length) { addVerdict(s, windowEnd, `Words judge: nothing clip-worthy (${why})`); return; }
@@ -493,17 +520,28 @@ export function createLiveManager(deps) {
       addVerdict(s, windowEnd, `Skipped: no transcript moment close enough to the ${why.toLowerCase()} trigger`);
       return;
     }
+    const wordsScore = Math.max(0, Math.min(100, Number(m.score) || 0));
+    const minimumScore = mustDue ? Math.min(40, s.minClipScore) : s.minClipScore;
+    if (wordsScore < minimumScore) {
+      addVerdict(s, windowEnd, `Words judge said no: score ${Math.round(wordsScore)} is below the ${Math.round(minimumScore)} minimum`);
+      return;
+    }
     const fromTrigger = /jump|clip/i.test(why);
-    if (!fromTrigger && !momentLoudnessOk(s, m)) {
-      addVerdict(s, windowEnd, 'Reaction judge said no: the words were good but the room stayed quiet');
+    const reaction = momentReactionScore(s, m);
+    const reactionScore = fromTrigger ? Math.max(65, reaction.score) : reaction.score;
+    const bothJudges = reactionScore >= 65;
+    const wordsSure = s.decisionMode === 'either' && wordsScore >= 90;
+    if (!bothJudges && !wordsSure && !mustDue) {
+      addVerdict(s, windowEnd, `Reaction judge said no: words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} (${reaction.evidence})`);
       return;
     }
     const durationSec = clamp(s.clipSeconds, 15, 90, 45);
     const startSec = Math.max(0, Math.round((Number(m.start) + Number(m.end) - durationSec) / 2));
-    const reason = `AI judge: ${(m.reason || m.title || 'transcript moment')} · confirmed by ${fromTrigger ? why.toLowerCase() : 'loudness above baseline'}`;
+    const decision = mustDue ? 'scheduled fallback' : wordsSure && !bothJudges ? 'high-confidence words judge' : 'both judges agreed';
+    const reason = `AI judge: ${(m.reason || m.title || 'transcript moment')} · words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} · ${decision}${fromTrigger ? ` · ${why.toLowerCase()}` : ''}`;
     s.lastClipMadeAt = m.start;
     s.autoClipTimes.push(Date.now());
-    addVerdict(s, windowEnd, `Clipped: ${fromTrigger ? why.toLowerCase() : 'both judges agreed'}`);
+    addVerdict(s, windowEnd, `Clipped: ${decision}${fromTrigger ? ` · ${why.toLowerCase()}` : ''}`);
     const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
     if (peak) peak.status = 'clipping';
     queueClip(s, { startSec, durationSec, score: Number.isFinite(Number(m.score)) ? Math.round(Number(m.score)) : null, reason })
@@ -545,6 +583,34 @@ export function createLiveManager(deps) {
               anchorSec: cue.start, why: 'Someone said "clip"', peakId: null });
           }
         }
+        const phrases = s.triggerWords || [];
+        if (phrases.length) {
+          const normalize = value => String(value || '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+          const recent = s.transcript.filter(c => c.end >= atSec - 35);
+          const joined = normalize(recent.map(c => c.text).join(' '));
+          const matched = phrases.find(phrase => {
+            const needle = normalize(phrase);
+            return needle.length >= 3 && (` ${joined} `).includes(` ${needle} `);
+          });
+          if (matched && newCues.at(-1).start - s.lastCustomTriggerAt > SPIKE_GAP_SECONDS) {
+            const anchor = newCues.at(-1).start;
+            const nowMs = Date.now();
+            s.autoClipTimes = (s.autoClipTimes || []).filter(t => nowMs - t < 3600_000);
+            if (s.autoClipTimes.length >= s.clipsPerHour) {
+              addVerdict(s, anchor, `Skipped: ${s.clipsPerHour} clips this hour already`);
+            } else if (s.lastClipMadeAt > 0 && anchor - s.lastClipMadeAt < s.minGapMin * 60) {
+              addVerdict(s, anchor, 'Skipped: too close to the last clip (min gap)');
+            } else {
+              s.lastCustomTriggerAt = anchor;
+              s.lastClipMadeAt = anchor;
+              s.autoClipTimes.push(nowMs);
+              const durationSec = s.clipSeconds;
+              const startSec = Math.max(0, Math.round(anchor - durationSec * 0.4));
+              addVerdict(s, anchor, `Clipped directly: spoken trigger “${matched}”`);
+              queueClip(s, { startSec, durationSec, reason: `Spoken trigger: ${matched}` });
+            }
+          }
+        }
       }
     } catch (err) {
       if (!s.asrWarned) { s.asrWarned = true; addVerdict(s, atSec, 'Live transcription unavailable; peaks use loudness only'); }
@@ -556,7 +622,7 @@ export function createLiveManager(deps) {
     if (pending && s.transcribedUpTo >= pending.windowEnd) {
       s.pendingAiQueue.shift();
       await aiCheck(s, pending);
-    } else if (!pending && s.transcribedUpTo - s.lastAiCheckAt >= AI_CHECK_EVERY_SECONDS && s.transcribedUpTo > AI_WINDOW_SECONDS / 2) {
+    } else if (!pending && s.transcribedUpTo - s.lastAiCheckAt >= (s.aiEveryMin || 3) * 60 && s.transcribedUpTo > AI_WINDOW_SECONDS / 2) {
       s.lastAiCheckAt = s.transcribedUpTo;
       await aiCheck(s, { windowStart: Math.max(0, s.transcribedUpTo - AI_WINDOW_SECONDS), windowEnd: s.transcribedUpTo, why: 'scheduled check' });
     }
@@ -615,7 +681,7 @@ export function createLiveManager(deps) {
     const newestStart = segments.length ? segStartAt(s, segments.at(-1).index) : 0;
     for (const seg of segments) {
       const segStart = segStartAt(s, seg.index);
-      if (newestStart - segStart > BUFFER_WINDOW_SECONDS && !s.inUse.has(seg.name) && s.processed.has(seg.name)) {
+      if (newestStart - segStart > (s.bufferMinutes || (BUFFER_WINDOW_SECONDS / 60)) * 60 && !s.inUse.has(seg.name) && s.processed.has(seg.name)) {
         try { fs.unlinkSync(seg.filePath); } catch { /* already gone */ }
       }
     }
@@ -730,12 +796,19 @@ export function createLiveManager(deps) {
       transcribePeaks: !!opts.transcribePeaks,
       clipsPerHour: clamp(opts.clipsPerHour, 1, 60, 4),
       minGapMin: clamp(opts.minGapMin, 0, 60, 2),
+      aiEveryMin: clamp(opts.aiEveryMin, 1, 30, 3),
+      minClipScore: clamp(opts.minClipScore, 0, 100, 55),
+      decisionMode: opts.decisionMode === 'either' ? 'either' : 'both',
+      mustClipMin: clamp(opts.mustClipMin, 0, 240, 0),
+      bufferMinutes: clamp(opts.bufferMinutes, 5, 120, 10),
+      triggerWords: String(opts.triggerWords || '').split(',').map(x => x.trim()).filter(x => x.length >= 3 && x.length <= 80).slice(0, 12),
       autoClipTimes: [],
+      aiChecks: 0, aiSkipped: 0, aiRejected: 0,
       peaks: [], clips: [], loudnessHistory: [], error: null,
       proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(), segDurations: {},
       streamId: streamId || null,
       levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
-      spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999,
+      spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: 0, lastSaidAt: -999, lastCustomTriggerAt: -999,
       verdicts: [], spikes: 0, asrWarned: false,
     };
     sessions.set(id, s);

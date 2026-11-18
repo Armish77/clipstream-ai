@@ -382,6 +382,27 @@
       </label>
         <span>Audio and speech work on supported streams; chat spikes are available on Twitch.</span>
     </div>
+
+    <details class="bg-white border border-brand-border rounded-2xl shadow-sm group">
+      <summary class="cursor-pointer list-none px-5 py-4 flex items-center justify-between gap-3">
+        <span><span class="block text-sm font-semibold text-zinc-100">Advanced live engine</span><span class="block text-xs text-zinc-500 mt-0.5">Tune the judges, automatic clip limits, trigger phrases, and rolling buffer.</span></span>
+        <i data-lucide="chevron-down" class="w-4 h-4 text-zinc-400 transition-transform group-open:rotate-180"></i>
+      </summary>
+      <div class="border-t border-brand-border px-5 py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">AI check cadence</span>
+          <select id="live-ai-every" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><option value="1">Every minute</option><option value="2">Every 2 minutes</option><option value="3" selected>Every 3 minutes</option><option value="5">Every 5 minutes</option><option value="10">Every 10 minutes</option></select></label>
+        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Minimum story score</span>
+          <input id="live-min-score" type="number" min="0" max="100" value="55" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"></label>
+        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Decision policy</span>
+          <select id="live-decide-mode" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><option value="both" selected>Require story + audience signal</option><option value="either">Allow exceptional story score (90+)</option></select></label>
+        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Fallback clip interval</span>
+          <select id="live-must-clip-min" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><option value="0" selected>Off</option><option value="15">At least every 15 min</option><option value="30">At least every 30 min</option><option value="60">At least every hour</option><option value="120">At least every 2 hours</option></select></label>
+        <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Rolling buffer retention (minutes)</span>
+          <input id="live-buffer-min" type="number" min="5" max="120" value="10" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"></label>
+        <label class="block sm:col-span-2 lg:col-span-1"><span class="block text-[10px] font-semibold uppercase tracking-[.12em] text-zinc-500 mb-1">Spoken clip trigger phrases</span>
+          <input id="live-trigger-words" type="text" placeholder="clip that, save this" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm text-zinc-100"><span class="block text-[10px] text-zinc-500 mt-1">Comma-separated. A match makes a clip directly.</span></label>
+      </div>
+    </details>
   </div>
 
   <!-- Auto-Watch (PeakCut-style) -->
@@ -458,7 +479,7 @@
         </div>
       </div>
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Judge verdicts</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Judge verdicts</h3><span id="live-judge-stats" class="text-[10px] font-mono text-zinc-400">0 checks · 0 skipped · 0 rejected</span></div>
         <div id="live-verdicts" class="space-y-1.5">
           <p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>
         </div>
@@ -1717,6 +1738,12 @@ async function startLive() {
         clipSeconds: Number(document.getElementById('live-clip-seconds').value),
         clipsPerHour: Number(document.getElementById('live-per-hour').value),
         minGapMin: Number(document.getElementById('live-min-gap').value),
+        aiEveryMin: Number(document.getElementById('live-ai-every').value),
+        minClipScore: Number(document.getElementById('live-min-score').value),
+        decisionMode: document.getElementById('live-decide-mode').value,
+        mustClipMin: Number(document.getElementById('live-must-clip-min').value),
+        bufferMinutes: Number(document.getElementById('live-buffer-min').value),
+        triggerWords: document.getElementById('live-trigger-words').value,
         transcribePeaks: document.getElementById('live-transcribe-peaks').checked
       })
     });
@@ -1859,6 +1886,8 @@ function renderLiveInsight(s) {
   }
   const queued = document.getElementById('live-queued');
   if (queued) queued.textContent = s.pendingJudgments ? `${s.pendingJudgments} awaiting transcript` : 'AI queue clear';
+  const stats = document.getElementById('live-judge-stats');
+  if (stats) stats.textContent = `${s.aiChecks || 0} checks · ${s.aiSkipped || 0} skipped · ${s.aiRejected || 0} rejected`;
   const chip = document.getElementById('live-chat-chip');
   if (chip) {
     const isTwitch = /(?:^|\.)twitch\.tv\//i.test(String(s.url || '').replace(/^https?:\/\//, ''));

@@ -1168,7 +1168,7 @@ async function analyzeWithAI(duration, cues, localPath) {
   try {
   const perChunk = await mapLimit(chunks, 3, async (chunkText, i) => {
     const found = [];
-    const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
+    const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Score narrative quality from 0 to 100: 90+ only for an unusually strong, self-contained moment; 70-89 for a clear hook and payoff; below 60 for weak or incomplete moments. Return only JSON: {"clips":[{"start":number,"end":number,"score":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
     let responseText;
     if (process.env.GEMINI_API_KEY) {
       const model = process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash';
@@ -1192,7 +1192,7 @@ async function analyzeWithAI(duration, cues, localPath) {
       const end = Math.min(duration, Number(clip.end));
       if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 15 || end - start > 60) continue;
       const clipCues = cues.filter(c => c.end > start && c.start < end);
-      if (clipCues.length) found.push({ start, end, cues: clipCues, score: 0, title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
+      if (clipCues.length) found.push({ start, end, cues: clipCues, score: Math.max(0, Math.min(100, Number(clip.score) || 0)), title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
     }
     return found;
   });
@@ -1656,11 +1656,12 @@ async function judgeLiveWindow(cues, windowStart) {
   const duration = rel.reduce((max, c) => Math.max(max, c.end), 0);
   if (duration < 10 || rel.length < 3) return [];
   const moments = await analyzeWithAI(duration, rel, null);
-  return moments.slice(0, 2).map(m => ({
-    ...m,
-    start: m.start + windowStart,
-    end: m.end + windowStart,
-  }));
+  const localScorer = /^local/i.test(globalThis.lastClipSelectionEngine || '');
+  return moments.slice(0, 2).map(m => {
+    const rawScore = Number(m.score) || 0;
+    const score = localScorer ? Math.max(0, Math.min(100, Math.round(rawScore * 10))) : rawScore;
+    return { ...m, score, start: m.start + windowStart, end: m.end + windowStart };
+  });
 }
 
 const live = createLiveManager({
