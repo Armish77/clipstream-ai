@@ -77,9 +77,12 @@ let pythonBinCache = null;
 async function pythonBin() {
   if (pythonBinCache) return pythonBinCache;
   const defaultVenv = 'C:\\clipper\\.venv\\Scripts\\python.exe';
+  if (fs.existsSync(defaultVenv)) {
+    pythonBinCache = defaultVenv;
+    return defaultVenv;
+  }
   const candidates = [
     process.env.CLIPSTREAM_PYTHON,
-    fs.existsSync(defaultVenv) ? defaultVenv : null,
     'python',
     'python3'
   ].filter(Boolean);
@@ -125,7 +128,8 @@ function describeWorkaround(prefix) {
 }
 async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
-  const attempt = async prefix => (await execFileP(bin, ['-m', 'yt_dlp', ...(prefix || []), ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
+  const baseArgs = ['--js-runtimes', 'node', '--remote-components', 'ejs:github'];
+  const attempt = async prefix => (await execFileP(bin, ['-m', 'yt_dlp', ...baseArgs, ...(prefix || []), ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   try {
     return await attempt(ytWorkaround);
   } catch (err) {
