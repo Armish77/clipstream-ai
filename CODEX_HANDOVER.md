@@ -65,7 +65,7 @@ You are taking over development of **ClipStream AI**, a working local web app ow
 
 ## Design identity (do not drift)
 
-- **Redesigned 2026-11-18 to a dark "Studio Violet" theme** (owner asked for a full redesign): near-black frame (#08080B sidebar, #0C0C11 content), dark cards (#15151D), violet brand (#7C3AED / #8B5CF6), Sora headings + Inter body. The theme is driven by the `brand`/`frame` tokens in the Tailwind config inside `public/index.html` plus a utility-class sweep — change tokens first, not individual classes. The white elements that remain in the caption-modal template cards are deliberate: they are mini previews of how captions look in the export. Live nav + Start Live are red by design. The owner explicitly rejected copying PeakCut's orange palette and rejects the generic neon "vibe coding" look. Keep the UI simple — he is not a developer.
+- **Redesigned 2026-11-18 to a calm creator workspace** after the owner rejected the prior dark violet redesign: light cool-neutral canvas (#F4F7F7), white surfaces, deep slate navigation (#18252B), restrained teal accent (#0F766E / #0D9488), DM Sans + Manrope. The palette is driven by the `brand`/`frame` tokens in the Tailwind config inside `public/index.html`; keep future changes consistent across VOD, Live, My Clips, Studio, settings and dialogs. The VOD page should feel like an editing workspace rather than a marketing landing page. Avoid neon styling and crowded gradients. Caption preview cards intentionally retain their exported caption colours. Live recording controls remain red by design.
 
 ## Working alongside Muse (the other AI)
 
@@ -87,7 +87,7 @@ This project is co-developed with **Muse** (Meta's assistant), who works on it f
 
 ## Current state and what's pending (as of 17 Nov 2026)
 
-- Latest commits on `main`: `fa077f6` initial repo snapshot → `85595ddf` caption engine rebuild → `80ce2c9a` Whisper large-v3 → `51687bd1` heat map + stickers + reaction → `fc343596` modal scroll fix → `f9740014` loanword restoration + beam 5 + model name in summary → `f5c10970` + `01103be1` this handover → `e39a07e` Codex's deferred-CUDA CPU-retry fix (pushed from the PC) → `0d1501b9` dark Studio Violet redesign + copyright-free music + Blur Fill layout + framing styles (VM-verified: music bed −23.9 dB mean in a silent window vs −91 dB control; blur band sharp vs blurred zones; center lock / face tracking / smooth follow modes all returned by real exports).
+- Recent commits on `main`: `e39a07e` Codex's deferred-CUDA CPU-retry fix (pushed from the PC) → `0d1501b9` dark Studio Violet redesign + copyright-free music + Blur Fill layout + framing styles (VM-verified). The calm creator workspace redesign is currently in progress.
 - Owner still needs to: run the pull, process a video, and confirm (a) the results page shows the Heat graph, (b) the summary line reads "local Whisper large-v3", (c) Hinglish captions keep English words in English.
 - `GEMINI_API_KEY` in his `.env`: obtained by him but the setup step was never confirmed. If it's absent, moment selection uses the local scorer and Hinglish uses the rules engine — both work, AI is just better.
 - Big test planned: Thursday 19 Nov 2026, a 24-hour GTA VI livestream on YouTube's channel — prep is adding `youtube.com/youtube` to Auto-Watch and setting Peak Sensitivity to 40–50.
