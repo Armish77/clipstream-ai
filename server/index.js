@@ -1221,9 +1221,19 @@ function ytWorkaroundCandidatesVod() {
   list.push(['--cookies-from-browser', 'chrome']);
   list.push(['--extractor-args', 'youtube:player_client=android_vr']);
   list.push(['--extractor-args', 'youtube:player_client=ios']);
+  list.push(['--extractor-args', 'youtube:player_client=tv']);
+  list.push(['--extractor-args', 'youtube:player_client=web_safari']);
+  list.push(['--extractor-args', 'youtube:player_client=android']);
   list.push(['--cookies-from-browser', 'edge']);
   list.push(['--cookies-from-browser', 'firefox']);
   return list;
+}
+function describeWorkaroundVod(prefix) {
+  if (!prefix) return 'plain';
+  if (prefix[0] === '--cookies') return 'cookies.txt file';
+  if (prefix[0] === '--cookies-from-browser') return `${prefix[1]} cookies`;
+  const m = /player_client=([\w,]+)/.exec(prefix[1] || '');
+  return m ? `${m[1]} player` : prefix.join(' ');
 }
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
@@ -1243,11 +1253,14 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     try { return await attempt(ytWorkaroundVod); }
     catch (err) {
       if (!/not a bot|Sign in to confirm/i.test(err.message) || process.env.CLIPSTREAM_YT_COOKIES === 'none') throw err;
+      const tried = ['plain'];
+      let lastErr = err;
       for (const prefix of ytWorkaroundCandidatesVod()) {
         if (ytWorkaroundVod && prefix.join(' ') === ytWorkaroundVod.join(' ')) continue;
-        try { const out = await attempt(prefix); ytWorkaroundVod = prefix; return out; } catch { /* try the next workaround */ }
+        tried.push(describeWorkaroundVod(prefix));
+        try { const out = await attempt(prefix); ytWorkaroundVod = prefix; return out; } catch (e) { lastErr = e; /* try the next workaround */ }
       }
-      throw new Error('YouTube is asking for a sign-in check (its bot wall) and every workaround failed. Make sure you are signed in to YouTube in Chrome on this PC, then try again.');
+      throw new Error(`YouTube's bot wall blocked every route (tried: ${tried.join(', ')}). The reliable fix is a cookies.txt in the app's data folder — export it from Chrome with the "Get cookies.txt LOCALLY" extension while signed in to YouTube, save it as data\\cookies.txt, then try again. Last error: ${String(lastErr.message).slice(-220)}`);
     }
   };
   const info = await run(['--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', inputUrl], 90000);

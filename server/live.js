@@ -103,9 +103,19 @@ function ytWorkaroundCandidates() {
   list.push(['--cookies-from-browser', 'chrome']);
   list.push(['--extractor-args', 'youtube:player_client=android_vr']);
   list.push(['--extractor-args', 'youtube:player_client=ios']);
+  list.push(['--extractor-args', 'youtube:player_client=tv']);
+  list.push(['--extractor-args', 'youtube:player_client=web_safari']);
+  list.push(['--extractor-args', 'youtube:player_client=android']);
   list.push(['--cookies-from-browser', 'edge']);
   list.push(['--cookies-from-browser', 'firefox']);
   return list;
+}
+function describeWorkaround(prefix) {
+  if (!prefix) return 'plain';
+  if (prefix[0] === '--cookies') return 'cookies.txt file';
+  if (prefix[0] === '--cookies-from-browser') return `${prefix[1]} cookies`;
+  const m = /player_client=([\w,]+)/.exec(prefix[1] || '');
+  return m ? `${m[1]} player` : prefix.join(' ');
 }
 async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
@@ -117,12 +127,16 @@ async function runYtDlp(args, timeout = 90000) {
       throw new Error('yt-dlp is not installed for this Python. Install it (pip install yt-dlp) and restart the server.');
     }
     if (!/not a bot|Sign in to confirm/i.test(err.message) || process.env.CLIPSTREAM_YT_COOKIES === 'none') throw err;
+    const tried = ['plain'];
+    let lastErr = err;
     for (const prefix of ytWorkaroundCandidates()) {
       if (ytWorkaround && prefix.join(' ') === ytWorkaround.join(' ')) continue;
+      tried.push(describeWorkaround(prefix));
       try { const out = await attempt(prefix); ytWorkaround = prefix; return out; }
-      catch { /* that route is walled too — try the next one */ }
+      catch (e) { lastErr = e; /* that route is walled too — try the next one */ }
     }
-    throw new Error('YouTube is asking for a sign-in check (its bot wall) and every workaround failed. Make sure you are signed in to YouTube in Chrome on this PC, then try again.');
+    console.warn(`yt-dlp bot wall: all routes failed (${tried.join(', ')}). Last error: ${String(lastErr.message).slice(-300)}`);
+    throw new Error(`YouTube's bot wall blocked every route (tried: ${tried.join(', ')}). The reliable fix is a cookies.txt in the app's data folder — export it from Chrome with the "Get cookies.txt LOCALLY" extension while signed in to YouTube, save it as data\\cookies.txt, then try again. Last error: ${String(lastErr.message).slice(-220)}`);
   }
 }
 
