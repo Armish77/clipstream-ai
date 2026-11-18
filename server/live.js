@@ -185,6 +185,13 @@ export function jumpRatio(baselineAmps, currentAmps) {
   return cur / base - 1;
 }
 
+function medianValue(values) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 // PeakCut-style channel links: youtube.com/@name or /channel/ID means the
 // channel's live page.
 export function normalizeLiveUrl(rawUrl) {
@@ -223,6 +230,7 @@ export function createLiveManager(deps) {
       transcribedUpTo: Math.round(s.transcribedUpTo || 0),
       chatOn: !!s.chatOn,
       chatTotal: s.chatTotal || 0,
+      pendingJudgments: s.pendingAiQueue?.length || 0,
       chatLevels: chatCounts,
       spikes: s.spikes || 0,
       verdicts: (s.verdicts || []).slice(-6),
@@ -251,7 +259,7 @@ export function createLiveManager(deps) {
         sessions.set(raw.id, { ...raw, proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(),
           segDurations: raw.segDurations || {}, recoveryAttempted: !!raw.recoveryAttempted,
           levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
-          spike: null, pendingAi: null, lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999, verdicts: raw.verdicts || [], spikes: raw.spikes || 0, autoClipTimes: [] });
+          spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999, verdicts: raw.verdicts || [], spikes: raw.spikes || 0, autoClipTimes: [] });
       }
     } catch (err) { console.warn('Could not load persisted live sessions:', err.message); }
   }
@@ -373,6 +381,27 @@ export function createLiveManager(deps) {
     broadcast('live_verdict', { sessionId: s.id, verdict: s.verdicts.at(-1) });
   }
 
+  // Keep separate triggers while transcription catches up. A single pending
+  // slot used to let a later spike overwrite the earlier one.
+  function enqueueJudgment(s, item) {
+    const queue = s.pendingAiQueue || (s.pendingAiQueue = []);
+    const anchor = Number.isFinite(item.anchorSec) ? item.anchorSec : item.windowStart;
+    const duplicate = queue.find(q => Math.abs((q.anchorSec ?? q.windowStart) - anchor) < 12);
+    if (duplicate) {
+      duplicate.peakId ||= item.peakId || null;
+      duplicate.windowStart = Math.min(duplicate.windowStart, item.windowStart);
+      duplicate.windowEnd = Math.max(duplicate.windowEnd, item.windowEnd);
+      duplicate.why = [...new Set([duplicate.why, item.why].filter(Boolean))].join(' · ');
+      return;
+    }
+    queue.push({ ...item, anchorSec: anchor, queuedAt: Date.now() });
+    queue.sort((a, b) => a.windowEnd - b.windowEnd);
+    if (queue.length > 12) {
+      const dropped = queue.shift();
+      addVerdict(s, dropped.anchorSec, 'Skipped: too many moments queued while transcription caught up');
+    }
+  }
+
   // ── Spike watcher (PeakCut-style) ─────────────────────────────────────────
   // The last 5 seconds of loudness against the trailing ~3 minutes (leaving
   // out the last 10 seconds). Chat gets the same treatment on Twitch.
@@ -381,7 +410,10 @@ export function createLiveManager(deps) {
     if (n < 60) return;
     const jumpThreshold = 1.1 - (s.sensitivity / 100) * 0.8; // sens 0→+110% … 60→+62% … 100→+30%
     const amps = s.levelsDb.map(db => Math.pow(10, db / 20));
-    const loudJump = jumpRatio(amps.slice(Math.max(0, n - 190), n - 10), amps.slice(n - 5));
+    const baseline = medianValue(amps.slice(Math.max(0, n - 190), n - 10));
+    const current = medianValue(amps.slice(n - 5));
+    // Median windows require a sustained rise and ignore one-frame pops.
+    const loudJump = baseline > 0 && current > 0 ? current / baseline - 1 : null;
     const why = [];
     if (loudJump !== null && loudJump >= jumpThreshold) why.push(`loudness +${Math.round(loudJump * 100)}%`);
     if (s.chatOn || s.chatTotal > 0) {
@@ -406,8 +438,12 @@ export function createLiveManager(deps) {
     // The AI judges the stretch around the jump once its transcript is ready.
     // Chat spikes are mapped back from the live edge to buffer time first.
     const isChatOnly = why.every(w => w.startsWith('chat'));
-    const center = isChatOnly ? Math.max(0, atSec + 30 - CHAT_LAG_SECONDS) : atSec;
-    s.pendingAi = { windowStart: Math.max(0, center - 30), windowEnd: center + 20, why: reason, peakId: peak.id };
+    // Chat is timestamped at the live edge, while video trails it. Anchor it
+    // to current stream time minus ingest lag, not the older segment being analyzed.
+    const nowSec = Math.floor((Date.now() - new Date(s.startedAt).getTime()) / 1000);
+    const center = isChatOnly ? Math.max(0, nowSec - CHAT_LAG_SECONDS) : atSec;
+    enqueueJudgment(s, { windowStart: Math.max(0, center - 30), windowEnd: center + 20,
+      anchorSec: center, why: reason, peakId: peak.id });
   }
 
   // ── The two judges ────────────────────────────────────────────────────────
@@ -418,14 +454,15 @@ export function createLiveManager(deps) {
     const levels = s.levelsDb;
     const a = Math.max(0, Math.floor(m.start)), b = Math.min(levels.length, Math.ceil(m.end));
     if (b - a < 3) return false;
-    const momentAvg = levels.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
+    const momentAvg = medianValue(levels.slice(a, b));
     const baseSlice = levels.slice(Math.max(0, a - 190), Math.max(0, a - 10));
     if (baseSlice.length < 20) return true; // not enough history to argue
-    const baseAvg = baseSlice.reduce((x, y) => x + y, 0) / baseSlice.length;
+    const baseAvg = medianValue(baseSlice);
+    if (momentAvg == null || baseAvg == null) return false;
     return momentAvg >= baseAvg + 2.5;
   }
 
-  async function aiCheck(s, { windowStart, windowEnd, why, peakId = null }) {
+  async function aiCheck(s, { windowStart, windowEnd, why, peakId = null, anchorSec = null }) {
     const cues = (s.transcript || []).filter(c => c.end > windowStart && c.start < windowEnd);
     if (cues.length < 3) { addVerdict(s, windowEnd, `Skipped: not enough speech in the window (${why})`); return; }
     if (windowEnd - s.lastClipMadeAt < (s.minGapMin ?? 2) * 60 && s.lastClipMadeAt > 0) {
@@ -446,20 +483,30 @@ export function createLiveManager(deps) {
     try { moments = await judgeLiveWindow(cues, windowStart); }
     catch (err) { addVerdict(s, windowEnd, `AI error: ${String(err.message).slice(0, 90)}`); return; }
     if (!moments.length) { addVerdict(s, windowEnd, `Words judge: nothing clip-worthy (${why})`); return; }
-    const m = moments[0];
+    const valid = moments.filter(m => Number.isFinite(Number(m.start)) && Number.isFinite(Number(m.end)) && Number(m.end) > Number(m.start));
+    if (!valid.length) { addVerdict(s, windowEnd, `Skipped: the words judge returned no usable timestamps (${why})`); return; }
+    const distanceToAnchor = m => !Number.isFinite(anchorSec) ? 0
+      : anchorSec < m.start ? m.start - anchorSec : anchorSec > m.end ? anchorSec - m.end : 0;
+    valid.sort((a, b) => distanceToAnchor(a) - distanceToAnchor(b) || (Number(b.score) || 0) - (Number(a.score) || 0));
+    const m = valid[0];
+    if (Number.isFinite(anchorSec) && distanceToAnchor(m) > 18) {
+      addVerdict(s, windowEnd, `Skipped: no transcript moment close enough to the ${why.toLowerCase()} trigger`);
+      return;
+    }
     const fromTrigger = /jump|clip/i.test(why);
     if (!fromTrigger && !momentLoudnessOk(s, m)) {
       addVerdict(s, windowEnd, 'Reaction judge said no: the words were good but the room stayed quiet');
       return;
     }
-    const durationSec = Math.min(90, Math.max(15, Math.round(m.end - m.start)));
+    const durationSec = clamp(s.clipSeconds, 15, 90, 45);
+    const startSec = Math.max(0, Math.round((Number(m.start) + Number(m.end) - durationSec) / 2));
     const reason = `AI judge: ${(m.reason || m.title || 'transcript moment')} · confirmed by ${fromTrigger ? why.toLowerCase() : 'loudness above baseline'}`;
     s.lastClipMadeAt = m.start;
     s.autoClipTimes.push(Date.now());
     addVerdict(s, windowEnd, `Clipped: ${fromTrigger ? why.toLowerCase() : 'both judges agreed'}`);
     const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
     if (peak) peak.status = 'clipping';
-    queueClip(s, { startSec: Math.max(0, m.start), durationSec, score: null, reason })
+    queueClip(s, { startSec, durationSec, score: Number.isFinite(Number(m.score)) ? Math.round(Number(m.score)) : null, reason })
       .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } });
   }
 
@@ -485,14 +532,17 @@ export function createLiveManager(deps) {
     try {
       const asr = await runPythonJson(asrWorkerPath, [seg.filePath, s.captionLang], 20 * 60 * 1000);
       const newCues = (asr.segments || []).map(c => ({ start: atSec + Number(c.start || 0), end: atSec + Number(c.end || 0), text: String(c.text || '') })).filter(c => c.text.trim());
+      if (newCues.length) s.transcript.push(...newCues);
+      // Advance the analyzed media clock even through silent segments, so a
+      // queued chat/audio event does not wait forever for new speech.
+      s.transcribedUpTo = Math.max(s.transcribedUpTo, atSec + (s.segDurations[seg.index] || SEGMENT_SECONDS));
       if (newCues.length) {
-        s.transcript.push(...newCues);
-        s.transcribedUpTo = Math.max(s.transcribedUpTo, atSec + (s.segDurations[seg.index] || SEGMENT_SECONDS));
         // "Clip it" said out loud in the stream queues an AI check at once.
         for (const cue of newCues) {
           if (CLIP_WORDS.test(cue.text) && cue.start - s.lastSaidAt > SPIKE_GAP_SECONDS) {
             s.lastSaidAt = cue.start;
-            s.pendingAi = { windowStart: Math.max(0, cue.start - 60), windowEnd: cue.start + 15, why: 'Someone said "clip"', peakId: null };
+            enqueueJudgment(s, { windowStart: Math.max(0, cue.start - 30), windowEnd: cue.start + 15,
+              anchorSec: cue.start, why: 'Someone said "clip"', peakId: null });
           }
         }
       }
@@ -502,10 +552,11 @@ export function createLiveManager(deps) {
 
     // 3) Spikes, then any judging that is due.
     watchSpikes(s);
-    if (s.pendingAi && s.transcribedUpTo >= s.pendingAi.windowEnd) {
-      const pending = s.pendingAi; s.pendingAi = null;
+    const pending = s.pendingAiQueue?.[0];
+    if (pending && s.transcribedUpTo >= pending.windowEnd) {
+      s.pendingAiQueue.shift();
       await aiCheck(s, pending);
-    } else if (s.transcribedUpTo - s.lastAiCheckAt >= AI_CHECK_EVERY_SECONDS && s.transcribedUpTo > AI_WINDOW_SECONDS / 2) {
+    } else if (!pending && s.transcribedUpTo - s.lastAiCheckAt >= AI_CHECK_EVERY_SECONDS && s.transcribedUpTo > AI_WINDOW_SECONDS / 2) {
       s.lastAiCheckAt = s.transcribedUpTo;
       await aiCheck(s, { windowStart: Math.max(0, s.transcribedUpTo - AI_WINDOW_SECONDS), windowEnd: s.transcribedUpTo, why: 'scheduled check' });
     }
@@ -684,7 +735,7 @@ export function createLiveManager(deps) {
       proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(), segDurations: {},
       streamId: streamId || null,
       levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
-      spike: null, pendingAi: null, lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999,
+      spike: null, pendingAiQueue: [], lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999,
       verdicts: [], spikes: 0, asrWarned: false,
     };
     sessions.set(id, s);
@@ -729,7 +780,7 @@ export function createLiveManager(deps) {
     const peak = s.peaks.find(p => p.id === peakId);
     if (!peak) throw new Error('Peak not found.');
     peak.status = 'clipping'; persist();
-    const clip = await queueClip(s, { startSec: Math.max(0, peak.at - 5), durationSec: s.clipSeconds, score: peak.score, reason: peak.reason });
+    const clip = await queueClip(s, { startSec: Math.max(0, Math.round(peak.at - s.clipSeconds / 2)), durationSec: s.clipSeconds, score: peak.score, reason: peak.reason });
     peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist();
     return clip;
   }
