@@ -76,7 +76,13 @@ function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024) {
 let pythonBinCache = null;
 async function pythonBin() {
   if (pythonBinCache) return pythonBinCache;
-  const candidates = [process.env.CLIPSTREAM_PYTHON, 'python', 'python3'].filter(Boolean);
+  const defaultVenv = 'C:\\clipper\\.venv\\Scripts\\python.exe';
+  const candidates = [
+    process.env.CLIPSTREAM_PYTHON,
+    fs.existsSync(defaultVenv) ? defaultVenv : null,
+    'python',
+    'python3'
+  ].filter(Boolean);
   for (const bin of candidates) {
     try { await execFileP(bin, ['--version'], 15000); pythonBinCache = bin; return bin; } catch { /* try next */ }
   }

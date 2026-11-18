@@ -342,7 +342,7 @@ function planSilenceRemoval(inputVideo, startTime, duration, captions) {
             for (const cue of captions) {
               const ns = mapT(Number(cue.start) || 0);
               const ne = mapT(Number(cue.end) || 0);
-              if (ne - ns >= 0.2) remapped.push({ ...cue, start: ns, end: ne });
+              if (ne > ns + 0.04) remapped.push({ ...cue, start: ns, end: ne });
             }
             if (!remapped.length) return reject(new Error('no captions survive the cut'));
             // `removed` rides along: the export cuts with single-pass
@@ -719,14 +719,19 @@ async function convertSubtitleUncached(text, targetLang) {
   if (!text) return '';
   const cleaned = cleanCaptionText(text);
   if (!cleaned) return '';
-  if (targetLang === 'hinglish') {
-    if (!/[\u0900-\u097F]/.test(cleaned)) return cleaned.toUpperCase();
-    const ai = await aiToHinglish(cleaned);
-    if (ai) return ai;
-    return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
+  if (targetLang === 'english') {
+    if (/[\u0900-\u097F]/.test(cleaned)) {
+      const translated = await translateToEnglish(cleaned);
+      if (translated && !/[\u0900-\u097F]/.test(translated)) return translated;
+      return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
+    }
+    return cleaned.toUpperCase();
   }
-  if (/[\u0900-\u097F]/.test(cleaned)) return await translateToEnglish(cleaned);
-  return cleaned.toUpperCase();
+  // Target is Hinglish (Roman Hinglish)
+  if (!/[\u0900-\u097F]/.test(cleaned)) return cleaned.toUpperCase();
+  const ai = await aiToHinglish(cleaned);
+  if (ai && !/[\u0900-\u097F]/.test(ai)) return ai;
+  return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
 }
 
 // ─── Word Wrap for Subtitles (Never cut off screen) ───────────────────────────
@@ -794,22 +799,7 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
   const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Cap,Arial,${st.size},${capPrimary},${capPrimary},${capOutline},${capBack},-1,0,0,0,100,100,0,0,${capBorder},${st.outline},${st.shadow},2,60,60,${marginV},1\nStyle: Hook,Arial,52,&H00000000,&H00000000,${hookColorAss},&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,50,50,140,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
   const escape = value => String(value || '').replace(/\\/g, '\\\\').replace(/[{}]/g, '\\$&').replace(/\r?\n/g, ' ');
   const events = [];
-  // Hook overlay (PeakCut + ScaleReach parity): the clip's hook as dark text
-  // in a white box near the top for the first ~3 seconds. Until now the hook
-  // only appeared on the thumbnail, never inside the video.
-  const hook = String(hookText || '').replace(/\s+/g, ' ').trim().slice(0, 72).toUpperCase();
-  if (hook) {
-    let hookDisplay = escape(hook);
-    if (hook.length > 34) {
-      let line1 = '', line2 = '';
-      for (const w of hook.split(' ')) {
-        if ((`${line1} ${w}`).trim().length <= 34 || !line1) line1 = (`${line1} ${w}`).trim();
-        else line2 = (`${line2} ${w}`).trim();
-      }
-      if (line2) hookDisplay = `${escape(line1)}\\N${escape(line2)}`;
-    }
-    events.push(`Dialogue: 1,0:00:00.00,0:00:03.20,Hook,,0,0,0,,{\\fad(160,240)}${hookDisplay}`);
-  }
+  // Clean in-frame captions only: no forced top-screen title box crowding the subject.
   // Caption lines must never run off the frame (Juned's exported clip,
   // 2026-11-17: a long Hinglish sentence overflowed both edges). WrapStyle 2
   // does not auto-wrap, so estimate each line's rendered width and split
@@ -961,7 +951,11 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
     }
     singlePoints.splice(0, singlePoints.length, ...averaged);
   }
-  if (singlePoints.length >= 2) {
+  if (singlePoints.length >= 1) {
+    if (singlePoints.length === 1) {
+      singlePoints.unshift({ t: 0, cx: singlePoints[0].cx });
+      singlePoints.push({ t: duration, cx: singlePoints[0].cx });
+    }
     const expr = cropPathExpression(singlePoints, cropWidth, width, duration);
     const centers = singlePoints.map(p => p.cx).sort((a, b) => a - b);
     return { graph: `crop=w=${cropWidth}:h=${height}:x='${expr}':y=0,scale=1080:1920:flags=lanczos`, mode: framingStyle === 'smooth' ? 'smooth follow' : 'face tracking', complex: false, previewCenters: [centers[Math.floor(centers.length / 2)] / width * 100] };
@@ -995,9 +989,9 @@ function analyzeLocalNarrativeMoments(duration, rawCues, limit = 3) {
     const end = cues.length ? cues[cues.length - 1].end : start;
     if (cues.length >= 3 && end - start >= 12) {
       const text = cues.map(c => c.text).join(' ').toLowerCase();
-      const hook = /\b(why|how|what if|here's why|kyun|kaise|socho|guess what|wait|imagine)\b/.test(text);
-      const turn = /\b(but|however|until|turns out|suddenly|actually|lekin|phir|magar|sach)\b/.test(text);
-      const payoff = /[.!?]/.test(cues.at(-1)?.text || '') || /\b(because|therefore|that's why|isliye|result|finally|end mein)\b/.test(text);
+      const hook = /\b(why|how|what if|here's why|kyun|kaise|socho|guess what|wait|imagine|secret|never|biggest|shocking|mistake|real reason|truth|bataun|dekho|sun|story|listen)\b/i.test(text);
+      const turn = /\b(but|however|until|turns out|suddenly|actually|lekin|phir|magar|sach|plot twist|badal gaya)\b/i.test(text);
+      const payoff = /[.!?]/.test(cues.at(-1)?.text || '') || /\b(because|therefore|that's why|isliye|result|finally|end mein|pata chala|asliyat|outcome|proof)\b/i.test(text);
       const reaction = /\[(laugh|applause|cheer|music)|laughing|laughter|applause|cheering|हंसी|हँस|तालिय/.test(text);
       const excitement = Math.min(1, ((text.match(/!/g) || []).length) / 3);
       const words = text.match(/[\p{L}\p{N}']+/gu) || [];
@@ -1274,12 +1268,13 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     await run(['--extractor-args', 'youtube:player_client=android,web', '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-warnings', '-o', `${subtitlePrefix}.%(ext)s`, inputUrl], 120000);
   } catch (err) { console.warn('No downloadable captions:', err.message); }
   let rawCues = [];
-  const preferred = captionLang === 'hinglish' ? '.hi.' : captionLang === 'english' ? '.en.' : `.${captionLang}.`;
-  const secondary = captionLang === 'english' ? '.hi.' : '.en.';
-  const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt')).sort((a, b) => (a.includes(preferred) ? -1 : a.includes(secondary) ? 1 : 0) - (b.includes(preferred) ? -1 : b.includes(secondary) ? 1 : 0));
-  for (const file of subtitleFiles) {
-    rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, file), 'utf8'));
-    if (rawCues.length) break;
+  const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt'));
+  if (captionLang === 'english') {
+    const enFile = subtitleFiles.find(n => n.includes('.en.'));
+    if (enFile) rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, enFile), 'utf8'));
+  } else {
+    const preferredFile = subtitleFiles.find(n => n.includes('.hi.')) || subtitleFiles.find(n => n.includes('.en.'));
+    if (preferredFile) rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, preferredFile), 'utf8'));
   }
   if (!fs.existsSync(finalVideo) || fs.statSync(finalVideo).size < 100000) {
     console.log(`Downloading source video ${actualId}...`);
@@ -2133,7 +2128,7 @@ const server = http.createServer((req, res) => {
       try {
         const payload = JSON.parse(body || '{}');
         const inputUrl = (payload.url || '').trim();
-        const captionLang = payload.captionLang || 'hinglish';
+        const captionLang = payload.captionLang === 'english' ? 'english' : 'hinglish';
         const captionStyle = payload.captionStyle || 'hormozi';
         const framingStyle = ['face', 'smooth', 'center'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
 
@@ -2181,7 +2176,7 @@ const server = http.createServer((req, res) => {
   // Query params carry captionLang and captionStyle. The file is transcribed
   // locally with Whisper, then flows through the same clip pipeline as a VOD.
   if (url.pathname === '/api/process-upload' && req.method === 'POST') {
-    const captionLang = url.searchParams.get('captionLang') || 'hinglish';
+    const captionLang = url.searchParams.get('captionLang') === 'english' ? 'english' : 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
     const framingStyle = ['face', 'smooth', 'center'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
@@ -2339,7 +2334,7 @@ const server = http.createServer((req, res) => {
         const brand = loadBrand();
         const hookColor = hexToAssColor(brand.color);
         const logoPath = brand.logo && fs.existsSync(BRAND_LOGO_PATH) ? BRAND_LOGO_PATH : null;
-        const template = p.template === 'gameplay' ? 'gameplay' : p.template === 'blur' ? 'blur' : 'full';
+        const template = p.template === 'gameplay' ? 'gameplay' : 'full';
         // Sticker (reel-style editor extra): the browser renders the chosen
         // emoji to a PNG with its own colour emoji font and sends it as a
         // data URL — that guarantees the exact colour emoji on any OS,
@@ -2408,15 +2403,6 @@ const server = http.createServer((req, res) => {
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '[aout]');
         } else if (template === 'gameplay') {
           let chain = `[0:v]scale=1080:1180:force_original_aspect_ratio=increase,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase,crop=1080:740[bot];[top][bot]vstack=inputs=2[vstk];[vstk]ass='${escapedAssPath}'[vpre]`;
-          chain += stickerStep;
-          chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
-          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
-        } else if (template === 'blur') {
-          // Blur fill: the whole source frame stays visible (fit to width),
-          // centred over a blurred, slightly darkened copy of itself blown up
-          // to fill 9:16 — nothing is cropped away. Opt-in layout; the
-          // default stays the full-frame speaker crop.
-          let chain = `[0:v]split=2[bg0][fg0];[bg0]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=46,eq=brightness=-0.12[bgB];[fg0]scale=1080:1920:force_original_aspect_ratio=decrease[fgS];[bgB][fgS]overlay=(W-w)/2:(H-h)/2[vbase];[vbase]ass='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
