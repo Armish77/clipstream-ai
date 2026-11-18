@@ -314,10 +314,10 @@
 
     <!-- Clips Grid -->
     <div class="flex items-center justify-between">
-      <h2 id="clips-heading" class="text-lg font-bold text-zinc-50">Viral Highlights</h2>
+      <h2 id="clips-title" class="text-lg font-bold text-zinc-50">Viral Highlights</h2>
       <span id="clips-count" class="text-xs text-zinc-400"></span>
     </div>
-    <div id="clips-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+    <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
   </div>
 
 </main>
@@ -1121,7 +1121,7 @@ async function startClipping() {
   ];
   let stepIdx = 0;
   const interval = setInterval(() => {
-    pct = Math.min(pct + 2, 94);
+    pct = Math.min(pct + 0.8, 94);
     setProgress(pct);
     if (stepIdx < steps.length && pct >= steps[stepIdx].pct) {
       setProgressText(steps[stepIdx].title, steps[stepIdx].desc);
@@ -1305,7 +1305,7 @@ function toggleHeatSort() {
     btn.classList.toggle('text-white', heatSortOn);
   }
   const arr = heatSortOn ? [...sourceClips].sort((a, b) => (b.heatScore ?? -1) - (a.heatScore ?? -1)) : sourceClips;
-  renderClips(arr, document.getElementById('clips-title').textContent);
+  const curT = document.getElementById('clips-title')?.textContent || 'Viral Highlights'; renderClips(arr, curT);
 }
 
 let heatResizeTimer = null;
@@ -1315,11 +1315,15 @@ window.addEventListener('resize', () => { clearTimeout(heatResizeTimer); heatRes
 function renderClips(clips, title, heatMap) {
   generatedClips = clips;
   if (heatMap !== undefined) { currentHeatMap = heatMap; sourceClips = clips; heatSortOn = false; const sb = document.getElementById('heat-sort-btn'); if (sb) { sb.textContent = '🔥 Hottest first'; sb.classList.remove('bg-rose-600', 'text-white'); } }
-  document.getElementById('clips-title').textContent = title || 'Transcript Highlights';
-  document.getElementById('clips-count').textContent = `${clips.length} Clips Ready`;
-  document.getElementById('clips-section').classList.remove('hidden');
+  const titleEl = document.getElementById('clips-title') || document.getElementById('clips-heading');
+  if (titleEl) titleEl.textContent = title || 'Transcript Highlights';
+  const countEl = document.getElementById('clips-count');
+  if (countEl) countEl.textContent = `${clips.length} Clips Ready`;
+  const sec = document.getElementById('clips-section');
+  if (sec) sec.classList.remove('hidden');
 
-  const grid = document.getElementById('clips-grid');
+  const grid = document.getElementById('clips-grid') || document.getElementById('clips-list');
+  if (!grid) return;
   grid.innerHTML = clips.map((clip, idx) => {
     const videoSrc = clip.videoUrl || activeVideoUrl || '';
     const timeHash = videoSrc ? `${videoSrc}#t=${clip.startTime},${clip.endTime}` : '';
