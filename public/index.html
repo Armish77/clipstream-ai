@@ -1745,41 +1745,51 @@ async function startAutoClip() {
 
 async function startLive() {
   hideLiveError();
-  const url = document.getElementById('live-url').value.trim();
+  const urlInput = document.getElementById('live-url');
+  const url = (urlInput ? urlInput.value : '').trim();
   if (!url || !/^https:\/\//i.test(url)) { showLiveError('Paste a public HTTPS live link from YouTube, Twitch, or Kick.'); return; }
   const btn = document.getElementById('live-start-btn');
-  btn.disabled = true; btn.innerHTML = 'Starting…';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="inline-block animate-spin mr-1.5">⏳</span>Starting…'; }
   try {
     const res = await fetch('/api/live/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         url,
-        captionLang: document.getElementById('live-lang').value,
-        captionStyle: document.getElementById('live-style').value,
-        sensitivity: Number(document.getElementById('live-sensitivity').value),
-        clipSeconds: Number(document.getElementById('live-clip-seconds').value),
-        clipsPerHour: Number(document.getElementById('live-per-hour').value),
-        minGapMin: Number(document.getElementById('live-min-gap').value),
-        bufferMin: Number(document.getElementById('live-buffer').value),
-        decideMode: document.getElementById('live-decidemode').value,
-        mustClipMin: Number(document.getElementById('live-mustclip').value),
-        triggerWords: document.getElementById('live-triggers').value,
-        transcribePeaks: document.getElementById('live-transcribe-peaks').checked
+        frameLayout: document.getElementById('live-frame-layout')?.value || 'split',
+        captionLayout: document.getElementById('live-caption-layout')?.value || 'bottom',
+        captionLang: document.getElementById('live-lang')?.value || 'hinglish',
+        captionStyle: document.getElementById('live-style')?.value || 'hormozi',
+        sensitivity: Number(document.getElementById('live-sensitivity')?.value || 60),
+        clipSeconds: Number(document.getElementById('live-clip-seconds')?.value || 45),
+        clipsPerHour: Number(document.getElementById('live-per-hour')?.value || 4),
+        minGapMin: Number(document.getElementById('live-min-gap')?.value || 0),
+        bufferMin: Number(document.getElementById('live-buffer')?.value || 20),
+        decideMode: document.getElementById('live-decidemode')?.value || 'both',
+        mustClipMin: Number(document.getElementById('live-mustclip')?.value || 0),
+        triggerWords: document.getElementById('live-triggers')?.value || 'clip it, clip that',
+        transcribePeaks: true
       })
     });
     const data = await res.json();
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not start live clipping.'); return; }
     liveSession = data.session;
-    document.getElementById('live-panel').classList.remove('hidden');
-    document.getElementById('live-stop-btn').classList.remove('hidden');
-    document.getElementById('live-stop-btn').classList.add('flex');
+    document.getElementById('live-panel')?.classList.remove('hidden');
+    const stopBtn = document.getElementById('live-stop-btn');
+    if (stopBtn) { stopBtn.classList.remove('hidden'); stopBtn.classList.add('flex'); }
     setLivePill(true);
     connectLiveSse();
     clearInterval(livePollTimer);
     livePollTimer = setInterval(pollLive, 5000);
     pollLive();
-  } catch (err) { showLiveError('Network error: ' + err.message); }
-  finally { btn.disabled = false; btn.innerHTML = '<i data-lucide="play" class="w-4 h-4"></i>Start Live Clipping'; lucide.createIcons(); }
+  } catch (err) {
+    showLiveError('Network error: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="play" class="w-4 h-4 fill-white"></i><span>Start Live Clipping</span>';
+      lucide.createIcons();
+    }
+  }
 }
 
 async function stopLive() {
@@ -1797,7 +1807,7 @@ async function stopLive() {
 
 function setLivePill(recording) {
   const pill = document.getElementById('live-pill');
-  pill.className = `ml-auto px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${recording ? 'bg-red-50 text-red-600 border-red-200' : 'bg-zinc-800 text-zinc-400 border-zinc-800'}`;
+  pill.className = `px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${recording ? 'bg-red-500/20 text-red-400 border-red-500/30' : 'bg-zinc-800 text-zinc-400 border-zinc-700/60'}`;
   pill.innerHTML = recording ? '<span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>RECORDING (real buffer)' : 'Standby';
 }
 
@@ -1853,19 +1863,34 @@ async function pollLive() {
     if (!data.session) return;
     liveSession = data.session;
     syncAutoStatus();
-    document.getElementById('live-title').textContent = liveSession.title || liveSession.url;
+    const titleEl = document.getElementById('live-title');
+    if (titleEl && liveSession.title) titleEl.textContent = liveSession.title;
     updateLivePreview(liveSession);
-    document.getElementById('live-elapsed').textContent = fmtClock(liveSession.elapsedSeconds);
-    if (liveSession.lastLoudness) {
-      document.getElementById('live-loudness').textContent = `${liveSession.lastLoudness.rmsDb} dB RMS · ${liveSession.lastLoudness.peakDb} dB peak @ ${fmtClock(liveSession.lastLoudness.at)}`;
+    
+    const timeEl = document.getElementById('live-elapsed') || document.getElementById('live-time');
+    if (timeEl) timeEl.textContent = fmtClock(liveSession.elapsedSeconds);
+
+    const loudEl = document.getElementById('live-loudness');
+    if (loudEl && liveSession.lastLoudness) {
+      loudEl.textContent = `${liveSession.lastLoudness.rmsDb} dB RMS`;
     }
+
+    const transEl = document.getElementById('live-transcribed');
+    if (transEl) {
+      transEl.textContent = liveSession.cues ? `${liveSession.cues.length} words` : (liveSession.wordsTranscribed ? `${liveSession.wordsTranscribed} words` : 'Listening...');
+    }
+
     renderLoudness(liveSession.loudnessHistory || [], false);
     renderLiveInsight(liveSession);
     loadRequests();
     loadWatch();
     renderLivePeaks(liveSession.peaks || []);
     renderLiveClips(liveSession.clips || []);
-    if (liveSession.status !== 'recording') { setLivePill(false); clearInterval(livePollTimer); if (liveSession.error) showLiveError(liveSession.error); }
+    if (liveSession.status !== 'recording') {
+      setLivePill(false);
+      clearInterval(livePollTimer);
+      if (liveSession.error) showLiveError(liveSession.error);
+    }
   } catch { /* transient; next poll retries */ }
 }
 
