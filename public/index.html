@@ -72,38 +72,6 @@
     .pill-active { background: #241B3A; border-color: #7C3AED; color: #C4B5FD; }
     h1, h2 { font-family: 'Sora', 'Inter', sans-serif; letter-spacing: -0.01em; }
     input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #7C3AED; }
-  
-    /* ── PeakCut Theme & Streamers Styles ────────────────────────── */
-    .livepill {
-      display: inline-flex; align-items: center; gap: 6px;
-      background: #E5323F; color: #fff; font-weight: 700; font-size: 11px;
-      padding: 3px 10px; border-radius: 999px; letter-spacing: 0.04em; text-transform: uppercase;
-    }
-    .livepill i {
-      width: 6px; height: 6px; border-radius: 50%; background: #fff;
-      animation: pulseLive 1.3s infinite ease-in-out;
-    }
-    @keyframes pulseLive {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.35; transform: scale(0.8); }
-    }
-    .offlinepill {
-      display: inline-flex; align-items: center; gap: 6px;
-      background: #1C1917; color: #A8A29E; font-weight: 600; font-size: 11px;
-      padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.08);
-    }
-    .eq {
-      display: flex; align-items: flex-end; gap: 3px; height: 42px;
-    }
-    .eq i {
-      flex: 1; background: #FF8B33; border-radius: 2px; height: 20%;
-      animation: eqBar 1.4s ease-in-out infinite alternate;
-      animation-delay: calc(var(--i) * -0.11s);
-    }
-    @keyframes eqBar {
-      to { height: var(--h); }
-    }
-
   </style>
 </head>
 <body class="bg-frame font-sans flex flex-col md:grid md:grid-cols-[240px_minmax(0,1fr)] h-screen overflow-hidden">
@@ -123,16 +91,12 @@
       <button id="nav-vod" onclick="goToPage('vod')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full bg-brand text-brand-ink font-semibold">
         <i data-lucide="video" class="w-4 h-4 shrink-0"></i><span>Clip a VOD</span>
       </button>
-      
-      <button id="nav-streamers" onclick="goToPage('streamers')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
-        <i data-lucide="flame" class="w-4 h-4 shrink-0 text-[#FF8B33]"></i><span>Streamers</span>
-        <span class="ml-auto text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#FF8B33]/20 text-[#FF8B33] border border-[#FF8B33]/30">24/7</span>
-      </button>
       <button id="nav-live" onclick="goToPage('live')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
         <i data-lucide="radio" class="w-4 h-4 shrink-0 text-red-400"></i><span>Live Clipping</span>
+        <span class="ml-auto text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30">Live</span>
       </button>
       <button id="nav-clips" onclick="goToPage('clips')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
-        <i data-lucide="folder-open" class="w-4 h-4 shrink-0"></i><span>My Clips</span>
+        <i data-lucide="folder-kanban" class="w-4 h-4 shrink-0 text-violet-400"></i><span>Clipping Projects</span>
       </button>
       <button id="nav-studio" onclick="goToPage('studio')" class="flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full text-frame-text hover:bg-frame-2">
         <i data-lucide="wand-2" class="w-4 h-4 shrink-0"></i><span>Studio</span>
@@ -272,480 +236,264 @@
 </main>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<!-- PAGE 2: LIVE STREAM CLIPPER                                                 -->
+<!-- PAGE 2: LIVE STREAM CLIPPER (CONSOLIDATED ALL-IN-ONE STREAM SECTION)        -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-
-<!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<!-- PAGE: PEAKCUT STREAMERS SECTION (24/7 BACKGROUND CLIPPER)                  -->
-<!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<main id="page-streamers" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
-
-  <!-- PeakCut Hero Banner -->
-  <div class="relative overflow-hidden rounded-3xl p-6 sm:p-8 bg-gradient-to-br from-[#1C1410] via-[#140E0B] to-[#0A0807] border border-[#FF8B33]/25 shadow-2xl">
-    <div class="relative z-10 max-w-3xl space-y-4">
-      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FF8B33]/15 text-[#FF8B33] border border-[#FF8B33]/30 text-xs font-semibold">
-        <span class="w-2 h-2 rounded-full bg-[#FF8B33] animate-pulse"></span>
-        <span>PeakCut 24/7 Clipper</span>
-        <span class="text-zinc-600">·</span>
-        <span class="text-zinc-300">Live Stream Monitor</span>
-      </div>
-      <h1 class="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white leading-tight">
-        Your streamer goes live. <span class="text-[#FF8B33]">ClipStream clips it while you sleep.</span>
-      </h1>
-      <p class="text-sm sm:text-base text-[#B9A597] leading-relaxed max-w-2xl">
-        Add your streamer once and never paste a link again. Whenever they go live, day or night, ClipStream starts recording by itself, checks the stream every minute for clip-worthy moments, and has captioned vertical clips waiting for you when you wake up. 24/7.
-      </p>
-
-      <!-- PeakCut Add Streamer Bar -->
-      <div class="pt-2">
-        <div class="flex flex-col sm:flex-row items-stretch gap-2 bg-[#251A14]/90 border border-[#FF8B33]/30 p-2 rounded-2xl shadow-inner backdrop-blur-sm">
-          <input id="peak-streamer-name" type="text" placeholder="Streamer Name (e.g. CarryMinati, Shroud)" class="sm:w-56 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#FF8B33] transition">
-          <input id="peak-streamer-url" type="text" onkeydown="if(event.key==='Enter')addPeakStreamer()" placeholder="YouTube / Twitch / Kick link (e.g. youtube.com/@CarryMinati, twitch.tv/shroud)" class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-[#FF8B33] transition">
-          <button onclick="addPeakStreamer()" class="bg-[#FF8B33] hover:bg-[#FF9A4C] text-[#2A1A12] font-bold text-sm px-6 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shrink-0">
-            <span>+ Add Streamer</span>
-            <i data-lucide="arrow-right" class="w-4 h-4"></i>
-          </button>
-        </div>
-        <div class="flex flex-wrap items-center justify-between gap-2 mt-2 px-1 text-[11px] text-[#A99A91]">
-          <span class="flex items-center gap-1.5"><i data-lucide="shield-check" class="w-3.5 h-3.5 text-[#FF8B33]"></i>Auto-detects live status every minute. Supports YouTube channels, Twitch streams, and Kick.</span>
-          <button onclick="goToPage('live')" class="text-[#FF8B33] hover:underline font-semibold flex items-center gap-1">Go to Live Session Room <i data-lucide="chevron-right" class="w-3 h-3"></i></button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- PeakCut Bento: Two Judges + EQ + Full-Frame Vertical -->
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-    <!-- Card 1: Dual Judges -->
-    <div class="bg-[#1C1613] border border-white/5 rounded-2xl p-5 flex flex-col justify-between space-y-4 hover:border-[#FF8B33]/25 transition">
-      <div>
-        <div class="flex items-center gap-2 text-[#FF8B33] text-xs font-semibold uppercase tracking-wider mb-1">
-          <i data-lucide="scale" class="w-4 h-4"></i>
-          <span>Dual-Judge System</span>
-        </div>
-        <h3 class="text-base font-bold text-white">Scored by two separate judges</h3>
-        <p class="text-xs text-[#A99A91] mt-1 leading-relaxed">
-          One AI reads only what was said (Gemini/Whisper). Another sees only how loud the streamer got and how busy chat was. A clip is cut when both agree.
-        </p>
-      </div>
-      <div class="bg-black/40 border border-white/5 rounded-xl p-3 space-y-2 text-xs">
-        <div class="flex items-center justify-between">
-          <span class="text-zinc-400 flex items-center gap-1.5"><i data-lucide="mic" class="w-3.5 h-3.5 text-amber-400"></i>Words Judge</span>
-          <span class="font-mono text-emerald-400 font-semibold">Gemini AI</span>
-        </div>
-        <div class="flex items-center justify-between border-t border-white/5 pt-2">
-          <span class="text-zinc-400 flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-rose-400"></i>Reaction Judge</span>
-          <span class="font-mono text-emerald-400 font-semibold">Audio Decibels + Chat</span>
-        </div>
-        <div class="flex items-center justify-between border-t border-white/5 pt-2 text-[#FF8B33] font-semibold">
-          <span>Clip condition</span>
-          <span>When both agree</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Card 2: Live EQ Audio Waveform -->
-    <div class="bg-[#1C1613] border border-white/5 rounded-2xl p-5 flex flex-col justify-between space-y-4 hover:border-[#FF8B33]/25 transition">
-      <div>
-        <div class="flex items-center gap-2 text-red-400 text-xs font-semibold uppercase tracking-wider mb-1">
-          <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
-          <span>Live Audio Frequency</span>
-        </div>
-        <h3 class="text-base font-bold text-white">Clips while they are still live</h3>
-        <p class="text-xs text-[#A99A91] mt-1 leading-relaxed">
-          Add a streamer's channel and ClipStream records automatically when they go live. Checks every minute and has clips ready before the stream ends.
-        </p>
-      </div>
-      <div class="bg-black/40 border border-white/5 rounded-xl p-3 flex flex-col justify-between gap-2">
-        <div class="flex items-center justify-between text-[11px] text-zinc-400">
-          <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>Rolling Buffer</span>
-          <span class="font-mono text-zinc-300">20 min kept</span>
-        </div>
-        <div class="eq">
-          <i style="--i:0;--h:30%"></i><i style="--i:1;--h:67%"></i><i style="--i:2;--h:34%"></i><i style="--i:3;--h:71%"></i><i style="--i:4;--h:38%"></i><i style="--i:5;--h:75%"></i><i style="--i:6;--h:42%"></i><i style="--i:7;--h:79%"></i><i style="--i:8;--h:46%"></i><i style="--i:9;--h:83%"></i><i style="--i:10;--h:50%"></i><i style="--i:11;--h:87%"></i><i style="--i:12;--h:54%"></i><i style="--i:13;--h:91%"></i><i style="--i:14;--h:58%"></i><i style="--i:15;--h:95%"></i><i style="--i:16;--h:62%"></i><i style="--i:17;--h:99%"></i><i style="--i:18;--h:66%"></i><i style="--i:19;--h:33%"></i><i style="--i:20;--h:70%"></i><i style="--i:21;--h:37%"></i><i style="--i:22;--h:74%"></i><i style="--i:23;--h:41%"></i>
-        </div>
-      </div>
-    </div>
-
-    <!-- Card 3: 100% 9:16 Full-Frame & Captions -->
-    <div class="bg-[#1C1613] border border-white/5 rounded-2xl p-5 flex flex-col justify-between space-y-4 hover:border-[#FF8B33]/25 transition">
-      <div>
-        <div class="flex items-center gap-2 text-violet-400 text-xs font-semibold uppercase tracking-wider mb-1">
-          <i data-lucide="crop" class="w-4 h-4"></i>
-          <span>Vertical Shorts & Reels</span>
-        </div>
-        <h3 class="text-base font-bold text-white">Captions styled once</h3>
-        <p class="text-xs text-[#A99A91] mt-1 leading-relaxed">
-          100% full-frame 9:16 vertical crop with face tracking. Word-by-word karaoke captions in Roman Hinglish burned into every clip.
-        </p>
-      </div>
-      <div class="bg-black/40 border border-white/5 rounded-xl p-3 space-y-2 text-xs">
-        <div class="flex items-center justify-between text-zinc-300">
-          <span>Crop Format</span>
-          <span class="font-mono text-violet-400 font-semibold">9:16 Full-Frame (No blur)</span>
-        </div>
-        <div class="flex items-center justify-between border-t border-white/5 pt-2 text-zinc-300">
-          <span>Subtitles</span>
-          <span class="font-mono text-amber-400 font-semibold">Roman Hinglish</span>
-        </div>
-        <div class="flex items-center justify-between border-t border-white/5 pt-2 text-zinc-300">
-          <span>Cloud Sync</span>
-          <span class="font-mono text-emerald-400 font-semibold">Google Drive</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Streamers Directory Grid -->
-  <div class="space-y-4">
-    <div class="flex items-center justify-between px-1">
-      <div>
-        <h2 class="text-lg font-bold text-zinc-50 flex items-center gap-2">
-          <span>Monitored Streamers</span>
-          <span id="peak-streamers-count" class="px-2 py-0.5 rounded-full text-xs font-bold bg-[#FF8B33]/20 text-[#FF8B33]">0</span>
-        </h2>
-        <p class="text-xs text-zinc-400 mt-0.5">Streamers saved below are checked 24/7. When live, auto-record starts clipping immediately.</p>
-      </div>
-      <button onclick="loadCreators()" class="text-xs font-semibold text-[#FF8B33] hover:underline flex items-center gap-1.5">
-        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-        <span>Refresh Status</span>
-      </button>
-    </div>
-
-    <div id="peak-streamers-cards" class="grid grid-cols-1 gap-4">
-      <!-- Injected dynamically via renderPeakStreamers() -->
-      <div class="p-8 text-center bg-[#1A1614] border border-white/5 rounded-2xl text-zinc-500 space-y-2">
-        <i data-lucide="users" class="w-8 h-8 mx-auto text-zinc-600"></i>
-        <p class="text-sm font-semibold text-zinc-300">No streamers added yet.</p>
-        <p class="text-xs text-zinc-500 max-w-md mx-auto">Add a streamer above (YouTube, Twitch, or Kick) to let ClipStream watch them 24/7 and auto-clip highlights while they stream.</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Recent Live Clips captured from streamers -->
-  <div class="space-y-4 pt-4 border-t border-white/5">
-    <div class="flex items-center justify-between px-1">
-      <div>
-        <h2 class="text-lg font-bold text-zinc-50 flex items-center gap-2">
-          <span>Stream Highlights &amp; Clips</span>
-        </h2>
-        <p class="text-xs text-zinc-400 mt-0.5">Vertical 9:16 clips automatically generated from your streamers.</p>
-      </div>
-      <button onclick="goToPage('clips')" class="text-xs font-semibold text-zinc-400 hover:text-zinc-200 flex items-center gap-1">
-        <span>View all in My Clips</span>
-        <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
-      </button>
-    </div>
-    <div id="peak-streamers-recent-clips" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-      <!-- Live clips populated here -->
-    </div>
-  </div>
-
-</main>
-
 <main id="page-live" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
 
-  <!-- Live section: light studio layout -->
-  <div class="space-y-5">
-    <div class="flex items-center gap-3 px-1">
-      <span class="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
-      <h2 id="live-title" class="text-[15px] font-semibold tracking-tight text-zinc-50 truncate">Live Clipping</h2>
-      <p class="text-xs text-zinc-500 hidden lg:block truncate">Watches the stream, transcribes it as it happens, clips the moments the room reacts to.</p>
-      <span id="live-pill" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-800 shrink-0">Standby</span>
-    </div>
-
-    <div class="flex items-center gap-2 bg-brand-card border border-zinc-800 rounded-2xl p-2">
-      <i data-lucide="link-2" class="w-4 h-4 text-slate-300 ml-2 shrink-0"></i>
-      <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL…" class="flex-1 min-w-0 bg-transparent px-1 py-2 text-sm text-zinc-50 font-mono placeholder:text-zinc-500 focus:outline-none">
-      <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-brand-card hover:bg-zinc-900 text-zinc-200 font-semibold text-sm px-5 py-2.5 rounded-xl border border-zinc-800 transition items-center justify-center gap-2 shrink-0">
-        <i data-lucide="square" class="w-4 h-4"></i>Stop
-      </button>
-      <button id="live-start-btn" onclick="startLive()" class="bg-red-600 hover:bg-red-500 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shrink-0">
-        <i data-lucide="play" class="w-4 h-4"></i>Start Live Clipping
-      </button>
-    </div>
-    
-    <!-- Top banner linking to Streamers hub -->
-    <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-gradient-to-r from-[#1F1713] to-[#15100D] border border-[#FF8B33]/30 text-xs text-[#E5D7CE]">
+  <!-- TOP BAR: Link Input + Start Live Button (Step 1 & 2 of user framework) -->
+  <div class="bg-[#14121A] border border-white/10 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2.5">
-        <span class="w-2 h-2 rounded-full bg-[#FF8B33] animate-pulse shrink-0"></span>
-        <span><b>24/7 Background Clipper:</b> Add your streamers once in the Streamers section and ClipStream auto-clips them whenever they go live.</span>
+        <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></span>
+        <h2 id="live-title" class="text-base font-bold text-white tracking-tight">Live Stream Clipper</h2>
+        <span class="text-xs text-zinc-500 hidden sm:inline">· AI speaker tracking, dual-judge scoring, and live karaoke clips</span>
       </div>
-      <button onclick="goToPage('streamers')" class="bg-[#FF8B33] hover:bg-[#FF9A4C] text-[#2A1A12] font-bold text-xs px-3.5 py-1.5 rounded-lg shrink-0 transition flex items-center gap-1 shadow-sm">
-        <i data-lucide="flame" class="w-3.5 h-3.5"></i>
-        <span>Open Streamers</span>
+      <div class="flex items-center gap-2">
+        <span id="live-pill" class="px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700/60 shrink-0">Standby</span>
+      </div>
+    </div>
+
+    <!-- Paste link text field + Start Live button -->
+    <div class="flex flex-col sm:flex-row items-stretch gap-2.5 pt-1">
+      <div class="flex-1 flex items-center bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 focus-within:border-red-500/80 transition">
+        <i data-lucide="link-2" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
+        <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL..." class="flex-1 bg-transparent text-sm text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none">
+      </div>
+      <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-sm px-5 py-2.5 rounded-xl border border-zinc-700 transition items-center justify-center gap-2 shrink-0">
+        <i data-lucide="square" class="w-4 h-4 text-red-400"></i>
+        <span>Stop Session</span>
+      </button>
+      <button id="live-start-btn" onclick="startLive()" class="bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-sm px-6 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-950/40 shrink-0">
+        <i data-lucide="play" class="w-4 h-4 fill-white"></i>
+        <span>Start Live Clipping</span>
       </button>
     </div>
 
-    <!-- Error container -->
-    <div id="live-error" class="hidden bg-[#241315] border border-red-500/40 rounded-2xl p-4 text-xs text-red-200 font-medium shadow-lg space-y-2">
+    <!-- Live resolution error banner (dismissable with tips) -->
+    <div id="live-error" class="hidden bg-[#241315] border border-red-500/40 rounded-xl p-3.5 text-xs text-red-200 font-medium shadow-lg space-y-2">
       <div class="flex items-start justify-between gap-2">
         <div class="flex items-center gap-2 text-red-400 font-bold">
           <i data-lucide="alert-circle" class="w-4 h-4 shrink-0"></i>
-          <span id="live-error-title">Stream Resolution Notice</span>
+          <span>Stream Resolution Notice</span>
         </div>
         <button onclick="hideLiveError()" class="text-zinc-400 hover:text-white transition p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <p id="live-error-text" class="text-zinc-300 leading-relaxed"></p>
-      <div id="live-error-tip" class="hidden p-2.5 bg-black/40 border border-white/5 rounded-xl text-[11px] text-[#A99A91] space-y-1">
-        <div class="font-semibold text-white flex items-center gap-1.5"><i data-lucide="lightbulb" class="w-3.5 h-3.5 text-[#FF8B33]"></i>Tip for seamless live clipping:</div>
-        <p>Twitch and Kick streams record instantly with zero bot walls. Try pasting a Twitch stream (e.g. <span class="font-mono text-zinc-300">twitch.tv/eslcs</span>) or Kick stream.</p>
+      <div id="live-error-tip" class="hidden p-2.5 bg-black/40 border border-white/5 rounded-lg text-[11px] text-[#A99A91] space-y-1">
+        <div class="font-semibold text-white flex items-center gap-1.5"><i data-lucide="lightbulb" class="w-3.5 h-3.5 text-amber-400"></i>Tip:</div>
+        <p>Twitch (<span class="font-mono text-zinc-300">twitch.tv/eslcs</span>) and Kick streams record instantly with zero bot-wall checks. For YouTube live streams, ensure <span class="font-mono text-zinc-300">data/cookies.txt</span> is active.</p>
       </div>
     </div>
+  </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.9fr)_minmax(240px,1fr)] gap-5 items-start">
-      <div class="relative w-full aspect-video bg-zinc-800 border border-zinc-800 rounded-2xl overflow-hidden">
-        <div id="live-preview" class="absolute inset-0"></div>
-        <div id="live-preview-empty" class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-center p-6">
-          <div class="w-12 h-12 rounded-full bg-brand-card border border-zinc-800 flex items-center justify-center">
-            <i data-lucide="radio" class="w-5 h-5 text-zinc-500"></i>
-          </div>
-          <p class="text-sm font-medium text-zinc-300">Stream preview</p>
-          <p class="text-xs text-zinc-500 max-w-xs leading-relaxed">The stream plays here while ClipStream records and clips it.</p>
-        </div>
-      </div>
-
-      <div class="bg-brand-card border border-zinc-800 rounded-2xl p-5 space-y-4">
-        <div>
-          <span class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500"><i data-lucide="timer" class="w-3 h-3"></i>Session time</span>
-          <span id="live-elapsed" class="block text-[30px] leading-9 font-semibold font-mono tracking-tight text-zinc-50 mt-1">0:00</span>
-        </div>
-        <div class="divide-y divide-slate-100 text-xs">
-          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="volume-2" class="w-3.5 h-3.5 text-slate-300"></i>Loudness</span><span id="live-loudness" class="font-mono font-semibold text-violet-400">—</span></div>
-          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="captions" class="w-3.5 h-3.5 text-slate-300"></i>Transcribed</span><span id="live-transcribed" class="font-mono font-semibold text-zinc-200">—</span></div>
-          <div class="flex items-center justify-between py-2"><span class="flex items-center gap-1.5 text-zinc-400"><i data-lucide="messages-square" class="w-3.5 h-3.5 text-slate-300"></i>Chat</span><span id="live-chat-chip" class="font-mono font-semibold text-zinc-200">Twitch only</span></div>
-        </div>
-        <div>
-          <span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-2">Clip last</span>
-          <div class="inline-flex bg-zinc-800 rounded-full p-1">
-            <button onclick="manualLiveClip(30)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">30s</button>
-            <button onclick="manualLiveClip(45)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">45s</button>
-            <button onclick="manualLiveClip(60)" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 hover:bg-brand-card hover:text-zinc-50 hover:shadow-sm transition">60s</button>
+  <!-- MIDDLE SECTION: Preview on Left, Controls on Right (Step 3 & 4 of user framework) -->
+  <div class="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-6 items-start">
+    
+    <!-- LEFT: Streaming Preview Box + Metrics + Quick-Clip (Step 3) -->
+    <div id="live-preview-container" class="space-y-4">
+      <div class="relative w-full aspect-video bg-[#0E0C13] border border-white/10 rounded-2xl overflow-hidden shadow-2xl flex items-center justify-center">
+        <div id="live-preview" class="absolute inset-0 flex items-center justify-center">
+          <div class="text-center text-zinc-500 space-y-2 p-6">
+            <div class="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mx-auto text-zinc-400">
+              <i data-lucide="radio" class="w-6 h-6"></i>
+            </div>
+            <div class="text-sm font-semibold text-zinc-300">Stream Preview Standby</div>
+            <p class="text-xs text-zinc-500 max-w-sm">The live stream and speaker tracking will display here when clipping begins.</p>
           </div>
         </div>
+        <div class="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[10px] font-bold uppercase tracking-wider text-zinc-300 pointer-events-none">
+          <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+          <span>Live Feed</span>
+        </div>
+      </div>
+
+      <!-- Live Stream Stats Bar -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 bg-[#14121A] border border-white/10 rounded-xl text-xs">
+        <div>
+          <span class="text-[10px] uppercase font-bold text-zinc-500 block">Session Time</span>
+          <span id="live-time" class="text-sm font-extrabold text-white font-mono">0:00:00</span>
+        </div>
+        <div>
+          <span class="text-[10px] uppercase font-bold text-zinc-500 block">Loudness (RMS)</span>
+          <span id="live-loudness" class="text-sm font-extrabold text-amber-400 font-mono">-18 dB</span>
+        </div>
+        <div>
+          <span class="text-[10px] uppercase font-bold text-zinc-500 block">Transcribed</span>
+          <span id="live-transcribed" class="text-sm font-extrabold text-emerald-400 font-mono">0 words</span>
+        </div>
+        <div>
+          <span class="text-[10px] uppercase font-bold text-zinc-500 block">Live Chat</span>
+          <span id="live-chat-stat" class="text-sm font-extrabold text-purple-400">Active</span>
+        </div>
+      </div>
+
+      <!-- Manual Clip Quick Action Buttons -->
+      <div class="flex items-center gap-2 p-3 bg-[#14121A] border border-white/10 rounded-xl">
+        <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider pl-1 mr-auto flex items-center gap-1.5">
+          <i data-lucide="scissors" class="w-3.5 h-3.5 text-red-400"></i>
+          <span>Clip Last:</span>
+        </span>
+        <button onclick="manualLiveClip(30)" class="bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs px-3.5 py-2 rounded-lg border border-zinc-700/80 transition">30s</button>
+        <button onclick="manualLiveClip(45)" class="bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs px-3.5 py-2 rounded-lg border border-zinc-700/80 transition">45s</button>
+        <button onclick="manualLiveClip(60)" class="bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs px-3.5 py-2 rounded-lg border border-zinc-700/80 transition">60s</button>
       </div>
     </div>
 
-    <!-- Automatic clipping: one link, no choices -->
-    <div class="bg-brand-card border border-violet-600/40 rounded-2xl p-4 space-y-3">
-      <div class="flex flex-wrap items-center gap-2.5">
-        <span class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20"><i data-lucide="wand-2" class="w-4 h-4"></i></span>
-        <h3 class="text-sm font-semibold text-zinc-50">Automatic clipping</h3>
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/15 text-violet-300">NO SETTINGS NEEDED</span>
-        <span id="auto-status" class="hidden ml-auto px-2.5 py-1 rounded-full text-[11px] font-semibold"></span>
+    <!-- RIGHT: Frame Layout & Caption Controls (Step 4 of user framework) -->
+    <div class="bg-[#14121A] border border-white/10 rounded-2xl p-5 shadow-xl space-y-4">
+      <div class="border-b border-white/10 pb-3">
+        <h3 class="text-sm font-extrabold text-white flex items-center gap-2">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4 text-red-400"></i>
+          <span>Stream Layout &amp; Caption Studio</span>
+        </h3>
+        <p class="text-[11px] text-zinc-400 mt-0.5">Customize framing, caption placement, style, and language for all exported clips.</p>
       </div>
-      <p class="text-xs text-zinc-400 leading-relaxed">Paste a stream link and press one button — recording, peak-finding and clipping all happen by themselves with smart defaults, and clips land in <span class="text-zinc-200 font-medium">Live Clips</span> below as the stream runs. You don't choose moments or settings. If the stream hasn't started yet, it waits and begins recording on its own the moment it goes live.</p>
-      <div class="flex items-center gap-2 bg-brand-bg border border-brand-border rounded-xl p-1.5">
-        <i data-lucide="link-2" class="w-4 h-4 text-zinc-500 ml-2 shrink-0"></i>
-        <input id="auto-url" type="text" onkeydown="if(event.key==='Enter')startAutoClip()" placeholder="Paste a YouTube / Twitch / Kick live or channel link…" class="flex-1 min-w-0 bg-transparent px-1 py-2 text-sm text-zinc-50 font-mono placeholder:text-zinc-500 focus:outline-none">
-        <button onclick="startAutoClip()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-sm px-5 py-2.5 rounded-lg transition flex items-center justify-center gap-2 shrink-0">
-          <i data-lucide="sparkles" class="w-4 h-4"></i>Start automatic clipping
-        </button>
-      </div>
-    </div>
 
-    <div class="flex flex-wrap items-end gap-x-7 gap-y-3 px-1">
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Caption language</span>
-        <select id="live-lang" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="hinglish">Roman Hinglish</option>
+      <!-- 1. Frame Layout (Streamer facecam + actual stream, only stream, or only facecam) -->
+      <div class="space-y-1.5">
+        <label for="live-frame-layout" class="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+          <i data-lucide="layout" class="w-3.5 h-3.5 text-violet-400"></i>
+          <span>Frame Layout</span>
+        </label>
+        <select id="live-frame-layout" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
+          <option value="split" selected>Streamer Facecam + Actual Stream (Stacked 9:16)</option>
+          <option value="stream_only">Only Actual Stream (Full-Frame 9:16)</option>
+          <option value="face_only">Only Facecam (Speaker-Locked 9:16)</option>
+        </select>
+        <p class="text-[11px] text-zinc-500">Auto-detects streamer face position and stacks above gameplay, or keeps single full 9:16 frame.</p>
+      </div>
+
+      <!-- 2. Captions Layout (Positioning / Placement) -->
+      <div class="space-y-1.5">
+        <label for="live-caption-layout" class="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+          <i data-lucide="align-vertical-space-around" class="w-3.5 h-3.5 text-amber-400"></i>
+          <span>Captions Layout</span>
+        </label>
+        <select id="live-caption-layout" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
+          <option value="bottom" selected>Bottom Lower-Third (Optimal for Shorts &amp; Reels)</option>
+          <option value="middle">Middle Center (Reaction Focus)</option>
+          <option value="top">Top Third</option>
+        </select>
+      </div>
+
+      <!-- 3. Caption Style -->
+      <div class="space-y-1.5">
+        <label for="live-style" class="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-yellow-400"></i>
+          <span>Caption Style</span>
+        </label>
+        <select id="live-style" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
+          <option value="hormozi" selected>Hormozi Pop (Yellow Word Highlight)</option>
+          <option value="beast">Beast Punch (Bold High-Contrast)</option>
+          <option value="clean">Clean Minimal (Subtle Modern)</option>
+          <option value="neon">Cyber Neon (Vibrant Glow)</option>
+        </select>
+      </div>
+
+      <!-- 4. Caption Languages (English, Hinglish) -->
+      <div class="space-y-1.5">
+        <label for="live-lang" class="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+          <i data-lucide="languages" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Caption Language</span>
+        </label>
+        <select id="live-lang" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
+          <option value="hinglish" selected>Roman Hinglish (Hindi in English letters)</option>
           <option value="english">English</option>
-        </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Caption style</span>
-        <select id="live-style" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="hormozi">Hormozi Pop</option>
-          <option value="mrbeast">MrBeast</option>
-          <option value="neon">Cyber Neon</option>
-          <option value="clean">Clean Pill</option>
-          <option value="twowords">Two Words Pop</option>
-          <option value="whitecard">White Card</option>
-          <option value="podcast">Podcast Bold</option>
-        </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Clip length</span>
-        <select id="live-clip-seconds" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="30">30 seconds</option>
-          <option value="45" selected>45 seconds</option>
-          <option value="60">60 seconds</option>
-        </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Clips per hour</span>
-        <select id="live-per-hour" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="2">2</option>
-          <option value="4" selected>4</option>
-          <option value="6">6</option>
-          <option value="10">10</option>
-          <option value="20">20</option>
-        </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Min gap</span>
-        <select id="live-min-gap" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="0">No gap</option>
-          <option value="1">1 min</option>
-          <option value="2" selected>2 min</option>
-          <option value="5">5 min</option>
-        </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Peak sensitivity · <span id="live-sens-val" class="text-violet-400">60</span></span>
-        <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="document.getElementById('live-sens-val').textContent=this.value" class="w-44 accent-red-500 block py-1.5">
-      </label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Judges</span>
-        <select id="live-decidemode" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="both" selected>Both judges must agree</option>
-          <option value="either">Either — words judge at 90+ clips alone</option>
-        </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Must-clip</span>
-        <select id="live-mustclip" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="0" selected>Off</option>
-          <option value="15">If no clip for 15 min</option>
-          <option value="30">If no clip for 30 min</option>
-          <option value="60">If no clip for 1 hour</option>
-          <option value="120">If no clip for 2 hours</option>
-        </select></label>
-      <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Buffer kept</span>
-        <select id="live-buffer" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
-          <option value="10">10 minutes</option>
-          <option value="20" selected>20 minutes</option>
-          <option value="30">30 minutes</option>
-          <option value="60">1 hour</option>
-        </select></label>
-    </div>
+        </select>
+        <p class="text-[11px] text-zinc-500">Transcribes speech and renders strictly in Roman alphabet. Never outputs Devanagari Hindi.</p>
+      </div>
 
-    <label class="block px-1"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Trigger phrases — said out loud in the stream, these clip instantly (no AI check)</span>
-      <input id="live-triggers" type="text" value="clip it, clip that" class="w-full bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none" placeholder="clip it, clip that">
-    </label>
+      <!-- Dual-Judge & Peak Tuning (PeakCut Engine) -->
+      <div class="border-t border-white/10 pt-3 space-y-3">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-bold text-zinc-300 uppercase tracking-wider">Peak Sensitivity</span>
+          <span id="live-sens-val" class="font-mono text-red-400 font-bold">60</span>
+        </div>
+        <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="document.getElementById('live-sens-val').textContent=this.value" class="w-full accent-red-500">
 
-    <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-1 text-[11px] text-zinc-500">
-      <label class="flex items-center gap-1.5">
-        <input id="live-transcribe-peaks" type="checkbox" class="accent-violet-600" checked disabled>
-        <span>Live transcription &amp; AI judging built in — Gemini picks the moments when your key is set</span>
-      </label>
-      <span>Only clip streams you have the rights to clip. Nothing here is simulated.</span>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <span class="text-[10px] uppercase font-bold text-zinc-400 block mb-1">Judges Rule</span>
+            <select id="live-decidemode" class="w-full bg-[#1F1C27] border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none">
+              <option value="both" selected>Both agree</option>
+              <option value="either">Either judge</option>
+            </select>
+          </div>
+          <div>
+            <span class="text-[10px] uppercase font-bold text-zinc-400 block mb-1">Clip Duration</span>
+            <select id="live-clip-seconds" class="w-full bg-[#1F1C27] border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none">
+              <option value="30">30 seconds</option>
+              <option value="45" selected>45 seconds</option>
+              <option value="60">60 seconds</option>
+            </select>
+          </div>
+        </div>
+
+        <input id="live-per-hour" type="hidden" value="3">
+        <input id="live-min-gap" type="hidden" value="0">
+        <input id="live-buffer" type="hidden" value="20">
+        <input id="live-mustclip" type="hidden" value="0">
+        <input id="live-triggers" type="hidden" value="clip it, clip that">
+      </div>
     </div>
   </div>
 
-  <!-- Creators -->
-  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
-    <div class="flex items-center gap-3">
-      <div class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20">
-        <i data-lucide="users" class="w-5 h-5"></i>
-      </div>
+  <!-- BOTTOM SECTION: Automatic Live Clipping & Ready to Export (Step 5 of user framework) -->
+  <div class="space-y-4 pt-2">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h3 class="text-sm font-semibold text-zinc-50">Creators</h3>
-        <p class="text-xs text-zinc-400">Save a creator once — all their channels in one place, their own clipping settings, and auto-record the moment they go live. No pasting links every time.</p>
+        <h3 class="text-base font-extrabold text-white flex items-center gap-2">
+          <i data-lucide="film" class="w-4 h-4 text-red-400"></i>
+          <span>Automatic Live Clips (Ready to Export)</span>
+        </h3>
+        <p class="text-xs text-zinc-400 mt-0.5">Moments detected and clipped live with word-by-word karaoke captions, styled in 9:16 vertical.</p>
       </div>
-    </div>
-    <div class="flex flex-col sm:flex-row gap-2">
-      <input id="creator-name" type="text" placeholder="Name (optional)" class="sm:w-44 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
-      <input id="creator-url" type="text" placeholder="Channel link — youtube.com/@creator, twitch.tv/creator, kick.com/creator" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 font-mono focus:outline-none focus:border-violet-600">
-      <button onclick="addCreator()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition shrink-0">Add creator</button>
-    </div>
-    <div id="creator-list" class="space-y-3">
-      <p class="text-xs text-zinc-500">No creators saved yet.</p>
-    </div>
-  </div>
-
-  <!-- Auto-Watch (PeakCut-style) -->
-  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
-    <div class="flex items-center gap-3">
-      <div class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20">
-        <i data-lucide="eye" class="w-5 h-5"></i>
-      </div>
-      <div>
-        <h3 class="text-sm font-semibold text-zinc-50">Auto-Watch</h3>
-        <p class="text-xs text-zinc-400">Add a channel once — ClipStream checks every minute and starts recording by itself when they go live. No need to be sitting here when the stream starts.</p>
-      </div>
-    </div>
-    <div class="flex flex-col sm:flex-row gap-2">
-      <input id="watch-url" type="text" placeholder="Channel link — youtube.com/@creator, twitch.tv/creator, kick.com/creator" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 font-mono focus:outline-none focus:border-violet-600">
-      <button onclick="addWatchChannel()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition shrink-0">Watch this channel</button>
-    </div>
-    <div id="watch-list" class="space-y-2">
-      <p class="text-xs text-zinc-500">No channels being watched yet.</p>
-    </div>
-  </div>
-
-  <!-- Paid Clip Requests -->
-  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <div class="flex items-center gap-3">
-      <div class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20">
-        <i data-lucide="indian-rupee" class="w-5 h-5"></i>
-      </div>
-      <div>
-        <h3 class="text-sm font-semibold text-zinc-50">Paid Clip Requests</h3>
-        <p class="text-xs text-zinc-400">Fans pay you to clip a moment — their name is burned into the clip as the requester. That's what makes it worth paying for.</p>
-      </div>
-      <span id="req-earned" class="ml-auto px-3 py-1 rounded-full text-[11px] font-semibold bg-violet-500/10 text-violet-300 border border-teal-600/20 shrink-0">Earned ₹0</span>
-    </div>
-
-    <div class="flex flex-col sm:flex-row gap-2">
-      <input id="req-paylink" type="text" placeholder="Your payment link (UPI / Razorpay / Stripe) — fans pay here" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 font-mono focus:outline-none focus:border-violet-600" oninput="localStorage.setItem('cs-paylink', this.value)">
-      <button onclick="copyReqAnnouncement()" class="bg-brand-card hover:bg-zinc-900 text-zinc-200 font-semibold text-xs px-4 py-2.5 rounded-xl border border-brand-border transition flex items-center justify-center gap-2 shrink-0">
-        <i data-lucide="megaphone" class="w-3.5 h-3.5"></i>Copy chat announcement
+      <button onclick="pollLive()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-300 flex items-center gap-1.5 border border-zinc-700/60 transition">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>Refresh Clips</span>
       </button>
     </div>
 
-    <div class="grid grid-cols-2 md:grid-cols-[1fr_110px_110px_1.4fr_auto] gap-2">
-      <input id="req-name" type="text" placeholder="Fan's name" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
-      <input id="req-amount" type="number" min="0" placeholder="₹ amount" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
-      <select id="req-seconds" class="bg-brand-bg border border-brand-border rounded-xl px-2 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
-        <option value="30">Last 30s</option>
-        <option value="45" selected>Last 45s</option>
-        <option value="60">Last 60s</option>
-      </select>
-      <input id="req-msg" type="text" placeholder="Their message (optional)" class="bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600">
-      <button onclick="addPaidRequest()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl transition">Add request</button>
-    </div>
-
-    <div id="req-list" class="space-y-2">
-      <p class="text-xs text-zinc-500">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>
+    <!-- Live rolling clips container -->
+    <div id="live-clips-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+      <div class="col-span-full p-8 text-center bg-[#14121A] border border-white/10 rounded-2xl text-zinc-500 space-y-2">
+        <i data-lucide="scissors" class="w-8 h-8 mx-auto text-zinc-600"></i>
+        <p class="text-sm font-semibold text-zinc-300">No clips cut yet in this live session</p>
+        <p class="text-xs text-zinc-500 max-w-md mx-auto">Start live clipping above or click one of the manual "Clip Last" buttons to generate ready-to-export vertical clips with karaoke captions.</p>
+      </div>
     </div>
   </div>
 
-  <!-- Live Workspace -->
-  <div id="live-panel" class="hidden space-y-6">
-    <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-2">
-      <span class="font-semibold text-zinc-300 text-xs flex items-center gap-1.5"><i data-lucide="activity" class="w-3.5 h-3.5 text-brand-neon"></i>Loudness, second by second (live from the audio pipe)</span>
-      <div id="live-loudness-bars" class="flex items-end gap-1 h-14 bg-brand-bg rounded-xl border border-brand-border p-2 overflow-hidden">
-        <span class="text-[11px] text-zinc-500">Waiting for the first segment…</span>
+  <!-- SAVED STREAMERS & 24/7 AUTO-WATCH (Integrated inside this page) -->
+  <div class="bg-[#14121A] border border-white/10 rounded-2xl p-5 shadow-xl space-y-4 mt-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="users" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h3 class="text-sm font-extrabold text-white">Saved Streamers (24/7 Auto-Clipping)</h3>
+          <p class="text-xs text-zinc-400">Save your favorite streamers once. When they go live, ClipStream records and creates clips automatically without pasting links.</p>
+        </div>
       </div>
+      <button onclick="loadCreators()" class="text-xs text-red-400 hover:underline font-bold flex items-center gap-1">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh Status
+      </button>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Live transcript</h3>
-        <div id="live-transcript" class="space-y-1.5">
-          <p class="text-xs text-zinc-500">Speech from the stream will appear here as each 30s segment is transcribed…</p>
-        </div>
-      </div>
-      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Judge verdicts</h3>
-        <div id="live-verdicts" class="space-y-1.5">
-          <p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>
-        </div>
-      </div>
+    <div class="flex flex-col sm:flex-row gap-2 pt-1">
+      <input id="creator-name" type="text" placeholder="Streamer Name (e.g. CarryMinati, Shroud)" class="sm:w-56 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+      <input id="creator-url" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+      <button onclick="addCreator()" class="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-5 py-2 rounded-xl transition shrink-0">+ Add Streamer</button>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Detected Peaks</h3>
-          <span class="px-2 py-0.5 rounded-full text-[10px] bg-red-500/20 text-red-700 font-bold">Real loudness detection</span>
-        </div>
-        <div id="live-feed" class="space-y-3 max-h-[480px] overflow-y-auto pr-1">
-          <p class="text-xs text-zinc-500 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>
-        </div>
-      </div>
-      <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-200">Live Clips</h3>
-          <button id="live-recap-btn" onclick="makeStreamRecap(this)" class="text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-lg px-3 py-1.5 transition flex items-center gap-1.5">
-            <i data-lucide="clapperboard" class="w-3.5 h-3.5"></i>Make Stream Recap
-          </button>
-        </div>
-        <div id="live-clips-list" class="space-y-3">
-          <p class="text-xs text-zinc-500 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>
-        </div>
-      </div>
+    <div id="creator-list" class="space-y-3 pt-2">
+      <!-- Creators render here -->
     </div>
   </div>
 
 </main>
+
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- PAGE 3: MY CLIPS                                                           -->
@@ -2349,7 +2097,1845 @@ async function saveCreatorSettings(id) {
   if (data) loadCreators();
 }
 async function recordCreatorNow(id) {
-  goToPage('live');
+  hideLiveError();
+  const data = await creatorPost('/api/live/creators/record', { id });
+  if (!data) return;
+  liveSession = data.session;
+  document.getElementById('live-panel').classList.remove('hidden');
+  document.getElementById('live-stop-btn').classList.remove('hidden');
+  document.getElementById('live-stop-btn').classList.add('flex');
+  setLivePill(true);
+  connectLiveSse();
+  clearInterval(livePollTimer);
+  livePollTimer = setInterval(pollLive, 5000);
+  pollLive();
+  loadCreators();
+}
+async function deleteCreator(id) {
+  const c = creatorsCache.find(x => x.id === id);
+  if (!confirm(`Delete ${c ? c.name : 'this creator'}? Their saved channels and settings go away (recordings and clips stay).`)) return;
+  if (await creatorPost('/api/live/creators/remove', { id })) loadCreators();
+}
+
+async function removeWatchChannel(id) {
+  await fetch('/api/live/watch/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  loadWatch();
+}
+
+async function loadRequests() {
+  try {
+    const res = await fetch('/api/live/requests');
+    const data = await res.json();
+    if (data.success) renderRequests(data);
+  } catch { /* panel just keeps its last state */ }
+}
+
+function renderRequests({ requests, earned }) {
+  const chip = document.getElementById('req-earned');
+  if (chip) chip.textContent = `Earned ₹${earned || 0}`;
+  const box = document.getElementById('req-list');
+  if (!box) return;
+  if (!requests.length) {
+    box.innerHTML = '<p class="text-xs text-zinc-500">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>';
+    return;
+  }
+  const chipFor = st => st === 'waiting'
+    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700">Waiting for payment</span>'
+    : st === 'paid'
+      ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/10 text-violet-300">Paid — ready to clip</span>'
+      : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">Clipped ✓</span>';
+  box.innerHTML = requests.map(r => `
+    <div class="flex flex-wrap items-center gap-3 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+      <div class="min-w-0">
+        <span class="text-xs font-semibold text-zinc-100">${escReq(r.name)}</span>
+        <span class="text-xs font-mono font-semibold text-violet-300 ml-1">₹${r.amount || 0}</span>
+        ${r.message ? `<span class="block text-[11px] text-zinc-400 truncate max-w-md">“${escReq(r.message)}”</span>` : ''}
+      </div>
+      <div class="ml-auto flex items-center gap-2">
+        ${chipFor(r.status)}
+        ${r.status === 'waiting' ? `<button onclick="reqMarkPaid('${r.id}')" class="text-[11px] font-semibold bg-brand-card border border-brand-border hover:border-violet-600 hover:text-violet-300 rounded-lg px-2.5 py-1.5 transition">Mark paid</button>` : ''}
+        ${r.status === 'paid' ? `<button onclick="reqMakeClip('${r.id}', this)" class="text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-lg px-3 py-1.5 transition">Make the clip</button>` : ''}
+        <button onclick="reqDismiss('${r.id}')" class="text-slate-300 hover:text-red-500 transition" title="Remove request"><i data-lucide="x" class="w-4 h-4 pointer-events-none"></i></button>
+      </div>
+    </div>`).join('');
+  lucide.createIcons();
+}
+
+async function addPaidRequest() {
+  const name = document.getElementById('req-name').value.trim();
+  if (!name) { showLiveError('Add the fan’s name first.'); return; }
+  try {
+    const res = await fetch('/api/live/requests', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        amount: Number(document.getElementById('req-amount').value) || 0,
+        message: document.getElementById('req-msg').value.trim(),
+        seconds: Number(document.getElementById('req-seconds').value),
+        sessionId: liveSession?.id || null
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not add the request.'); return; }
+    document.getElementById('req-name').value = '';
+    document.getElementById('req-amount').value = '';
+    document.getElementById('req-msg').value = '';
+    loadRequests();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+}
+
+async function reqMarkPaid(id) {
+  await fetch('/api/live/requests/paid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  loadRequests();
+}
+
+async function reqDismiss(id) {
+  await fetch('/api/live/requests/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  loadRequests();
+}
+
+async function reqMakeClip(id, btn) {
+  if (!liveSession) { showLiveError('Start live clipping first — the sponsored clip is cut from the live buffer.'); return; }
+  const old = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = 'Making clip…';
+  try {
+    const res = await fetch('/api/live/requests/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not make the sponsored clip.'); return; }
+    loadRequests();
+    pollLive();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  finally { btn.disabled = false; btn.innerHTML = old; }
+}
+
+function copyReqAnnouncement() {
+  const link = document.getElementById('req-paylink').value.trim();
+  if (!link) { showLiveError('Paste your payment link first — that is where fans pay you.'); return; }
+  const text = `Want a clip with YOUR name burned into it? Pay here: ${link} — then drop your name in chat and I'll clip the moment for you.`;
+  navigator.clipboard.writeText(text).then(() => {
+    const err = document.getElementById('live-error');
+    err.classList.remove('hidden');
+    err.textContent = 'Announcement copied — paste it in your stream chat or pin it.';
+    setTimeout(hideLiveError, 3500);
+  });
+}
+
+async function makeStreamRecap(btn) {
+  if (!liveSession) { showLiveError('Start a live session first — the recap is built from this session’s clips.'); return; }
+  const old = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = 'Building recap…';
+  try {
+    const res = await fetch('/api/live/recap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id }) });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not build the recap.'); return; }
+    pollLive();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  finally { btn.disabled = false; btn.innerHTML = old; lucide.createIcons(); }
+}
+
+async function makePeakClip(peakId) {
+  if (!liveSession) return;
+  try {
+    await fetch('/api/live/clip-peak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, peakId }) });
+  } catch { /* poll will show status */ }
+  pollLive();
+}
+
+async function manualLiveClip(seconds) {
+  if (!liveSession) { showLiveError('Start live clipping first.'); return; }
+  hideLiveError();
+  try {
+    const res = await fetch('/api/live/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, seconds }) });
+    const data = await res.json();
+    if (!res.ok || data.error) showLiveError(data.error || 'Could not create that clip yet.');
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  pollLive();
+}
+
+// ── My Clips page ────────────────────────────────────────────────────────────
+// ── Studio: brand kit, share links, scheduler, workspaces ───────────────────
+let pendingScheduleFile = '';
+async function renderStudio() {
+  try {
+    const brand = await (await fetch('/api/brand')).json();
+    document.getElementById('brand-name').value = brand.name || '';
+    document.getElementById('brand-color').value = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#0d9488';
+    const prev = document.getElementById('brand-logo-preview');
+    if (brand.logoUrl) { prev.src = brand.logoUrl; prev.classList.remove('hidden'); } else prev.classList.add('hidden');
+  } catch {}
+  try {
+    const st = await (await fetch('/api/drive/status')).json();
+    document.getElementById('yt-status').textContent = st.connected ? (st.youtube ? 'YouTube posting permission: granted.' : 'YouTube posting permission: not granted yet — reconnect Google from the sidebar to add it.') : 'Google is not connected yet.';
+  } catch {}
+  await refreshExports(); await refreshSchedule(); await refreshWorkspaces(); await refreshStorage();
+}
+function fmtBytes(b) { if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB'; if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB'; if (b >= 1024) return (b / 1024).toFixed(0) + ' KB'; return b + ' B'; }
+async function refreshStorage() {
+  const box = document.getElementById('storage-stats');
+  if (!box) return;
+  try {
+    const data = await (await fetch('/api/storage')).json();
+    const s = data.stats, st = data.settings;
+    box.innerHTML = `Sources: <b>${fmtBytes(s.sources.bytes)}</b> (${s.sources.files} files) · Live buffers: <b>${fmtBytes(s.live.bytes)}</b> (${s.live.dirs} sessions) · Exports: <b>${fmtBytes(s.exports.bytes)}</b> (${s.exports.files} files) · <b>Total ${fmtBytes(s.totalBytes)}</b>` + (st.lastRun ? `<br>Last cleanup: ${new Date(st.lastRun.at).toLocaleString()} — removed ${st.lastRun.removed} files, freed ${fmtBytes(st.lastRun.freedBytes)}.` : '<br>No cleanup has run yet.');
+    document.getElementById('clean-enabled').checked = !!st.enabled;
+    document.getElementById('clean-source-hours').value = st.sourceHours;
+    document.getElementById('clean-export-days').value = st.exportDays;
+    document.getElementById('clean-export-mb').value = st.exportMaxMB;
+    document.getElementById('clean-live-hours').value = st.liveHours;
+  } catch { box.textContent = 'Could not load storage info.'; }
+}
+async function saveCleanupSettings() {
+  const body = { enabled: document.getElementById('clean-enabled').checked, sourceHours: Number(document.getElementById('clean-source-hours').value), exportDays: Number(document.getElementById('clean-export-days').value), exportMaxMB: Number(document.getElementById('clean-export-mb').value), liveHours: Number(document.getElementById('clean-live-hours').value) };
+  const data = await (await fetch('/api/storage/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  document.getElementById('storage-status').textContent = data.ok ? 'Saved.' : ('Error: ' + (data.error || 'failed'));
+  if (data.ok) refreshStorage();
+}
+async function runCleanupNow() {
+  document.getElementById('storage-status').textContent = 'Cleaning…';
+  try {
+    const data = await (await fetch('/api/storage/cleanup', { method: 'POST' })).json();
+    document.getElementById('storage-status').textContent = data.ok ? `Done — removed ${data.result.removed} files, freed ${fmtBytes(data.result.freedBytes)}.` : 'Cleanup failed.';
+  } catch { document.getElementById('storage-status').textContent = 'Cleanup failed.'; }
+  refreshStorage(); refreshExports();
+}
+async function saveBrand() {
+  const body = { name: document.getElementById('brand-name').value, color: document.getElementById('brand-color').value };
+  const file = document.getElementById('brand-logo-file').files[0];
+  if (file) body.logoDataUrl = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+  const data = await (await fetch('/api/brand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  document.getElementById('brand-status').textContent = data.ok ? 'Saved — new exports will use it.' : ('Error: ' + (data.error || 'failed'));
+  if (data.ok) renderStudio();
+}
+async function refreshExports() {
+  const box = document.getElementById('exports-list');
+  if (!box) return;
+  try {
+    const data = await (await fetch('/api/exports')).json();
+    box.innerHTML = data.files.length ? data.files.map(f => `
+      <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+        <span class="text-xs font-mono text-zinc-200 truncate max-w-[260px]">${escapeHtml(f.name)}</span>
+        <span class="text-[10px] text-zinc-500">${(f.size / 1048576).toFixed(1)} MB</span>
+        <span class="ml-auto flex gap-1.5">
+          <a href="/exports/${encodeURIComponent(f.name)}" download class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Download</a>
+          <button onclick="shareClip('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button>
+          <button onclick="scheduleFor('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand text-brand-ink">Schedule</button>
+        </span>
+      </div>`).join('') : '<p class="text-xs text-zinc-500">No exported clips yet.</p>';
+  } catch { box.innerHTML = '<p class="text-xs text-zinc-500">Could not load exports.</p>'; }
+}
+async function shareClip(filename) {
+  try {
+    const data = await (await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename }) })).json();
+    if (data.url) { try { await navigator.clipboard.writeText(data.url); } catch {} alert('Share link copied:\n' + data.url); }
+    else alert('Share failed: ' + (data.error || 'unknown error'));
+  } catch (err) { alert('Share failed: ' + err.message); }
+}
+function scheduleFor(filename) {
+  pendingScheduleFile = filename;
+  const form = document.getElementById('sched-form');
+  if (form) { form.classList.remove('hidden'); document.getElementById('sched-file-label').textContent = filename; }
+}
+async function submitSchedule() {
+  const body = { filename: pendingScheduleFile, platform: document.getElementById('sched-platform').value, at: document.getElementById('sched-at').value, title: document.getElementById('sched-title').value };
+  if (!body.filename || !body.at) { alert('Pick a clip and a date/time first.'); return; }
+  const data = await (await fetch('/api/schedule', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  if (data.ok) { document.getElementById('sched-form').classList.add('hidden'); refreshSchedule(); }
+  else alert('Schedule failed: ' + (data.error || 'unknown error'));
+}
+async function refreshSchedule() {
+  const box = document.getElementById('schedule-list');
+  if (!box) return;
+  try {
+    const data = await (await fetch('/api/schedule')).json();
+    box.innerHTML = data.items.length ? data.items.map(i => `
+      <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+        <span class="text-xs font-semibold text-zinc-100">${escapeHtml(i.platform)}</span>
+        <span class="text-xs text-zinc-300 truncate max-w-[220px]">${escapeHtml(i.title)}</span>
+        <span class="text-[10px] text-zinc-500">${new Date(i.at).toLocaleString()}</span>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${i.status === 'posted' ? 'bg-violet-500/15 text-violet-300' : i.status === 'failed' ? 'bg-red-100 text-red-700' : i.status === 'manual' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-800 text-zinc-300'}">${escapeHtml(i.status)}</span>
+        ${i.result ? `<span class="text-[10px] text-zinc-500 truncate max-w-[280px]">${escapeHtml(i.result)}</span>` : ''}
+        <span class="ml-auto flex gap-1.5">
+          ${i.status === 'queued' || i.status === 'failed' ? `<button onclick="postNow('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Post now</button>` : ''}
+          <button onclick="removeSchedule('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-red-400">Remove</button>
+        </span>
+      </div>`).join('') : '<p class="text-xs text-zinc-500">Nothing scheduled.</p>';
+  } catch { box.innerHTML = '<p class="text-xs text-zinc-500">Could not load the schedule.</p>'; }
+}
+async function postNow(id) { await fetch('/api/schedule/post-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
+async function removeSchedule(id) { await fetch('/api/schedule/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
+async function refreshWorkspaces() {
+  const box = document.getElementById('ws-list');
+  if (!box) return;
+  try {
+    const ws = await (await fetch('/api/workspaces')).json();
+    box.innerHTML = ws.list.map(w => `<button onclick="activateWorkspace('${w.id}')" class="text-[11px] font-semibold px-3 py-1.5 rounded-full border ${w.id === ws.active ? 'bg-brand text-brand-ink border-transparent' : 'border-brand-border text-zinc-300'}">${escapeHtml(w.name)}${w.id === ws.active ? ' · active' : ''}</button>`).join('');
+  } catch {}
+}
+async function addWorkspace() {
+  const name = document.getElementById('ws-name').value.trim();
+  if (!name) return;
+  await fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add', name }) });
+  document.getElementById('ws-name').value = '';
+  refreshWorkspaces();
+}
+async function activateWorkspace(id) {
+  await fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'activate', id }) });
+  refreshWorkspaces();
+}
+
+async function renderMyClips() {
+  const liveBox = document.getElementById('my-live-clips');
+  const vodBox = document.getElementById('my-vod-clips');
+  if (!liveBox || !vodBox) return;
+  try {
+    const res = await fetch('/api/live/clips');
+    const data = await res.json();
+    liveBox.innerHTML = (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs text-zinc-500">No live clips yet. Start a live session to create some.</p>';
+  } catch { liveBox.innerHTML = '<p class="text-xs text-zinc-500">Could not load live clips.</p>'; }
+  vodBox.innerHTML = generatedClips.length ? generatedClips.map((clip, idx) => `
+    <div class="bg-brand-card border border-brand-border rounded-xl p-3 flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="text-xs font-bold text-zinc-50 truncate">${escapeHtml(clip.title)}</div>
+        <div class="text-[11px] text-zinc-500">${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s · framing: ${escapeHtml(clip.previewMode || '—')}</div>
+      </div>
+      <button onclick="exportClip(${idx})" class="shrink-0 bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold px-3 py-2 rounded-lg">Export 1080×1920</button>
+    </div>`).join('') : '<p class="text-xs text-zinc-500">No VOD highlights yet in this session. Clip a VOD first.</p>';
+  lucide.createIcons();
+}
+</script>
+</body>
+</html>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- PAGE 3: CLIPPING PROJECTS SECTION                                           -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+
+
+
+
+    </div>
+  </div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- CAPTION STYLE MODAL                                                         -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="caption-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-6 md:p-8 max-w-lg w-full space-y-6 max-h-[92vh] overflow-y-auto">
+
+    <div>
+      <h3 class="text-xl font-bold text-zinc-50">Choose Caption Style & Language</h3>
+      <p class="text-xs text-zinc-400 mt-1">Select caption style and language before generating your viral shorts.</p>
+    </div>
+
+    <!-- Language -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Caption Language</p>
+      <div class="grid grid-cols-2 gap-3">
+        <label id="lang-en-box" class="flex items-center gap-3 p-3 rounded-xl border-2 border-violet-600 bg-violet-500/10 cursor-pointer">
+          <input type="radio" name="cap-lang" value="english" checked class="accent-purple-500">
+          <div>
+            <div class="text-sm font-bold text-zinc-50">English</div>
+            <div class="text-[10px] text-zinc-400">Bold English viral captions</div>
+          </div>
+        </label>
+        <label id="lang-hi-box" class="flex items-center gap-3 p-3 rounded-xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <input type="radio" name="cap-lang" value="hinglish" class="accent-purple-500">
+          <div>
+            <div class="text-sm font-bold text-zinc-50">Hinglish</div>
+            <div class="text-[10px] text-zinc-400">Hindi + English mix (Desi style)</div>
+          </div>
+        </label>
+      </div>
+    </div>
+
+    <!-- Templates -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Templates — pick one</p>
+      <p class="text-[11px] text-zinc-500 mb-2">One tap sets caption style, layout and tightening together — modelled on what's working on Reels right now. You can still fine-tune below.</p>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div onclick="pickTemplate('karaoke')" id="tpl-karaoke" class="p-2.5 rounded-2xl cursor-pointer transition border-2 border-violet-600 bg-violet-500/10">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[9px] font-black text-white whitespace-nowrap">THIS IS <span class="text-yellow-300">THE</span> WAY</span>
+          </div>
+          <div class="text-xs font-bold text-zinc-50">Viral Karaoke</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Word-by-word pop — the classic Reels look</div>
+        </div>
+        <div onclick="pickTemplate('twowords')" id="tpl-twowords" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[13px] font-black text-white whitespace-nowrap">TWO <span class="text-yellow-300">WORDS</span></span>
+          </div>
+          <div class="text-xs font-bold text-zinc-50">Two Words Pop</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Fastest pacing — humour &amp; podcasts</div>
+        </div>
+        <div onclick="pickTemplate('podcast')" id="tpl-podcast" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10px] font-extrabold text-white whitespace-nowrap">PODCAST <span class="text-amber-400">BOLD</span></span>
+          </div>
+          <div class="text-xs font-bold text-zinc-50">Podcast Bold</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Heavy caps — interviews &amp; two-person shows</div>
+        </div>
+        <div onclick="pickTemplate('whitecard')" id="tpl-whitecard" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
+            <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
+            <span class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">TIPS THAT WORK</span>
+          </div>
+          <div class="text-xs font-bold text-zinc-50">White Card</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Clean card captions — tips &amp; tutorials</div>
+        </div>
+        <div onclick="pickTemplate('gameplay')" id="tpl-gameplay" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg relative overflow-hidden mb-2">
+            <div class="absolute inset-x-0 top-0 h-1/2 bg-zinc-600"></div>
+            <div class="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-br from-emerald-500 to-violet-700"></div>
+            <span class="absolute bottom-1 left-1/2 -translate-x-1/2 text-[8px] font-black text-white whitespace-nowrap">GAMEPLAY SPLIT</span>
+          </div>
+          <div class="text-xs font-bold text-zinc-50">Gameplay Split</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">You on top, gameplay below</div>
+        </div>
+        <div onclick="pickTemplate('minimal')" id="tpl-minimal" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+          <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
+            <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[9px] font-medium text-white/85 whitespace-nowrap">clean and quiet</span>
+          </div>
+          <div class="text-xs font-bold text-zinc-50">Clean Minimal</div>
+          <div class="text-[10px] text-zinc-400 mt-0.5">Polished, no hook box — the aesthetic look</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export options -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Export options</p>
+      <div class="space-y-2 text-sm text-zinc-200">
+        <label class="flex items-center gap-2 cursor-pointer"><input id="opt-silence" type="checkbox" class="accent-violet-600" onchange="clearTemplateSelection()"> Remove silences — tighten dead air, captions re-timed</label>
+        <label class="flex items-center gap-2 cursor-pointer">Layout
+          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full">Full frame 9:16 (speaker)</option><option value="gameplay">Split screen — gameplay below</option></select>
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer">Framing
+          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face">Face Follow — crop tracks the speaker</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option></select>
+        </label>
+      </div>
+    </div>
+
+    <!-- Style -->
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Caption Style</p>
+      <div class="grid grid-cols-2 gap-3">
+        <div onclick="pickStyle('hormozi')" id="s-hormozi" class="p-3.5 rounded-2xl border-2 border-violet-600 bg-violet-500/10 cursor-pointer transition">
+          <div class="font-impact text-sm text-amber-600 uppercase">Hormozi Pop</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Bold Yellow — #1 on TikTok & Reels</div>
+        </div>
+        <div onclick="pickStyle('mrbeast')" id="s-mrbeast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-impact text-sm text-zinc-50 uppercase"><span class="bg-blue-600 px-1 rounded">MrBeast</span></div>
+          <div class="text-[10px] text-zinc-400 mt-1">High contrast boxes</div>
+        </div>
+        <div onclick="pickStyle('neon')" id="s-neon" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-bold text-sm text-brand-neon">Cyber Neon</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Cyan glow — Gaming & Tech</div>
+        </div>
+        <div onclick="pickStyle('clean')" id="s-clean" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-semibold text-sm text-zinc-50">Clean Pill</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Modern minimalist aesthetic</div>
+        </div>
+        <div onclick="pickStyle('twowords')" id="s-twowords" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-impact text-sm text-zinc-50 uppercase">Two <span class="text-amber-500">Words</span></div>
+          <div class="text-[10px] text-zinc-400 mt-1">Two words at a time — fastest read on Reels</div>
+        </div>
+        <div onclick="pickStyle('whitecard')" id="s-whitecard" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="text-sm"><span class="bg-white border border-stone-300 text-stone-900 font-bold px-1.5 py-0.5 rounded">White Card</span></div>
+          <div class="text-[10px] text-zinc-400 mt-1">Dark text on a white card — tips & tutorials</div>
+        </div>
+        <div onclick="pickStyle('podcast')" id="s-podcast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+          <div class="font-extrabold text-sm text-zinc-50 uppercase">Podcast <span class="text-amber-500">Bold</span></div>
+          <div class="text-[10px] text-zinc-400 mt-1">Heavy caps — interviews & podcasts</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Options -->
+    <div class="space-y-2 pt-2 border-t border-brand-border text-xs">
+      <label class="flex items-center space-x-2 text-zinc-300 cursor-pointer">
+        <input id="opt-emojis" type="checkbox" checked class="accent-purple-500">
+        <span>Auto-insert emojis in captions</span>
+      </label>
+    </div>
+
+    <!-- Actions -->
+    <div class="flex items-center justify-end space-x-3 pt-2 border-t border-brand-border">
+      <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-brand-border bg-brand-bg hover:bg-brand-cardH text-zinc-300 text-xs font-semibold transition">Cancel</button>
+      <button onclick="startClipping()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-6 py-2.5 rounded-xl transition">
+        Generate clips
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- REACTION RECORDER MODAL                                                      -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="reaction-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 max-w-sm w-full space-y-4 max-h-[92vh] overflow-y-auto">
+    <div>
+      <h3 class="text-base font-bold text-zinc-50">Record your reaction</h3>
+      <p class="text-[11px] text-zinc-400 mt-1">The clip plays and your camera records your face and voice at the same time. In the export, your reaction sits in the top-left corner with your voice mixed in. Tip: wear headphones — otherwise your mic also catches the clip's sound from your speakers.</p>
+    </div>
+    <div class="relative w-full aspect-[9/16] max-h-[50vh] mx-auto bg-black rounded-xl overflow-hidden">
+      <video id="reac-stage" class="w-full h-full object-cover" playsinline></video>
+      <video id="reac-cam" class="absolute top-2 left-2 w-[30%] aspect-[4/3] object-cover rounded-lg border-2 border-white/80 -scale-x-100 bg-zinc-800" muted playsinline autoplay></video>
+      <div id="reac-rec-dot" class="hidden absolute top-2 right-2 items-center gap-1 bg-black/60 text-white text-[10px] font-bold px-2 py-1 rounded-full"><span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>REC</div>
+    </div>
+    <div id="reac-msg" class="text-[11px] text-zinc-400 min-h-[14px]"></div>
+    <div class="flex gap-2">
+      <button id="reac-start-btn" onclick="startReactionTake()" class="flex-1 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold py-2.5 rounded-xl transition">▶ Start — play clip &amp; record me</button>
+      <button id="reac-stop-btn" onclick="stopReactionTake(true)" class="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold py-2.5 rounded-xl transition hidden">■ Stop &amp; use this take</button>
+      <button onclick="closeReactionRecorder()" class="px-4 py-2.5 rounded-xl border border-brand-border text-zinc-300 text-xs font-semibold">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- EXPORT PROGRESS MODAL                                                        -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="export-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-6 max-w-sm w-full space-y-4 text-center">
+    <div class="w-10 h-10 border-4 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+    <h3 id="export-modal-title" class="text-base font-bold text-zinc-50">Exporting High-Resolution Clip…</h3>
+    <p id="export-modal-desc" class="text-xs text-zinc-400">Burning captions · 1080×1920</p>
+    <div class="w-full bg-brand-bg rounded-full h-2 border border-brand-border overflow-hidden">
+      <div id="export-modal-bar" class="bg-brand h-2 rounded-full w-0 transition-all duration-300"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- APP SCRIPT                                                                  -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+lucide.createIcons();
+loadRequests();
+loadWatch();
+loadCreators();
+setInterval(loadCreators, 30000);
+{ const savedLink = localStorage.getItem('cs-paylink'); const pl = document.getElementById('req-paylink'); if (savedLink && pl) pl.value = savedLink; }
+
+// ── State ────────────────────────────────────────────────────────────────────
+let currentPage   = 'vod';
+let chosenStyle   = 'hormozi';
+let chosenLang    = 'english';
+let activeVideoUrl = '';    // always set from API response — never hard-coded
+let generatedClips = [];
+let isLive = false;
+let liveMoments = [];
+
+// ── Navigation ───────────────────────────────────────────────────────────────
+function goToPage(page) {
+  currentPage = page;
+  const pVod = document.getElementById('page-vod');
+  const pLive = document.getElementById('page-live');
+  const pClips = document.getElementById('page-clips');
+  const pStudio = document.getElementById('page-studio');
+
+  if (pVod) pVod.classList.toggle('hidden', page !== 'vod');
+  if (pLive) pLive.classList.toggle('hidden', page !== 'live');
+  if (pClips) pClips.classList.toggle('hidden', page !== 'clips');
+  if (pStudio) pStudio.classList.toggle('hidden', page !== 'studio');
+
+  const on = 'bg-brand text-brand-ink font-semibold';
+  const onRed = 'bg-red-600 text-white font-semibold';
+  const off = 'text-frame-text hover:bg-frame-2';
+  const base = 'flex items-center gap-2.5 min-h-[34px] px-2.5 py-1.5 rounded-[7px] text-sm font-medium transition text-left flex-1 md:flex-none md:w-full ';
+
+  const nVod = document.getElementById('nav-vod');
+  const nLive = document.getElementById('nav-live');
+  const nClips = document.getElementById('nav-clips');
+  const nStudio = document.getElementById('nav-studio');
+
+  if (nVod) nVod.className = base + (page === 'vod' ? on : off);
+  if (nLive) nLive.className = base + (page === 'live' ? onRed : off);
+  if (nClips) nClips.className = base + (page === 'clips' ? on : off);
+  if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
+
+  if (page === 'live') { pollLive(); loadCreators(); }
+  if (page === 'clips') { renderMyClips(); refreshExports(); }
+  if (page === 'studio') { renderStudio(); }
+  lucide.createIcons();
+}
+
+// ── Local Video Upload ───────────────────────────────────────────────────────
+function handleUpload(e) {
+  showError('Use a public YouTube, Twitch, or Kick link. Local uploads need an ASR model to create a real transcript.');
+}
+
+// ── Caption Style Modal ───────────────────────────────────────────────────────
+function openCaptionModal() {
+  document.getElementById('caption-modal').classList.remove('hidden');
+  // Sync lang radio UI
+  document.querySelectorAll('input[name="cap-lang"]').forEach(r => {
+    r.addEventListener('change', () => {
+      chosenLang = r.value;
+      document.getElementById('lang-en-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='english'?'border-violet-600 bg-violet-500/10':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+      document.getElementById('lang-hi-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='hinglish'?'border-violet-600 bg-violet-500/10':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+    });
+  });
+}
+function closeModal() { document.getElementById('caption-modal').classList.add('hidden'); }
+
+function pickStyle(s, fromTemplate = false) {
+  chosenStyle = s;
+  ['hormozi','mrbeast','neon','clean','twowords','whitecard','podcast'].forEach(id => {
+    const el = document.getElementById(`s-${id}`);
+    if (el) el.className = `p-3.5 rounded-2xl cursor-pointer transition border-2 ${id===s?'border-violet-600 bg-violet-500/10':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
+  });
+  if (!fromTemplate) clearTemplateSelection();
+}
+
+// ── Templates (Instagram-derived, 2026-11-17) ────────────────────────────────
+// One tap sets caption style + layout + silence tightening together. The
+// minimal template also drops the hook box at export time.
+const TEMPLATES = {
+  karaoke:   { style: 'hormozi',   layout: 'full',     silence: false },
+  twowords:  { style: 'twowords',  layout: 'full',     silence: false },
+  podcast:   { style: 'podcast',   layout: 'full',     silence: false },
+  whitecard: { style: 'whitecard', layout: 'full',     silence: false },
+  gameplay:  { style: 'mrbeast',   layout: 'gameplay', silence: false },
+  minimal:   { style: 'clean',     layout: 'full',     silence: false },
+};
+let chosenTemplate = 'karaoke';
+function paintTemplateCards() {
+  Object.keys(TEMPLATES).forEach(id => {
+    const el = document.getElementById(`tpl-${id}`);
+    if (el) el.className = `p-2.5 rounded-2xl cursor-pointer transition border-2 ${id===chosenTemplate?'border-violet-600 bg-violet-500/10':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
+  });
+}
+function pickTemplate(id) {
+  const cfg = TEMPLATES[id];
+  if (!cfg) return;
+  chosenTemplate = id;
+  paintTemplateCards();
+  pickStyle(cfg.style, true);
+  const t = document.getElementById('opt-template');
+  if (t) t.value = cfg.layout;
+  const s = document.getElementById('opt-silence');
+  if (s) s.checked = cfg.silence;
+}
+function clearTemplateSelection() {
+  if (chosenTemplate === 'custom') return;
+  chosenTemplate = 'custom';
+  paintTemplateCards();
+}
+
+// ── Start Clipping ────────────────────────────────────────────────────────────
+let pendingUploadFile = null;
+document.getElementById('vod-file')?.addEventListener('change', (e) => {
+  pendingUploadFile = e.target.files?.[0] || null;
+  const label = document.getElementById('vod-file-label');
+  if (label && pendingUploadFile) label.textContent = pendingUploadFile.name;
+});
+
+async function startClipping() {
+  closeModal();
+  chosenLang = document.querySelector('input[name="cap-lang"]:checked')?.value || 'english';
+
+  const urlInput = document.getElementById('vod-url').value.trim();
+  if (!pendingUploadFile && (!urlInput || !/^https:\/\//i.test(urlInput))) {
+    showError('Paste a public HTTPS video link, or choose a video file to upload.');
+    return;
+  }
+
+  // Show progress
+  showProgress();
+  let pct = 0;
+  const steps = [
+    { pct: 15, title: 'Step 1/3: Connecting to YouTube & extracting metadata…', desc: 'Identifying video ID, title, and duration…' },
+    { pct: 45, title: 'Step 2/3: Downloading the source video…', desc: 'Preparing a local copy for preview and export…' },
+    { pct: 80, title: 'Step 3/3: Reviewing transcript story moments…', desc: 'Checking hooks, context, reveals, and payoffs across the transcript…' }
+  ];
+  let stepIdx = 0;
+  const interval = setInterval(() => {
+    pct = Math.min(pct + 2, 94);
+    setProgress(pct);
+    if (stepIdx < steps.length && pct >= steps[stepIdx].pct) {
+      setProgressText(steps[stepIdx].title, steps[stepIdx].desc);
+      stepIdx++;
+    }
+  }, 200);
+
+  try {
+    const res = pendingUploadFile
+      ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}&framingStyle=${encodeURIComponent(document.getElementById('opt-framing')?.value || 'face')}`, {
+          method: 'POST',
+          headers: { 'x-file-name': pendingUploadFile.name },
+          body: pendingUploadFile
+        })
+      : await fetch('/api/process-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: urlInput, captionStyle: chosenStyle, captionLang: chosenLang, framingStyle: document.getElementById('opt-framing')?.value || 'face' })
+        });
+    pendingUploadFile = null;
+    const data = await res.json();
+    clearInterval(interval);
+
+    if (!res.ok || data.error) {
+      hideProgress();
+      showError(data.error || 'Server error. Try another URL.');
+      return;
+    }
+
+    setProgress(100);
+    setProgressText(`${data.clips.length} transcript highlights from "${data.videoTitle}"`, `${data.transcriptSource || 'Transcript analyzed'} · Selected with ${data.selectionEngine || 'transcript analysis'}${data.chatInfo ? ` · Chat replay: ${data.chatInfo.totalMessages.toLocaleString()} messages · ${data.chatInfo.spikes.length} spike${data.chatInfo.spikes.length === 1 ? '' : 's'} found` : ''}`);
+    activeVideoUrl = data.videoUrl;
+    if (data.driveSource?.url) {
+      const driveStatus = document.getElementById('drive-status');
+      if (driveStatus) driveStatus.innerHTML = `Source saved to Google Drive · <a class="underline" target="_blank" rel="noopener" href="${escapeAttribute(data.driveSource.url)}">Open</a>`;
+    } else if (data.driveSourceError) {
+      const driveStatus = document.getElementById('drive-status');
+      if (driveStatus) driveStatus.textContent = `Drive source sync failed: ${data.driveSourceError}`;
+    }
+
+    setTimeout(() => {
+      hideProgress();
+      renderClips(data.clips, data.videoTitle, data.heatMap);
+    }, 600);
+
+  } catch (err) {
+    clearInterval(interval);
+    hideProgress();
+    showError('Network error: ' + err.message);
+  }
+}
+
+// ── Heat Map ──────────────────────────────────────────────────────────────────
+let currentHeatMap = null;
+let sourceClips = null;
+let heatSortOn = false;
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const hh = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = sec % 60;
+  return hh > 0 ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+}
+
+function drawHeatMap() {
+  const card = document.getElementById('heat-card');
+  const canvas = document.getElementById('heat-canvas');
+  if (!card || !canvas) return;
+  const hm = currentHeatMap;
+  if (!hm || !Array.isArray(hm.series) || !hm.series.length) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  const legendChat = document.getElementById('heat-legend-chat');
+  if (legendChat) legendChat.style.display = hm.hasChat ? '' : 'none';
+
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth || card.clientWidth - 40;
+  const H = 172;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  const padL = 54, padR = 10;
+  const plotW = W - padL - padR;
+  const duration = hm.duration || (hm.series.length * hm.bucketSec);
+  const x = (t) => padL + (t / duration) * plotW;
+  const bw = Math.max(1.5, (hm.bucketSec / duration) * plotW);
+
+  // Heat curve (main row)
+  const heatTop = 14, heatH = 74;
+  const grad = ctx.createLinearGradient(0, heatTop, 0, heatTop + heatH);
+  grad.addColorStop(0, 'rgba(225,29,72,0.55)');
+  grad.addColorStop(1, 'rgba(225,29,72,0.04)');
+  ctx.beginPath();
+  hm.series.forEach((b, i) => {
+    const px = x(b.t), py = heatTop + heatH - b.heat * heatH;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.lineTo(x(duration), heatTop + heatH); ctx.lineTo(x(0), heatTop + heatH); ctx.closePath();
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.fillStyle = '#A1A1AA'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('HEAT', 4, heatTop + heatH / 2 + 3);
+
+  // Signal rows
+  const rows = [];
+  if (hm.hasChat) rows.push(['CHAT', 'chat', '#fb7185']);
+  rows.push(['LOUD', 'loud', '#f59e0b']);
+  rows.push(['SPEECH', 'speech', '#0d9488']);
+  let ry = heatTop + heatH + 10;
+  const rowH = 13, rowGap = 7;
+  for (const [label, key, color] of rows) {
+    ctx.fillStyle = '#A1A1AA'; ctx.font = 'bold 9px sans-serif';
+    ctx.fillText(label, 4, ry + rowH - 3);
+    ctx.fillStyle = color;
+    for (const b of hm.series) {
+      const bh = Math.max(0, b[key]) * rowH;
+      if (bh > 0.5) ctx.fillRect(x(b.t), ry + rowH - bh, bw * 0.85, bh);
+    }
+    ry += rowH + rowGap;
+  }
+
+  // Time axis
+  ctx.fillStyle = '#8E8E99'; ctx.font = '9px sans-serif';
+  for (let i = 0; i <= 4; i++) {
+    const t = (duration / 4) * i;
+    ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
+    ctx.fillText(fmtClock(t), x(t), H - 2);
+  }
+
+  // Peak markers
+  for (const p of hm.peaks || []) {
+    const px = x(p.t), py = heatTop + heatH - p.heat * heatH;
+    ctx.beginPath(); ctx.arc(px, Math.max(10, py - 2), 9, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#e11d48'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(String(p.rank), px, Math.max(10, py - 2) + 3.5);
+  }
+  canvas.onclick = (ev) => heatSeek(ev);
+}
+
+function heatSeek(ev) {
+  const hm = currentHeatMap;
+  if (!hm) return;
+  const canvas = document.getElementById('heat-canvas');
+  const rect = canvas.getBoundingClientRect();
+  const padL = 54, padR = 10;
+  const plotW = rect.width - padL - padR;
+  const duration = hm.duration || 1;
+  let t = ((ev.clientX - rect.left - padL) / plotW) * duration;
+  t = Math.max(0, Math.min(duration, t));
+  let peak = null;
+  for (const p of hm.peaks || []) if (!peak || Math.abs(p.t - t) < Math.abs(peak.t - t)) peak = p;
+  if (peak && Math.abs(peak.t - t) <= Math.max(20, duration * 0.03)) t = peak.t + hm.bucketSec / 2;
+  const note = document.getElementById('heat-note');
+  const idx = generatedClips.findIndex(c => t >= c.startTime && t <= c.endTime);
+  const peakLabel = peak && Math.abs(peak.t - t) < hm.bucketSec ? `Peak #${peak.rank} · ` : '';
+  if (idx >= 0) {
+    const clip = generatedClips[idx];
+    const cardEl = document.getElementById(`clip-card-${idx}`);
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      cardEl.classList.add('ring-2', 'ring-rose-500');
+      setTimeout(() => cardEl.classList.remove('ring-2', 'ring-rose-500'), 2200);
+    }
+    const vid = document.getElementById(`vid-${idx}`);
+    if (vid) { vid.currentTime = Math.max(clip.startTime + 0.1, Math.min(t, clip.endTime - 0.5)); vid.play().catch(() => {}); }
+    if (note) note.textContent = `${peakLabel}${fmtClock(t)} — playing inside Clip ${idx + 1} (heat ${clip.heatScore ?? '—'}).`;
+  } else if (note) {
+    note.textContent = `${peakLabel}${fmtClock(t)} — no clip was picked here. The graph shows it anyway, so you can see what the picker skipped.`;
+  }
+}
+
+function toggleHeatSort() {
+  if (!sourceClips) return;
+  heatSortOn = !heatSortOn;
+  const btn = document.getElementById('heat-sort-btn');
+  if (btn) {
+    btn.textContent = heatSortOn ? '↕ Original order' : '🔥 Hottest first';
+    btn.classList.toggle('bg-rose-600', heatSortOn);
+    btn.classList.toggle('text-white', heatSortOn);
+  }
+  const arr = heatSortOn ? [...sourceClips].sort((a, b) => (b.heatScore ?? -1) - (a.heatScore ?? -1)) : sourceClips;
+  renderClips(arr, document.getElementById('clips-title').textContent);
+}
+
+let heatResizeTimer = null;
+window.addEventListener('resize', () => { clearTimeout(heatResizeTimer); heatResizeTimer = setTimeout(drawHeatMap, 200); });
+
+// ── Render Clips Grid ─────────────────────────────────────────────────────────
+function renderClips(clips, title, heatMap) {
+  generatedClips = clips;
+  if (heatMap !== undefined) { currentHeatMap = heatMap; sourceClips = clips; heatSortOn = false; const sb = document.getElementById('heat-sort-btn'); if (sb) { sb.textContent = '🔥 Hottest first'; sb.classList.remove('bg-rose-600', 'text-white'); } }
+  document.getElementById('clips-title').textContent = title || 'Transcript Highlights';
+  document.getElementById('clips-count').textContent = `${clips.length} Clips Ready`;
+  document.getElementById('clips-section').classList.remove('hidden');
+
+  const grid = document.getElementById('clips-grid');
+  grid.innerHTML = clips.map((clip, idx) => {
+    const videoSrc = clip.videoUrl || activeVideoUrl || '';
+    const timeHash = videoSrc ? `${videoSrc}#t=${clip.startTime},${clip.endTime}` : '';
+    const captionClass = { hormozi: '', mrbeast: ' mrbeast', neon: ' neon', clean: ' clean', twowords: ' twowords', whitecard: ' whitecard', podcast: ' podcast' }[clip.captionStyle || chosenStyle] || '';
+    const capText = clip.timedCaptions?.[0] ? renderCaptionCue(clip.timedCaptions[0]) : escapeHtml(clip.captionText || '');
+    const centers = (clip.previewCenters || []).map(x => Math.max(0, Math.min(100, Number(x) || 50)));
+    const contextPreview = false;
+    const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${timeHash}" loop playsinline preload="metadata"></video>`;
+
+    return `
+    <div id="clip-card-${idx}" class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4 flex flex-col hover:border-purple-500/50 transition">
+
+      <!-- Header -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-violet-500/10 text-violet-300 border border-violet-500/30 flex items-center gap-1">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-gold"></i>STORY MOMENT
+          </span>
+          <span class="text-xs font-mono text-zinc-400">${clip.duration}s Short</span>
+        </div>
+        <h3 class="text-sm font-bold text-zinc-50 line-clamp-1">${escapeHtml(clip.title)}</h3>
+        <p class="text-[11px] text-zinc-500 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
+        ${clip.chatSpike ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="messages-square" class="w-3.5 h-3.5"></i>CHAT SPIKE · ${clip.chatSpike.peakCount} msgs in 10s · ${clip.chatSpike.multiple}× normal</div>` : ''}
+        ${clip.heatScore != null ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold ${clip.heatScore >= 70 ? 'bg-rose-50 text-rose-700 border border-rose-200' : clip.heatScore >= 45 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-zinc-800 text-zinc-300 border border-zinc-800'}"><i data-lucide="flame" class="w-3.5 h-3.5"></i>HEAT ${clip.heatScore}</div>` : ''}
+      </div>
+
+      <!-- Viral Score (hook / pacing / engagement breakdown) -->
+      ${clip.viralScore != null ? `<div class="space-y-1.5 bg-brand-bg border border-brand-border rounded-xl p-3">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Viral Score</span>
+          <span class="text-sm font-bold ${clip.viralScore >= 70 ? 'text-green-700' : clip.viralScore >= 45 ? 'text-amber-600' : 'text-zinc-300'}">${clip.viralScore}/100</span>
+        </div>
+        ${[['Hook', clip.scoreBreakdown?.hook], ['Pacing', clip.scoreBreakdown?.pacing], ['Engagement', clip.scoreBreakdown?.engagement]].map(([label, v]) => v == null ? '' : `<div class="flex items-center gap-2 text-[10px] text-zinc-400"><span class="w-16">${label}</span><div class="flex-1 h-1.5 bg-zinc-700 rounded-full overflow-hidden"><div class="h-full bg-brand rounded-full" style="width:${v}%"></div></div><span class="w-6 text-right font-mono">${v}</span></div>`).join('')}
+      </div>` : ''}
+
+      <!-- 9:16 Video Preview (100% Vertical Full Screen Shorts Format) -->
+      <div class="w-full aspect-[9/16] bg-black rounded-2xl overflow-hidden relative border-2 border-brand-border phone-shadow">
+        ${videoMarkup}
+
+        <!-- Caption overlay — inside the frame, bottom-center -->
+        <div class="caption-overlay${contextPreview ? ' context-fit' : ''}">
+          <span id="caption-${idx}" class="caption-text${captionClass}">${capText}</span>
+        </div>
+
+        <!-- Controls Bar -->
+        <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 space-y-1.5 z-30">
+          <input id="scrub-${idx}" type="range" min="${clip.startTime}" max="${clip.endTime}" value="${clip.startTime}" step="0.5"
+                 oninput="seekTo(${idx}, this.value)" class="w-full h-1.5 bg-zinc-700 rounded-lg accent-purple-500 cursor-pointer">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+              <button onclick="togglePlay(${idx})" id="playbtn-${idx}" class="p-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white transition">
+                <i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>
+              </button>
+              <button onclick="toggleMute(${idx})" id="mutebtn-${idx}" class="p-1.5 rounded-lg bg-white/10 border border-white/25 hover:border-white/60 text-zinc-50 transition flex items-center gap-1 text-[11px] font-semibold">
+                <i data-lucide="volume-x" class="w-3.5 h-3.5 text-zinc-400"></i><span id="mutelabel-${idx}">Unmute</span>
+              </button>
+            </div>
+            <span id="timecode-${idx}" class="font-mono text-[10px] text-stone-300">${clip.startTime}s</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Export Button -->
+      <div class="space-y-2 pt-2 border-t border-brand-border">
+        ${clip.thumbnailUrl ? `<a href="${clip.thumbnailUrl}" download class="block"><img src="${clip.thumbnailUrl}" alt="AI thumbnail for this clip" class="w-full h-36 object-cover rounded-xl border border-brand-border"><span class="block text-center text-[10px] text-zinc-400 mt-1">AI thumbnail — click to download</span></a>` : ''}${clip.thumbWideUrl || clip.thumbSquareUrl ? `<div class="flex gap-1.5 justify-center mt-1.5">${clip.thumbWideUrl ? `<a href="${clip.thumbWideUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-zinc-400 hover:border-violet-600">Wide 16:9 thumb</a>` : ''}${clip.thumbSquareUrl ? `<a href="${clip.thumbSquareUrl}" download class="text-[10px] px-2 py-0.5 rounded-full border border-brand-border text-zinc-400 hover:border-violet-600">Square 1:1 thumb</a>` : ''}</div>` : ''}
+        <div class="space-y-2 rounded-xl border border-brand-border bg-brand-bg p-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Sticker</span>
+            <button onclick="clearSticker(${idx})" class="text-[10px] text-zinc-500 hover:text-rose-600 font-semibold">Clear</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5" id="stk-row-${idx}">
+            ${['💀','😂','💯','👀','❓','❗','🔥','😮','😱','🤯'].map(e => `<button onclick="pickSticker(${idx}, '${e}', this)" class="text-xl w-9 h-9 rounded-lg border border-brand-border bg-brand-card hover:border-rose-400 transition" title="Add this sticker">${e}</button>`).join('')}
+          </div>
+          <div class="flex gap-2">
+            <select onchange="setStickerPos(${idx}, this.value)" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
+              <option value="br">Bottom right</option><option value="tr">Top right</option><option value="tl">Top left</option><option value="bl">Bottom left</option><option value="tc">Top centre</option><option value="bc">Bottom centre</option>
+            </select>
+            <select onchange="setStickerWhen(${idx}, this.value)" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
+              <option value="full">Whole clip</option><option value="start">First 3 seconds</option>
+            </select>
+          </div>
+          <div class="flex items-center justify-between pt-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Music — copyright-free</span>
+          </div>
+          <select onchange="setMusic(${idx}, this.value)" class="w-full bg-brand-card border border-brand-border rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
+            <option value="">None — original audio only</option>
+            <option value="chill">Chill pad — generated in-app, no copyright</option>
+            <option value="upbeat">Upbeat pulse — generated in-app, no copyright</option>
+            <option value="cinematic">Cinematic pad — generated in-app, no copyright</option>
+          </select>
+          <div class="flex items-center justify-between pt-1">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Your reaction</span>
+            <span id="reac-state-${idx}" class="text-[10px] text-zinc-500">Not recorded</span>
+          </div>
+          <button onclick="openReactionRecorder(${idx})" class="w-full py-2 rounded-lg border border-brand-border bg-brand-card hover:border-rose-400 text-[11px] font-bold text-zinc-200 transition flex items-center justify-center gap-1.5">
+            <i data-lucide="video" class="w-3.5 h-3.5 text-rose-500"></i><span id="reac-btn-label-${idx}">Record your reaction</span>
+          </button>
+          <p class="text-[10px] text-zinc-500">Optional — sticker and reaction are burned into the export, like the editor in the reel you sent.</p>
+        </div>
+        <button onclick="exportClip(${idx})" id="expbtn-${idx}" class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-xs py-3 rounded-xl flex items-center justify-center space-x-1.5 active:scale-[.98] transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>Export 1080×1920 HD with Captions</span>
+        </button>
+        <button onclick="copyCaption(${idx})" class="w-full bg-brand-bg hover:bg-brand-cardH border border-brand-border text-zinc-300 text-[11px] font-semibold py-2 rounded-xl flex items-center justify-center space-x-1 transition">
+          <i data-lucide="copy" class="w-3 h-3 text-violet-300"></i><span>Copy Caption + Hashtags</span>
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+
+  lucide.createIcons();
+  drawHeatMap();
+
+  // Attach timeupdate listeners and sync real subtitles
+  clips.forEach((clip, idx) => {
+    const vid = document.getElementById(`vid-${idx}`);
+    const vidBg = document.getElementById(`vid-bg-${idx}`);
+    const capSpan = document.getElementById(`caption-${idx}`);
+    if (!vid) return;
+    vid.muted = true;
+    vid.currentTime = clip.startTime;
+    if (vidBg) { vidBg.currentTime = clip.startTime; }
+
+    vid.addEventListener('timeupdate', () => {
+      const scrub = document.getElementById(`scrub-${idx}`);
+      const tc    = document.getElementById(`timecode-${idx}`);
+      if (scrub) scrub.value = vid.currentTime;
+      if (tc)    tc.textContent = `${vid.currentTime.toFixed(1)}s`;
+      if (vidBg && Math.abs(vidBg.currentTime - vid.currentTime) > 0.3) {
+        vidBg.currentTime = vid.currentTime;
+      }
+
+      if (vid.currentTime >= clip.endTime) {
+        vid.currentTime = clip.startTime;
+        if (vidBg) vidBg.currentTime = clip.startTime;
+      }
+    });
+
+    // Per-frame caption sync (v3): 'timeupdate' only fires ~4 times a second,
+    // which made preview captions visibly trail the speaker's lips even with
+    // correct timings. Poll on animation frames while the clip is playing.
+    const syncCaptionFrame = () => {
+      if (capSpan && clip.timedCaptions && clip.timedCaptions.length && !vid.paused && !vid.ended) {
+        const offset = vid.currentTime - clip.startTime;
+        const currentCue = clip.timedCaptions.find(c => offset >= c.start && offset <= c.end);
+        const html = currentCue && currentCue.text ? renderCaptionCue(currentCue) : '';
+        if (capSpan.innerHTML !== html) capSpan.innerHTML = html;
+      }
+      requestAnimationFrame(syncCaptionFrame);
+    };
+    requestAnimationFrame(syncCaptionFrame);
+  });
+}
+
+// ── Video Controls ────────────────────────────────────────────────────────────
+function togglePlay(idx) {
+  const vid = document.getElementById(`vid-${idx}`);
+  const vidBg = document.getElementById(`vid-bg-${idx}`);
+  const btn = document.getElementById(`playbtn-${idx}`);
+  if (!vid) return;
+  if (vid.paused) {
+    vid.play();
+    if (vidBg) vidBg.play().catch(()=>{});
+    btn.innerHTML = `<i data-lucide="pause" class="w-3.5 h-3.5 fill-white"></i>`;
+  } else {
+    vid.pause();
+    if (vidBg) vidBg.pause();
+    btn.innerHTML = `<i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>`;
+  }
+  lucide.createIcons();
+}
+
+function toggleMute(idx) {
+  const vid   = document.getElementById(`vid-${idx}`);
+  const label = document.getElementById(`mutelabel-${idx}`);
+  const btn   = document.getElementById(`mutebtn-${idx}`);
+  if (!vid) return;
+  vid.muted = !vid.muted;
+  if (vid.muted) {
+    label.textContent = 'Unmute';
+    btn.className = 'p-1.5 rounded-lg bg-white/10 border border-white/25 text-zinc-50 transition flex items-center gap-1 text-[11px] font-semibold';
+    btn.querySelector('i').setAttribute('data-lucide', 'volume-x');
+  } else {
+    label.textContent = 'Mute';
+    btn.className = 'p-1.5 rounded-lg bg-green-500/20 border border-green-500/50 text-green-700 transition flex items-center gap-1 text-[11px] font-bold';
+    btn.querySelector('i').setAttribute('data-lucide', 'volume-2');
+  }
+  lucide.createIcons();
+}
+
+function seekTo(idx, val) {
+  const vid = document.getElementById(`vid-${idx}`);
+  if (vid) vid.currentTime = parseFloat(val);
+}
+
+// ── Export Single Clip ────────────────────────────────────────────────────────
+// ── Clip extras: sticker + reaction (per-card, optional) ─────────────────────
+const clipExtras = {};
+
+function pickSticker(idx, emoji, btn) {
+  if (!clipExtras[idx]) clipExtras[idx] = {};
+  clipExtras[idx].sticker = emoji;
+  if (!clipExtras[idx].stickerPos) clipExtras[idx].stickerPos = 'br';
+  if (!clipExtras[idx].stickerWhen) clipExtras[idx].stickerWhen = 'full';
+  const row = document.getElementById(`stk-row-${idx}`);
+  if (row) row.querySelectorAll('button').forEach(b => b.classList.remove('ring-2', 'ring-rose-500', 'border-rose-400'));
+  if (btn) btn.classList.add('ring-2', 'ring-rose-500', 'border-rose-400');
+}
+function setStickerPos(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].stickerPos = v; }
+function setStickerWhen(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].stickerWhen = v; }
+function setMusic(idx, v) { if (!clipExtras[idx]) clipExtras[idx] = {}; clipExtras[idx].music = v || null; }
+function clearSticker(idx) {
+  if (clipExtras[idx]) delete clipExtras[idx].sticker;
+  const row = document.getElementById(`stk-row-${idx}`);
+  if (row) row.querySelectorAll('button').forEach(b => b.classList.remove('ring-2', 'ring-rose-500', 'border-rose-400'));
+}
+// Render the emoji with the browser's own colour emoji font — the exported
+// sticker then looks exactly like the picker, on Windows, Mac or Android.
+function emojiToPng(emoji) {
+  const c = document.createElement('canvas');
+  c.width = 240; c.height = 240;
+  const g = c.getContext('2d');
+  g.font = '200px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(emoji, 120, 128);
+  return c.toDataURL('image/png');
+}
+function buildStickerPayload(idx) {
+  const ex = clipExtras[idx];
+  if (!ex || !ex.sticker) return null;
+  try { return { image: emojiToPng(ex.sticker), position: ex.stickerPos || 'br', when: ex.stickerWhen || 'full' }; }
+  catch { return null; }
+}
+
+// ── Reaction recorder ────────────────────────────────────────────────────────
+let reacIdx = null, reacStream = null, reacRecorder = null, reacChunks = [], reacRecording = false, reacUseTake = false;
+
+async function openReactionRecorder(idx) {
+  const clip = generatedClips[idx];
+  if (!clip || !clip.videoUrl) { alert('Record a reaction after processing a linked video.'); return; }
+  reacIdx = idx;
+  document.getElementById('reaction-modal').classList.remove('hidden');
+  const stage = document.getElementById('reac-stage');
+  stage.src = clip.videoUrl;
+  stage.currentTime = clip.startTime;
+  stage.ontimeupdate = () => {
+    const c = generatedClips[reacIdx];
+    if (c && stage.currentTime >= c.endTime) { stage.pause(); if (reacRecording) stopReactionTake(true); }
+  };
+  const msg = document.getElementById('reac-msg');
+  msg.textContent = 'Starting your camera…';
+  try {
+    reacStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    document.getElementById('reac-cam').srcObject = reacStream;
+    msg.textContent = 'Camera on. Press Start — the clip plays and recording begins together.';
+  } catch (e) {
+    msg.textContent = 'Camera/mic permission was blocked. Allow it from the browser address bar, then reopen this.';
+  }
+}
+
+function startReactionTake() {
+  const msg = document.getElementById('reac-msg');
+  if (!reacStream) { msg.textContent = 'No camera yet — allow camera/mic permission first.'; return; }
+  const clip = generatedClips[reacIdx];
+  if (!clip) return;
+  reacChunks = [];
+  try { reacRecorder = new MediaRecorder(reacStream); }
+  catch { msg.textContent = 'This browser cannot record (MediaRecorder missing) — Chrome works best.'; return; }
+  reacRecorder.ondataavailable = (e) => { if (e.data && e.data.size) reacChunks.push(e.data); };
+  reacRecorder.onstop = uploadReactionTake;
+  const stage = document.getElementById('reac-stage');
+  stage.currentTime = clip.startTime;
+  stage.play().catch(() => {});
+  reacRecorder.start(250);
+  reacRecording = true;
+  reacUseTake = false;
+  document.getElementById('reac-start-btn').classList.add('hidden');
+  document.getElementById('reac-stop-btn').classList.remove('hidden');
+  const dot = document.getElementById('reac-rec-dot');
+  dot.classList.remove('hidden'); dot.classList.add('flex');
+  msg.textContent = 'Recording… react! It stops by itself when the clip ends.';
+}
+
+function stopReactionTake(use) {
+  reacUseTake = !!use;
+  if (reacRecorder && reacRecording) { reacRecording = false; reacRecorder.stop(); }
+  document.getElementById('reac-stage').pause();
+  document.getElementById('reac-start-btn').classList.remove('hidden');
+  document.getElementById('reac-stop-btn').classList.add('hidden');
+  const dot = document.getElementById('reac-rec-dot');
+  dot.classList.add('hidden'); dot.classList.remove('flex');
+}
+
+async function uploadReactionTake() {
+  if (!reacUseTake || reacIdx == null) return;
+  const msg = document.getElementById('reac-msg');
+  const type = (reacRecorder && reacRecorder.mimeType) || 'video/webm';
+  const blob = new Blob(reacChunks, { type });
+  if (!blob.size) { msg.textContent = 'That take was empty — try recording again.'; return; }
+  msg.textContent = 'Uploading your reaction…';
+  try {
+    const res = await fetch('/api/reaction-upload', { method: 'POST', headers: { 'Content-Type': type }, body: blob });
+    const data = await res.json();
+    if (!data.id) throw new Error(data.error || 'upload failed');
+    if (!clipExtras[reacIdx]) clipExtras[reacIdx] = {};
+    clipExtras[reacIdx].reactionId = data.id;
+    const st = document.getElementById(`reac-state-${reacIdx}`);
+    if (st) st.textContent = 'Recorded ✓ — added to the export';
+    const lb = document.getElementById(`reac-btn-label-${reacIdx}`);
+    if (lb) lb.textContent = 'Re-record reaction';
+    msg.textContent = 'Saved ✓ — your reaction will be composited into this clip when you export it.';
+  } catch (e) {
+    msg.textContent = 'Upload failed: ' + e.message;
+  }
+}
+
+function closeReactionRecorder() {
+  if (reacRecording) stopReactionTake(false);
+  const stage = document.getElementById('reac-stage');
+  stage.pause();
+  stage.removeAttribute('src');
+  if (reacStream) { reacStream.getTracks().forEach(t => t.stop()); reacStream = null; }
+  document.getElementById('reaction-modal').classList.add('hidden');
+}
+
+async function exportClip(idx) {
+  const clip = generatedClips[idx];
+  if (!clip) return;
+
+  if (!clip.videoUrl) {
+    // Local upload — just trigger a local download of the blob
+    const a = document.createElement('a');
+    a.href = activeVideoUrl;
+    a.download = `clip-${idx+1}.mp4`;
+    a.click();
+    return;
+  }
+
+  showExportModal(`Exporting Clip ${idx+1}…`, 'Burning captions · 1080×1920 HD');
+
+  try {
+    const res = await fetch('/api/export-high-res', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        startTime: clip.startTime,
+        duration:  clip.duration,
+        videoUrl:  clip.videoUrl,
+        captionText: clip.captionText,
+        captionStyle: clip.captionStyle || chosenStyle,
+        hookTitle: chosenTemplate === 'minimal' ? '' : (clip.title || ''),
+        removeSilence: !!document.getElementById('opt-silence')?.checked,
+        template: document.getElementById('opt-template')?.value || 'full',
+        timedCaptions: clip.timedCaptions || [],
+        sticker: buildStickerPayload(idx),
+        reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null,
+        framingStyle: clip.framingStyle || 'face',
+        music: (clipExtras[idx] && clipExtras[idx].music) || null
+      })
+    });
+    const data = await res.json();
+    hideExportModal();
+
+    if (data.error) { alert('Export error: ' + data.error); return; }
+
+    if (data.reactionApplied) {
+      const s = document.getElementById('drive-status');
+      if (s && !data.driveFile?.url) s.textContent = 'Reaction added to your export ✓';
+    }
+    if (data.musicApplied) {
+      const s = document.getElementById('drive-status');
+      if (s && !data.driveFile?.url) s.textContent = 'Copyright-free music added to your export ✓';
+    }
+    const a = document.createElement('a');
+    a.href = data.downloadUrl;
+    a.download = data.filename;
+    a.click();
+    if (data.driveFile?.url) {
+      const status = document.getElementById('drive-status');
+      if (status) status.innerHTML = `Saved clip to Google Drive · <a class="underline" target="_blank" rel="noopener" href="${escapeAttribute(data.driveFile.url)}">Open</a>`;
+    } else if (data.driveError) {
+      const status = document.getElementById('drive-status');
+      if (status) status.textContent = `Drive sync failed: ${data.driveError}`;
+    }
+  } catch (err) {
+    hideExportModal();
+    alert('Export failed: ' + err.message);
+  }
+}
+
+// ── Batch Export ──────────────────────────────────────────────────────────────
+async function batchExport() {
+  if (!generatedClips.length) return;
+  showExportModal('Exporting All Clips…', 'Processing each clip and bundling into a ZIP…');
+  let done = 0;
+  for (const clip of generatedClips) {
+    if (!clip.videoUrl) continue;
+    await exportClip(generatedClips.indexOf(clip));
+    done++;
+    document.getElementById('export-modal-bar').style.width = `${Math.round(done/generatedClips.length*100)}%`;
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  hideExportModal();
+}
+
+function copyCaption(idx) {
+  const clip = generatedClips[idx];
+  if (!clip) return;
+  const text = `${clip.captionText}\n\n${clip.title}\n\n#shorts #reels`;
+  navigator.clipboard.writeText(text).then(() => alert('Caption copied.'));
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function escapeAttribute(value) { return escapeHtml(value); }
+function renderCaptionCue(cue) {
+  const words = String(cue?.text || '').split(/\s+/).filter(Boolean);
+  const active = Math.max(0, Math.min(words.length - 1, Number(cue?.activeIndex) || 0));
+  return words.map((word, index) => `<span class="caption-word${index === active ? ' active' : ''}">${escapeHtml(word)}</span>`).join(' ');
+}
+
+async function refreshDriveStatus() {
+  const label = document.getElementById('drive-status');
+  if (!label) return;
+  try {
+    const response = await fetch('/api/drive/status');
+    const data = await response.json();
+    label.textContent = data.connected ? 'Google Drive connected · clips sync to your Drive' : 'Google Drive is not connected';
+  } catch { label.textContent = 'Google Drive status unavailable'; }
+}
+refreshDriveStatus();
+
+// ── Progress UI ───────────────────────────────────────────────────────────────
+function showProgress() {
+  document.getElementById('progress-card').classList.remove('hidden');
+  document.getElementById('clips-section').classList.add('hidden');
+  document.getElementById('error-card').classList.add('hidden');
+  startWaitFun();
+}
+function hideProgress() {
+  document.getElementById('progress-card').classList.add('hidden');
+  stopWaitFun();
+}
+
+// ── While you wait: pro tips + Hook Judge ────────────────────────────────────
+// Processing takes a while; instead of a dead spinner the wait teaches the
+// user what makes clips work (tips from current Reels research) and lets
+// them play Hook Judge — pick the stronger opening line, learn why.
+const WAIT_TIPS = [
+  'The first 3 seconds decide the clip — that is why your hook title sits at the top.',
+  'Most people watch Reels on mute. Your captions ARE the audio.',
+  'Clips that open on the claim, not the context, hold viewers longer.',
+  'One clear idea per clip beats three points squeezed into one.',
+  'Exports are normalised to −14 LUFS — the loudness Reels expect.',
+  'Specifics stop scrolls: numbers, names and stakes beat vague promises.',
+  'Two-word captions are the fastest-reading style on Reels right now.',
+  'A payoff before the end — punchline, reversal, takeaway — earns the share.',
+];
+const HOOK_PAIRS = [
+  { a: 'My money journey', b: 'I lost ₹40,000 in a single day', win: 1, why: 'Specific numbers and real stakes stop the scroll. Vague titles get skipped.' },
+  { a: 'Some useful gym tips', b: 'Nobody at the gym tells you this', win: 1, why: 'A curiosity gap — the viewer has to stay to close it.' },
+  { a: 'Interview advice for freshers', b: 'Stop saying this in interviews', win: 1, why: 'A direct “stop” creates tension the clip then resolves.' },
+  { a: 'A great speech moment', b: 'He said one line — the whole room went silent', win: 1, why: 'Story and tension beat a plain label every time.' },
+  { a: 'How to grow your channel', b: '3 mistakes killing your channel', win: 1, why: 'A number plus a cost — viewers feel the loss and stay.' },
+  { a: 'My morning routine', b: 'I woke up at 4 AM for 30 days', win: 1, why: 'A specific challenge is a promise. A routine is not.' },
+  { a: 'Coaching tips that help', b: 'The lie every coach tells you', win: 1, why: 'A contrarian claim makes people argue — and watch.' },
+  { a: 'Watch till the end 😱', b: 'The last 5 seconds change everything', win: 1, why: 'Both tease the ending, but the specific one feels earned, not bait.' },
+];
+let waitTipTimer = null, hookTimer = null, hookRound = 0, hookScore = 0, hookLocked = false, hookDisplayWin = 1;
+function startWaitFun() {
+  stopWaitFun();
+  let tipIdx = Math.floor(Math.random() * WAIT_TIPS.length);
+  const tipEl = document.getElementById('wait-tip');
+  if (tipEl) {
+    tipEl.textContent = '💡 ' + WAIT_TIPS[tipIdx];
+    waitTipTimer = setInterval(() => {
+      tipIdx = (tipIdx + 1) % WAIT_TIPS.length;
+      tipEl.textContent = '💡 ' + WAIT_TIPS[tipIdx];
+    }, 6000);
+  }
+  hookRound = 0; hookScore = 0; hookLocked = false;
+  renderHookPair();
+}
+function stopWaitFun() {
+  if (waitTipTimer) { clearInterval(waitTipTimer); waitTipTimer = null; }
+  if (hookTimer) { clearTimeout(hookTimer); hookTimer = null; }
+}
+function renderHookPair() {
+  const pair = HOOK_PAIRS[hookRound % HOOK_PAIRS.length];
+  const a = document.getElementById('hook-a'), b = document.getElementById('hook-b');
+  const v = document.getElementById('hook-verdict'), s = document.getElementById('hook-score');
+  if (!a || !b) return;
+  // Randomise which side the stronger hook appears on, so the game stays a game.
+  hookDisplayWin = Math.random() < 0.5 ? 0 : 1;
+  const winnerText = pair.win === 0 ? pair.a : pair.b;
+  const loserText = pair.win === 0 ? pair.b : pair.a;
+  a.textContent = '“' + (hookDisplayWin === 0 ? winnerText : loserText) + '”';
+  b.textContent = '“' + (hookDisplayWin === 0 ? loserText : winnerText) + '”';
+  [a, b].forEach(btn => { btn.disabled = false; btn.className = 'text-left text-xs font-semibold text-zinc-100 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 hover:border-violet-600 transition'; });
+  if (v) v.textContent = '';
+  if (s) s.textContent = hookRound ? `Hook sense: ${hookScore}/${hookRound}` : '';
+  hookLocked = false;
+}
+function pickHook(choice) {
+  if (hookLocked) return;
+  hookLocked = true;
+  const pair = HOOK_PAIRS[hookRound % HOOK_PAIRS.length];
+  const a = document.getElementById('hook-a'), b = document.getElementById('hook-b');
+  const v = document.getElementById('hook-verdict'), s = document.getElementById('hook-score');
+  const right = choice === hookDisplayWin;
+  if (right) hookScore++;
+  const winBtn = hookDisplayWin === 0 ? a : b, loseBtn = hookDisplayWin === 0 ? b : a;
+  if (winBtn) winBtn.className = 'text-left text-xs font-semibold text-violet-200 bg-violet-500/10 border-2 border-violet-600 rounded-xl px-3 py-2.5 transition';
+  if (loseBtn) loseBtn.className = 'text-left text-xs font-semibold text-zinc-500 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5 transition opacity-60';
+  if (a) a.disabled = true;
+  if (b) b.disabled = true;
+  hookRound++;
+  if (v) v.innerHTML = (right ? '✅ <b>Sharp eye.</b> ' : '❌ <b>Not quite.</b> ') + pair.why;
+  if (s) s.textContent = `Hook sense: ${hookScore}/${hookRound}`;
+  hookTimer = setTimeout(renderHookPair, 3200);
+}
+function setProgress(pct) {
+  document.getElementById('prog-bar').style.width = `${pct}%`;
+  document.getElementById('prog-pct').textContent = `${Math.round(pct)}%`;
+}
+function setProgressText(title, desc) {
+  document.getElementById('prog-title').textContent = title;
+  document.getElementById('prog-desc').textContent = desc;
+}
+function showError(msg) {
+  const el = document.getElementById('error-card');
+  el.textContent = '⚠️ ' + msg;
+  el.classList.remove('hidden');
+}
+
+// ── Export Modal ──────────────────────────────────────────────────────────────
+function showExportModal(title, desc) {
+  document.getElementById('export-modal-title').textContent = title;
+  document.getElementById('export-modal-desc').textContent = desc;
+  document.getElementById('export-modal-bar').style.width = '0%';
+  document.getElementById('export-modal').classList.remove('hidden');
+  // Animate bar
+  let p = 0;
+  const id = setInterval(() => {
+    p = Math.min(p + 3, 90);
+    document.getElementById('export-modal-bar').style.width = `${p}%`;
+    if (p >= 90) clearInterval(id);
+  }, 300);
+}
+function hideExportModal() {
+  document.getElementById('export-modal-bar').style.width = '100%';
+  setTimeout(() => document.getElementById('export-modal').classList.add('hidden'), 400);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LIVE STREAM PAGE
+// ═══════════════════════════════════════════════════════════════════════════
+let liveSession = null;
+let livePollTimer = null;
+let liveSse = null;
+
+// fmtClock already defined
+function showLiveError(msg) {
+  const el = document.getElementById('live-error');
+  el.textContent = msg; el.classList.remove('hidden');
+}
+function hideLiveError() { document.getElementById('live-error').classList.add('hidden'); }
+
+// ── Automatic clipping: one link, smart defaults, zero choices ─────────────
+function setAutoStatus(text, tone) {
+  const el = document.getElementById('auto-status');
+  if (!el) return;
+  if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.textContent = text;
+  el.className = 'ml-auto px-2.5 py-1 rounded-full text-[11px] font-semibold ' + (tone === 'wait'
+    ? 'bg-amber-500/15 text-amber-300'
+    : 'bg-emerald-500/15 text-emerald-300');
+  el.classList.remove('hidden');
+}
+function syncAutoStatus() {
+  if (liveSession && liveSession.autoMode && liveSession.status === 'recording') {
+    setAutoStatus('● Automatic clipping is ON — clips appear below by themselves', 'on');
+  }
+}
+async function startAutoClip() {
+  hideLiveError();
+  const url = document.getElementById('auto-url').value.trim();
+  if (!url) { showLiveError('Paste a stream link in the Automatic clipping box first.'); return; }
+  if (liveSession && liveSession.status === 'recording') { showLiveError('A recording is already running — stop it first, then start automatic clipping.'); return; }
+  setAutoStatus('Starting…', 'on');
+  try {
+    const res = await fetch('/api/live/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url, autoMode: true, captionLang: 'hinglish', captionStyle: 'hormozi',
+        clipSeconds: 45, clipsPerHour: 6, minGapMin: 2, sensitivity: 60,
+        bufferMin: 20, decideMode: 'both', mustClipMin: 30, triggerWords: 'clip it, clip that',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      if (/not live/i.test(data.error || '')) {
+        // Not live yet: hand it to Auto-Watch so recording starts by itself.
+        const w = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+        const wd = await w.json();
+        if (!w.ok || wd.error) { setAutoStatus('', ''); showLiveError(wd.error || data.error); return; }
+        setAutoStatus('Not live yet — watching. Recording starts by itself the moment it goes live.', 'wait');
+        loadWatch();
+        return;
+      }
+      setAutoStatus('', '');
+      showLiveError(data.error || 'Could not start automatic clipping.');
+      return;
+    }
+    liveSession = data.session;
+    document.getElementById('live-panel').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.add('flex');
+    setLivePill(true);
+    syncAutoStatus();
+    connectLiveSse();
+    clearInterval(livePollTimer);
+    livePollTimer = setInterval(pollLive, 5000);
+    pollLive();
+  } catch (err) { setAutoStatus('', ''); showLiveError('Network error: ' + err.message); }
+}
+
+async function startLive() {
+  hideLiveError();
+  const url = document.getElementById('live-url').value.trim();
+  if (!url || !/^https:\/\//i.test(url)) { showLiveError('Paste a public HTTPS live link from YouTube, Twitch, or Kick.'); return; }
+  const btn = document.getElementById('live-start-btn');
+  btn.disabled = true; btn.innerHTML = 'Starting…';
+  try {
+    const res = await fetch('/api/live/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url,
+        frameLayout: document.getElementById('live-frame-layout') ? document.getElementById('live-frame-layout').value : 'split',
+        captionLayout: document.getElementById('live-caption-layout') ? document.getElementById('live-caption-layout').value : 'bottom',
+        captionLang: document.getElementById('live-lang').value,
+        captionStyle: document.getElementById('live-style').value,
+        sensitivity: Number(document.getElementById('live-sensitivity').value),
+        clipSeconds: Number(document.getElementById('live-clip-seconds').value),
+        clipsPerHour: Number(document.getElementById('live-per-hour').value),
+        minGapMin: Number(document.getElementById('live-min-gap').value),
+        bufferMin: Number(document.getElementById('live-buffer').value),
+        decideMode: document.getElementById('live-decidemode').value,
+        mustClipMin: Number(document.getElementById('live-mustclip').value),
+        triggerWords: document.getElementById('live-triggers').value,
+        transcribePeaks: document.getElementById('live-transcribe-peaks').checked
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not start live clipping.'); return; }
+    liveSession = data.session;
+    document.getElementById('live-panel').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.add('flex');
+    setLivePill(true);
+    connectLiveSse();
+    clearInterval(livePollTimer);
+    livePollTimer = setInterval(pollLive, 5000);
+    pollLive();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  finally { btn.disabled = false; btn.innerHTML = '<i data-lucide="play" class="w-4 h-4"></i>Start Live Clipping'; lucide.createIcons(); }
+}
+
+async function stopLive() {
+  if (!liveSession) return;
+  try {
+    const res = await fetch('/api/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id }) });
+    const data = await res.json();
+    if (data.session) liveSession = data.session;
+  } catch { /* keep local state */ }
+  setLivePill(false);
+  setAutoStatus('', '');
+  clearInterval(livePollTimer);
+  document.getElementById('live-stop-btn').classList.add('hidden');
+}
+
+function setLivePill(recording) {
+  const pill = document.getElementById('live-pill');
+  pill.className = `ml-auto px-3 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${recording ? 'bg-red-50 text-red-600 border-red-200' : 'bg-zinc-800 text-zinc-400 border-zinc-800'}`;
+  pill.innerHTML = recording ? '<span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>RECORDING (real buffer)' : 'Standby';
+}
+
+function connectLiveSse() {
+  if (liveSse) liveSse.close();
+  liveSse = new EventSource('/api/live/stream-events');
+  liveSse.addEventListener('peak_detected', () => pollLive());
+  liveSse.addEventListener('clip_ready', () => pollLive());
+  liveSse.addEventListener('clip_status', () => pollLive());
+  liveSse.addEventListener('live_status', e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (liveSession && d.sessionId === liveSession.id && d.loudness) renderLoudness([d.loudness], true);
+    } catch { /* polling fallback covers it */ }
+  });
+  liveSse.addEventListener('live_error', e => {
+    try { const d = JSON.parse(e.data); if (liveSession && d.sessionId === liveSession.id) showLiveError(d.error || 'Live recording error.'); } catch { /* ignore */ }
+  });
+}
+
+function updateLivePreview(s) {
+  const box = document.getElementById('live-preview');
+  const empty = document.getElementById('live-preview-empty');
+  if (!box) return;
+  let src = '';
+  if (s.status === 'recording' || s.status === 'ended') {
+    if (s.streamId && /youtube\.com|youtu\.be/.test(s.url || '')) src = `https://www.youtube.com/embed/${s.streamId}?rel=0`;
+    else {
+      const tw = /^https?:\/\/(?:www\.)?twitch\.tv\/([A-Za-z0-9_]+)/.exec(s.url || '');
+      if (tw) src = `https://player.twitch.tv/?channel=${tw[1]}&parent=${location.hostname}&muted=true`;
+      else {
+        const kk = /^https?:\/\/(?:www\.)?kick\.com\/([A-Za-z0-9_]+)/.exec(s.url || '');
+        if (kk) src = `https://player.kick.com/${kk[1]}`;
+      }
+    }
+  }
+  if (src) {
+    if (box.dataset.src !== src) {
+      box.dataset.src = src;
+      box.innerHTML = `<iframe src="${src}" class="w-full h-full" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen title="Live stream preview"></iframe>`;
+    }
+    if (empty) empty.classList.add('hidden');
+  } else if (empty) {
+    empty.classList.remove('hidden');
+  }
+}
+
+async function pollLive() {
+  if (!liveSession) return;
+  try {
+    const res = await fetch(`/api/live/status?sessionId=${encodeURIComponent(liveSession.id)}`);
+    const data = await res.json();
+    if (!data.session) return;
+    liveSession = data.session;
+    syncAutoStatus();
+    document.getElementById('live-title').textContent = liveSession.title || liveSession.url;
+    updateLivePreview(liveSession);
+    document.getElementById('live-elapsed').textContent = fmtClock(liveSession.elapsedSeconds);
+    if (liveSession.lastLoudness) {
+      document.getElementById('live-loudness').textContent = `${liveSession.lastLoudness.rmsDb} dB RMS · ${liveSession.lastLoudness.peakDb} dB peak @ ${fmtClock(liveSession.lastLoudness.at)}`;
+    }
+    renderLoudness(liveSession.loudnessHistory || [], false);
+    renderLiveInsight(liveSession);
+    loadRequests();
+    loadWatch();
+    renderLivePeaks(liveSession.peaks || []);
+    renderLiveClips(liveSession.clips || []);
+    if (liveSession.status !== 'recording') { setLivePill(false); clearInterval(livePollTimer); if (liveSession.error) showLiveError(liveSession.error); }
+  } catch { /* transient; next poll retries */ }
+}
+
+function renderLoudness(history, appendOne) {
+  const box = document.getElementById('live-loudness-bars');
+  // Prefer the per-second levels (PeakCut-style strip); fall back to segments.
+  const levels = (liveSession && Array.isArray(liveSession.levels) && liveSession.levels.length) ? liveSession.levels : null;
+  const items = levels ? levels.slice(-60).map(db => ({ rmsDb: db, segment: '' })) : history.slice(-40);
+  if (!items.length) return;
+  box.innerHTML = items.map(h => {
+    const pct = Math.max(4, Math.min(100, ((Number(h.rmsDb) + 60) / 60) * 100));
+    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${pct > 75 ? '#E5323F' : '#8B5CF6'}"></div>`;
+  }).join('');
+}
+
+function renderLiveInsight(s) {
+  const tBox = document.getElementById('live-transcript');
+  if (tBox) {
+    const lines = s.transcriptTail || [];
+    tBox.innerHTML = lines.length
+      ? lines.map(t => `<p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(t)}</p>`).join('')
+      : '<p class="text-xs text-zinc-500">Speech from the stream will appear here as each 30s segment is transcribed…</p>';
+  }
+  const vBox = document.getElementById('live-verdicts');
+  if (vBox) {
+    const verdicts = (s.verdicts || []).slice().reverse();
+    vBox.innerHTML = verdicts.length
+      ? verdicts.map(v => `<p class="text-[11px] text-zinc-400"><span class="font-mono text-zinc-500">@ ${fmtClock(v.t)}</span> ${escapeHtml(v.result)}</p>`).join('')
+      : '<p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>';
+  }
+  const chip = document.getElementById('live-chat-chip');
+  if (chip) {
+    chip.textContent = s.chatOn ? `${s.chatTotal || 0} msgs · live` : (s.chatTotal ? `${s.chatTotal} msgs` : 'Twitch only');
+  }
+  const tr = document.getElementById('live-transcribed');
+  if (tr) tr.textContent = s.transcribedUpTo ? fmtClock(s.transcribedUpTo) : '—';
+}
+
+function renderLivePeaks(peaks) {
+  const feed = document.getElementById('live-feed');
+  if (!peaks.length) { feed.innerHTML = '<p class="text-xs text-zinc-500 text-center pt-6">Peaks will appear here when a segment is much louder than the recent baseline.</p>'; return; }
+  feed.innerHTML = peaks.map(m => `
+    <div class="bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-500/20 text-red-700">${m.score ? `PEAK · score ${m.score}` : 'SPIKE'}</span>
+        <span class="text-xs font-mono text-zinc-400">@ ${fmtClock(m.at)} · ${escapeHtml(m.status)}</span>
+      </div>
+      <p class="text-[11px] text-zinc-400">${escapeHtml(m.reason)}</p>
+      ${m.status === 'detected' ? `<button onclick="makePeakClip('${m.id}')" class="w-full bg-brand-card hover:bg-purple-600/20 text-violet-300 text-[11px] font-bold py-1.5 rounded-lg border border-purple-500/30 transition">Make clip from this peak</button>` : ''}
+    </div>`).join('');
+}
+
+function clipCardHtml(c) {
+  const drive = c.driveFile?.url ? `<a class="underline text-violet-300" target="_blank" rel="noopener" href="${escapeAttribute(c.driveFile.url)}">Open in Google Drive</a>` : (c.driveError ? `<span class="text-zinc-500">Drive sync failed: ${escapeHtml(c.driveError)}</span>` : '');
+  const body = c.status === 'ready'
+    ? `<a href="${escapeAttribute(c.downloadUrl)}" download class="w-full bg-brand hover:bg-brand-press text-brand-ink font-bold text-[11px] py-2 rounded-lg flex items-center justify-center gap-1.5">Download 1080×1920 clip</a><div class="flex gap-1.5"><button onclick="shareClip('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button><button onclick="goToPage('studio');scheduleFor('${(c.downloadUrl || '').split('/').pop()}')" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Schedule</button></div>${drive ? `<div class="text-[11px]">${drive}</div>` : ''}`
+    : c.status === 'failed'
+    ? `<p class="text-[11px] text-red-700">${escapeHtml(c.error || 'Clip failed.')}</p>`
+    : `<p class="text-[11px] text-zinc-400">Processing — transcribing and exporting…</p>`;
+  return `<div class="bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
+    <div class="flex items-center justify-between">
+      <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-violet-300">LIVE CLIP${c.score ? ` · score ${c.score}` : ''}</span>
+      <span class="text-xs font-mono text-zinc-400">@ ${fmtClock(c.startSec)} · ${c.duration}s · ${escapeHtml(c.status)}</span>
+    </div>
+    <p class="text-[11px] text-zinc-400">${escapeHtml(c.reason || '')}</p>${body}</div>`;
+}
+
+function renderLiveClips(clips) {
+  const list = document.getElementById('live-clips-list');
+  if (!list) return;
+  list.innerHTML = clips.length ? clips.map(clipCardHtml).join('') : '<p class="text-xs text-zinc-500 text-center pt-6">Auto-clips and manual clips will appear here with real download links.</p>';
+}
+
+const escReq = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function loadWatch() {
+  try {
+    const res = await fetch('/api/live/watch');
+    const data = await res.json();
+    if (!data.success) return;
+    const box = document.getElementById('watch-list');
+    if (!box) return;
+    if (!data.watchlist.length) { box.innerHTML = '<p class="text-xs text-zinc-500">No channels being watched yet.</p>'; return; }
+    box.innerHTML = data.watchlist.map(w => `
+      <div class="flex flex-wrap items-center gap-3 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
+        <span class="text-xs font-mono text-zinc-200 truncate max-w-md">${escReq(w.url)}</span>
+        ${w.state === 'recording'
+          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-600 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>Recording now</span>'
+          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">Waiting for them to go live</span>'}
+        <button onclick="removeWatchChannel('${w.id}')" class="ml-auto text-slate-300 hover:text-red-500 transition" title="Stop watching"><i data-lucide="x" class="w-4 h-4 pointer-events-none"></i></button>
+      </div>`).join('');
+    lucide.createIcons();
+  } catch { /* keep last state */ }
+}
+
+async function addWatchChannel() {
+  const url = document.getElementById('watch-url').value.trim();
+  if (!url) { showLiveError('Paste a channel link to watch.'); return; }
+  try {
+    const res = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    const data = await res.json();
+    if (!res.ok || data.error) { showLiveError(data.error || 'Could not add that channel.'); return; }
+    document.getElementById('watch-url').value = '';
+    loadWatch();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+}
+
+// ── Creators ───────────────────────────────────────────────────────────────
+let creatorsCache = [];
+async function loadCreators() {
+  try {
+    const res = await fetch('/api/live/creators');
+    const data = await res.json();
+    if (!data.success) return;
+    creatorsCache = data.creators;
+    renderCreators();
+  } catch { /* keep last state */ }
+}
+function creatorSettingOptions(sel, pairs) {
+  return pairs.map(([v, label]) => `<option value="${v}" ${String(sel) === String(v) ? 'selected' : ''}>${label}</option>`).join('');
+}
+function renderCreators() {
+  const box = document.getElementById('creator-list');
+  if (!box) return;
+  if (!creatorsCache.length) { box.innerHTML = '<p class="text-xs text-zinc-500">No creators saved yet.</p>'; return; }
+  const selCls = 'bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-600 w-full';
+  box.innerHTML = creatorsCache.map(c => {
+    const s = c.settings || {};
+    const initial = (c.name || 'C').trim().charAt(0).toUpperCase();
+    return `
+    <div class="bg-brand-bg border border-brand-border rounded-xl p-3.5 space-y-2.5">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span class="w-8 h-8 rounded-full bg-violet-600/25 text-violet-200 flex items-center justify-center text-sm font-bold shrink-0">${escReq(initial)}</span>
+        <span class="text-sm font-semibold text-zinc-50">${escReq(c.name)}</span>
+        ${c.activeSessionId
+          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500/15 text-red-400 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>Recording</span>'
+          : c.live
+            ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400">● Live now</span>'
+            : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">Offline</span>'}
+        <span class="ml-auto flex items-center gap-1.5">
+          <button onclick="recordCreatorNow('${c.id}')" ${(!c.live || c.activeSessionId) ? 'disabled' : ''} class="bg-red-600 hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-[11px] px-3 py-1.5 rounded-lg transition">Record now</button>
+          <button onclick="toggleCreatorSettings('${c.id}')" class="bg-brand-card hover:bg-zinc-900 text-zinc-200 font-semibold text-[11px] px-3 py-1.5 rounded-lg border border-brand-border transition">Settings</button>
+          <button onclick="deleteCreator('${c.id}')" class="text-zinc-500 hover:text-red-500 transition px-1" title="Delete creator"><i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i></button>
+        </span>
+      </div>
+      <div class="space-y-1.5">
+        ${c.channels.map(ch => `
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${ch.platform === 'Twitch' ? 'bg-purple-500/15 text-purple-300' : ch.platform === 'Kick' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/15 text-red-300'}">${ch.platform}</span>
+            <span class="font-mono text-zinc-300 truncate max-w-sm">${escReq(ch.url.replace(/^https?:\/\/(www\.)?/, ''))}</span>
+            ${ch.live === true ? '<span class="text-[10px] font-semibold text-emerald-400">● LIVE</span>' : ''}
+            <label class="flex items-center gap-1 text-zinc-400 ml-1"><input type="radio" name="rf-${c.id}" ${c.recordFrom === ch.url ? 'checked' : ''} onchange="setRecordFrom('${c.id}', '${escReq(ch.url)}')" class="accent-violet-600">Record from</label>
+            <button onclick="removeCreatorChannel('${c.id}', '${escReq(ch.url)}')" class="text-zinc-500 hover:text-red-500 transition" title="Remove channel"><i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i></button>
+          </div>`).join('')}
+        <div class="flex gap-2 pt-0.5">
+          <input id="ch-add-${c.id}" type="text" placeholder="Add another channel link (their Twitch / Kick / YouTube)…" class="flex-1 bg-transparent border-b border-zinc-800 focus:border-violet-600 px-0 py-1 text-xs text-zinc-100 font-mono focus:outline-none placeholder:font-sans">
+          <button onclick="addCreatorChannel('${c.id}')" class="text-violet-300 hover:text-violet-200 font-semibold text-[11px] shrink-0">+ Add</button>
+        </div>
+      </div>
+      <label class="flex items-center gap-2 text-xs text-zinc-300 pt-0.5">
+        <input type="checkbox" ${c.autoRecord ? 'checked' : ''} onchange="toggleAutoRecord('${c.id}', this.checked)" class="accent-violet-600">
+        <span><span class="font-semibold">Record automatically when they go live</span> <span class="text-zinc-500">— checked every minute, starts by itself with the settings below.</span></span>
+      </label>
+      <div id="cset-${c.id}" class="hidden border-t border-brand-border pt-3 mt-1">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Name</span><input id="cs-name-${c.id}" type="text" value="${escReq(c.name)}" class="${selCls}"></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Caption language</span><select id="cs-lang-${c.id}" class="${selCls}">${creatorSettingOptions(s.captionLang, [['hinglish', 'Roman Hinglish'], ['english', 'English']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Caption style</span><select id="cs-style-${c.id}" class="${selCls}">${creatorSettingOptions(s.captionStyle, [['hormozi', 'Hormozi Pop'], ['mrbeast', 'MrBeast'], ['neon', 'Cyber Neon'], ['clean', 'Clean Pill'], ['twowords', 'Two Words Pop'], ['whitecard', 'White Card'], ['podcast', 'Podcast Bold']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Clip length</span><select id="cs-clipsec-${c.id}" class="${selCls}">${creatorSettingOptions(s.clipSeconds, [[30, '30 seconds'], [45, '45 seconds'], [60, '60 seconds']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Clips per hour</span><select id="cs-perhour-${c.id}" class="${selCls}">${creatorSettingOptions(s.clipsPerHour, [[2, '2'], [4, '4'], [6, '6'], [10, '10'], [20, '20']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Min gap</span><select id="cs-mingap-${c.id}" class="${selCls}">${creatorSettingOptions(s.minGapMin, [[0, 'No gap'], [1, '1 min'], [2, '2 min'], [5, '5 min']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Peak sensitivity</span><select id="cs-sens-${c.id}" class="${selCls}">${creatorSettingOptions(s.sensitivity, [[40, '40 — loud streams'], [50, '50'], [60, '60 — normal'], [70, '70'], [80, '80 — quiet streams']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Judges</span><select id="cs-judges-${c.id}" class="${selCls}">${creatorSettingOptions(s.decideMode, [['both', 'Both must agree'], ['either', 'Either — words 90+ alone']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Must-clip</span><select id="cs-must-${c.id}" class="${selCls}">${creatorSettingOptions(s.mustClipMin, [[0, 'Off'], [15, 'No clip for 15 min'], [30, 'No clip for 30 min'], [60, 'No clip for 1 hour'], [120, 'No clip for 2 hours']])}</select></label>
+          <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Buffer kept</span><select id="cs-buffer-${c.id}" class="${selCls}">${creatorSettingOptions(s.bufferMin, [[10, '10 minutes'], [20, '20 minutes'], [30, '30 minutes'], [60, '1 hour']])}</select></label>
+          <label class="block col-span-2"><span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">Trigger phrases (instant clip, no AI check)</span><input id="cs-triggers-${c.id}" type="text" value="${escReq(s.triggerWords || '')}" class="${selCls}"></label>
+        </div>
+        <button onclick="saveCreatorSettings('${c.id}')" class="mt-3 bg-violet-600 hover:bg-violet-500 text-white font-semibold text-[11px] px-4 py-2 rounded-lg transition">Save settings</button>
+      </div>
+    </div>`;
+  }).join('');
+  lucide.createIcons();
+}
+async function creatorPost(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok || data.error) { showLiveError(data.error || 'Creator update failed.'); return null; }
+  return data;
+}
+async function addCreator() {
+  const url = document.getElementById('creator-url').value.trim();
+  const name = document.getElementById('creator-name').value.trim();
+  if (!url) { showLiveError('Paste a channel link to add a creator.'); return; }
+  const data = await creatorPost('/api/live/creators', { url, name });
+  if (!data) return;
+  document.getElementById('creator-url').value = '';
+  document.getElementById('creator-name').value = '';
+  loadCreators();
+}
+async function addCreatorChannel(id) {
+  const input = document.getElementById(`ch-add-${id}`);
+  const url = input.value.trim();
+  if (!url) { showLiveError('Paste the channel link first.'); return; }
+  if (await creatorPost('/api/live/creators/channel', { id, url })) loadCreators();
+}
+async function removeCreatorChannel(id, url) {
+  if (await creatorPost('/api/live/creators/channel/remove', { id, url })) loadCreators();
+}
+async function setRecordFrom(id, url) {
+  if (await creatorPost('/api/live/creators/update', { id, recordFrom: url })) loadCreators();
+}
+async function toggleAutoRecord(id, checked) {
+  if (await creatorPost('/api/live/creators/update', { id, autoRecord: checked })) loadCreators();
+}
+function toggleCreatorSettings(id) {
+  document.getElementById(`cset-${id}`)?.classList.toggle('hidden');
+}
+async function saveCreatorSettings(id) {
+  const v = suffix => document.getElementById(`cs-${suffix}-${id}`)?.value;
+  const data = await creatorPost('/api/live/creators/update', {
+    id, name: v('name'),
+    settings: {
+      captionLang: v('lang'), captionStyle: v('style'), clipSeconds: Number(v('clipsec')),
+      clipsPerHour: Number(v('perhour')), minGapMin: Number(v('mingap')), sensitivity: Number(v('sens')),
+      decideMode: v('judges'), mustClipMin: Number(v('must')), bufferMin: Number(v('buffer')),
+      triggerWords: v('triggers'),
+    },
+  });
+  if (data) loadCreators();
+}
+async function recordCreatorNow(id) {
   hideLiveError();
   const data = await creatorPost('/api/live/creators/record', { id });
   if (!data) return;
