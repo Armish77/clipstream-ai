@@ -297,6 +297,24 @@
       </div>
     </div>
 
+    <!-- Automatic clipping: one link, no choices -->
+    <div class="bg-brand-card border border-violet-600/40 rounded-2xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span class="p-2 rounded-xl bg-violet-500/10 text-violet-300 border border-teal-600/20"><i data-lucide="wand-2" class="w-4 h-4"></i></span>
+        <h3 class="text-sm font-semibold text-zinc-50">Automatic clipping</h3>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/15 text-violet-300">NO SETTINGS NEEDED</span>
+        <span id="auto-status" class="hidden ml-auto px-2.5 py-1 rounded-full text-[11px] font-semibold"></span>
+      </div>
+      <p class="text-xs text-zinc-400 leading-relaxed">Paste a stream link and press one button — recording, peak-finding and clipping all happen by themselves with smart defaults, and clips land in <span class="text-zinc-200 font-medium">Live Clips</span> below as the stream runs. You don't choose moments or settings. If the stream hasn't started yet, it waits and begins recording on its own the moment it goes live.</p>
+      <div class="flex items-center gap-2 bg-brand-bg border border-brand-border rounded-xl p-1.5">
+        <i data-lucide="link-2" class="w-4 h-4 text-zinc-500 ml-2 shrink-0"></i>
+        <input id="auto-url" type="text" onkeydown="if(event.key==='Enter')startAutoClip()" placeholder="Paste a YouTube / Twitch / Kick live or channel link…" class="flex-1 min-w-0 bg-transparent px-1 py-2 text-sm text-zinc-50 font-mono placeholder:text-zinc-500 focus:outline-none">
+        <button onclick="startAutoClip()" class="bg-violet-600 hover:bg-violet-500 text-white font-semibold text-sm px-5 py-2.5 rounded-lg transition flex items-center justify-center gap-2 shrink-0">
+          <i data-lucide="sparkles" class="w-4 h-4"></i>Start automatic clipping
+        </button>
+      </div>
+    </div>
+
     <div class="flex flex-wrap items-end gap-x-7 gap-y-3 px-1">
       <label class="block"><span class="block text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 mb-1">Caption language</span>
         <select id="live-lang" class="bg-transparent border-b border-zinc-800 focus:border-violet-600 rounded-none px-0 py-1.5 text-sm text-zinc-100 focus:outline-none cursor-pointer">
@@ -1711,6 +1729,65 @@ function showLiveError(msg) {
 }
 function hideLiveError() { document.getElementById('live-error').classList.add('hidden'); }
 
+// ── Automatic clipping: one link, smart defaults, zero choices ─────────────
+function setAutoStatus(text, tone) {
+  const el = document.getElementById('auto-status');
+  if (!el) return;
+  if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.textContent = text;
+  el.className = 'ml-auto px-2.5 py-1 rounded-full text-[11px] font-semibold ' + (tone === 'wait'
+    ? 'bg-amber-500/15 text-amber-300'
+    : 'bg-emerald-500/15 text-emerald-300');
+  el.classList.remove('hidden');
+}
+function syncAutoStatus() {
+  if (liveSession && liveSession.autoMode && liveSession.status === 'recording') {
+    setAutoStatus('● Automatic clipping is ON — clips appear below by themselves', 'on');
+  }
+}
+async function startAutoClip() {
+  hideLiveError();
+  const url = document.getElementById('auto-url').value.trim();
+  if (!url) { showLiveError('Paste a stream link in the Automatic clipping box first.'); return; }
+  if (liveSession && liveSession.status === 'recording') { showLiveError('A recording is already running — stop it first, then start automatic clipping.'); return; }
+  setAutoStatus('Starting…', 'on');
+  try {
+    const res = await fetch('/api/live/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url, autoMode: true, captionLang: 'hinglish', captionStyle: 'hormozi',
+        clipSeconds: 45, clipsPerHour: 6, minGapMin: 2, sensitivity: 60,
+        bufferMin: 20, decideMode: 'both', mustClipMin: 30, triggerWords: 'clip it, clip that',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      if (/not live/i.test(data.error || '')) {
+        // Not live yet: hand it to Auto-Watch so recording starts by itself.
+        const w = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+        const wd = await w.json();
+        if (!w.ok || wd.error) { setAutoStatus('', ''); showLiveError(wd.error || data.error); return; }
+        setAutoStatus('Not live yet — watching. Recording starts by itself the moment it goes live.', 'wait');
+        loadWatch();
+        return;
+      }
+      setAutoStatus('', '');
+      showLiveError(data.error || 'Could not start automatic clipping.');
+      return;
+    }
+    liveSession = data.session;
+    document.getElementById('live-panel').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.remove('hidden');
+    document.getElementById('live-stop-btn').classList.add('flex');
+    setLivePill(true);
+    syncAutoStatus();
+    connectLiveSse();
+    clearInterval(livePollTimer);
+    livePollTimer = setInterval(pollLive, 5000);
+    pollLive();
+  } catch (err) { setAutoStatus('', ''); showLiveError('Network error: ' + err.message); }
+}
+
 async function startLive() {
   hideLiveError();
   const url = document.getElementById('live-url').value.trim();
@@ -1758,6 +1835,7 @@ async function stopLive() {
     if (data.session) liveSession = data.session;
   } catch { /* keep local state */ }
   setLivePill(false);
+  setAutoStatus('', '');
   clearInterval(livePollTimer);
   document.getElementById('live-stop-btn').classList.add('hidden');
 }
@@ -1819,6 +1897,7 @@ async function pollLive() {
     const data = await res.json();
     if (!data.session) return;
     liveSession = data.session;
+    syncAutoStatus();
     document.getElementById('live-title').textContent = liveSession.title || liveSession.url;
     updateLivePreview(liveSession);
     document.getElementById('live-elapsed').textContent = fmtClock(liveSession.elapsedSeconds);

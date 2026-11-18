@@ -291,7 +291,7 @@ export function createLiveManager(deps) {
     }
     return {
       id: s.id, url: s.url, title: s.title, status: s.status,
-      creatorId: s.creatorId || null, creatorName: s.creatorName || null,
+      creatorId: s.creatorId || null, creatorName: s.creatorName || null, autoMode: !!s.autoMode,
       startedAt: s.startedAt, endedAt: s.endedAt || null,
       captionLang: s.captionLang, captionStyle: s.captionStyle,
       sensitivity: s.sensitivity, clipSeconds: s.clipSeconds,
@@ -961,7 +961,7 @@ export function createLiveManager(deps) {
     const id = `${Date.now().toString(36)}${createHash('md5').update(url + Date.now()).digest('hex').slice(0, 6)}`;
     const s = {
       id, url, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,
-      creatorId: opts.creatorId || null, creatorName: opts.creatorName || null,
+      creatorId: opts.creatorId || null, creatorName: opts.creatorName || null, autoMode: !!opts.autoMode,
       captionLang: (opts.captionLang === 'english' || opts.captionLang === 'hinglish' || /^[a-z]{2,3}$/.test(String(opts.captionLang || ''))) ? String(opts.captionLang).toLowerCase() : 'hinglish',
       captionStyle: String(opts.captionStyle || 'hormozi').slice(0, 40),
       sensitivity: clamp(opts.sensitivity, 0, 100, 60),
@@ -1081,7 +1081,7 @@ export function createLiveManager(deps) {
         try {
           const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', w.url], 45000);
           if (/^true$/i.test(out.trim())) {
-            await start({ url: w.url, captionLang: 'hinglish', captionStyle: 'hormozi', sensitivity: 60, clipSeconds: 45, clipsPerHour: 4, minGapMin: 2 });
+            await start({ url: w.url, captionLang: 'hinglish', captionStyle: 'hormozi', sensitivity: 60, clipSeconds: 45, clipsPerHour: 4, minGapMin: 2, autoMode: true });
             w.lastState = 'recording';
           }
         } catch { /* not live yet, or yt-dlp could not tell — try again next minute */ }
@@ -1207,7 +1207,7 @@ export function createLiveManager(deps) {
     if (!candidates.length) throw new Error(`${c.name} has no channels yet — add one first.`);
     for (const url of candidates) {
       if (await channelIsLive(url)) {
-        return start({ url, ...c.settings, creatorId: c.id, creatorName: c.name });
+        return start({ url, ...c.settings, creatorId: c.id, creatorName: c.name, autoMode: true });
       }
     }
     throw new Error(`None of ${c.name}'s channels are live right now.`);
@@ -1227,7 +1227,7 @@ export function createLiveManager(deps) {
       if (already) continue;
       const liveUrl = candidates.find(u => channelState.get(u)?.live);
       if (liveUrl) {
-        try { await start({ url: liveUrl, ...c.settings, creatorId: c.id, creatorName: c.name }); }
+        try { await start({ url: liveUrl, ...c.settings, creatorId: c.id, creatorName: c.name, autoMode: true }); }
         catch { /* could not start (tools missing, resolve failed) — try again next minute */ }
       }
     }
