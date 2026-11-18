@@ -2458,12 +2458,17 @@ function updateLivePreview(s) {
 }
 
 async function pollLive() {
-  if (!liveSession) return;
   try {
-    const res = await fetch(`/api/live/status?sessionId=${encodeURIComponent(liveSession.id)}`);
+    const statusUrl = liveSession ? `/api/live/status?sessionId=${encodeURIComponent(liveSession.id)}` : '/api/live/status';
+    const res = await fetch(statusUrl);
     const data = await res.json();
-    if (!data.session) return;
-    liveSession = data.session;
+    if (data.session) {
+      liveSession = data.session;
+      setLivePill(liveSession.status === 'recording');
+    }
+    // Also load all clips across active & recent sessions
+    loadAllLiveClips();
+    if (!liveSession) return;
     syncAutoStatus();
     const titleEl = document.getElementById('live-title');
     if (titleEl && liveSession.title) titleEl.textContent = liveSession.title;
@@ -2561,6 +2566,17 @@ function clipCardHtml(c) {
       <span class="text-xs font-mono text-zinc-400">@ ${fmtClock(c.startSec)} · ${c.duration}s · ${escapeHtml(c.status)}</span>
     </div>
     <p class="text-[11px] text-zinc-400">${escapeHtml(c.reason || '')}</p>${body}</div>`;
+}
+
+
+async function loadAllLiveClips() {
+  try {
+    const res = await fetch('/api/live/clips');
+    const data = await res.json();
+    if (data.clips && data.clips.length) {
+      renderLiveClips(data.clips);
+    }
+  } catch {}
 }
 
 function renderLiveClips(clips) {
@@ -2872,7 +2888,14 @@ async function makePeakClip(peakId) {
 }
 
 async function manualLiveClip(seconds) {
-  if (!liveSession) { showLiveError('Start live clipping first.'); return; }
+  if (!liveSession) {
+    try {
+      const sRes = await fetch('/api/live/status');
+      const sData = await sRes.json();
+      if (sData.session) liveSession = sData.session;
+    } catch {}
+  }
+  if (!liveSession) { showLiveError('Start live clipping first or wait for recording to connect.'); return; }
   hideLiveError();
   const toast = document.getElementById('campaign-load-toast');
   if (toast) toast.innerHTML = `<div class="flex items-center gap-2"><span class="animate-spin">⏳</span><span>Creating ${seconds}s vertical clip from stream...</span></div>`;

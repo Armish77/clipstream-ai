@@ -455,7 +455,7 @@ export function createLiveManager(deps) {
       try {
         // Concatenate the covering segments, then trim to the exact window.
         const listFile = path.join(workDir, 'concat.txt');
-        fs.writeFileSync(listFile, chosen.map(seg => `file '${seg.filePath.replace(/'/g, "'\\''")}'`).join('\n'));
+        fs.writeFileSync(listFile, chosen.map(seg => `file '${path.resolve(seg.filePath).split('\\').join('/').replace(/'/g, "'\\''")}'`).join('\n'));
         const assembled = path.join(workDir, 'assembled.mp4');
         await execFileP('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', assembled], 300000);
         const relStart = startSec - segStartAt(s, chosen[0].index);
@@ -557,6 +557,22 @@ export function createLiveManager(deps) {
                    score: null, reason, status: 'detected', detectedAt: new Date().toISOString() };
     s.peaks.unshift(peak);
     broadcast('peak_detected', { sessionId: s.id, peak });
+    // If live transcription is unavailable or lagging, auto-cut the audio peak directly
+    if (s.asrWarned || !s.transcribePeaks) {
+      const durationSec = s.clipSeconds || 45;
+      const startSec = Math.max(0, atSec - 20);
+      const reason = `Audio Peak: ${why.join(' · ')}`;
+      s.lastClipMadeAt = atSec;
+      addVerdict(s, atSec, `Auto-cut: ${reason}`);
+      peak.status = 'clipping';
+      queueClip(s, { startSec, durationSec, score: 88, reason })
+        .then(clip => {
+          peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed';
+          peak.clipId = clip.id;
+          persist();
+        });
+      return;
+    }
     // The AI judges the stretch around the jump once its transcript is ready.
     // Chat spikes are mapped back from the live edge to buffer time first.
     const isChatOnly = why.every(w => w.startsWith('chat'));
@@ -676,12 +692,14 @@ export function createLiveManager(deps) {
   // ── Judging that is due (shared): a queued spike/"clip" check first, else
   // the scheduled check over the recent transcript.
   async function dispatchChecks(s) {
-    if (s.pendingAi && s.transcribedUpTo >= s.pendingAi.windowEnd) {
+    const segments = listSegments(s);
+    const streamClock = Math.max(s.transcribedUpTo || 0, s.levelsDb?.length || 0, s.audioLevelSec || 0, segments.length * 10);
+    if (s.pendingAi && streamClock >= s.pendingAi.windowEnd) {
       const pending = s.pendingAi; s.pendingAi = null;
       await aiCheck(s, pending);
-    } else if (s.transcribedUpTo - s.lastAiCheckAt >= AI_CHECK_EVERY_SECONDS && s.transcribedUpTo > AI_WINDOW_SECONDS / 2) {
-      s.lastAiCheckAt = s.transcribedUpTo;
-      await aiCheck(s, { windowStart: Math.max(0, s.transcribedUpTo - AI_WINDOW_SECONDS), windowEnd: s.transcribedUpTo, why: 'scheduled check' });
+    } else if (streamClock - s.lastAiCheckAt >= AI_CHECK_EVERY_SECONDS && streamClock > AI_WINDOW_SECONDS / 2) {
+      s.lastAiCheckAt = streamClock;
+      await aiCheck(s, { windowStart: Math.max(0, streamClock - AI_WINDOW_SECONDS), windowEnd: streamClock, why: 'scheduled check' });
     }
   }
 
@@ -1494,6 +1512,10 @@ export function createLiveManager(deps) {
   return {
     start, stop, manualClip, clipPeak, shutdown, addRequest, listRequests, setRequestPaid, dismissRequest, clipRequest, makeRecap, addWatch, removeWatch, listWatch,
     listCreators, addCreator, addCreatorChannel, removeCreatorChannel, updateCreator, removeCreator, recordCreator,
+    getActiveSession: () => {
+      const active = [...sessions.values()].find(x => x.status === 'recording');
+      return active ? publicSession(active) : null;
+    },
     getSession: id => { const s = sessions.get(id); return s ? publicSession(s) : null; },
     listSessions: () => [...sessions.values()].map(publicSession),
     listClips: sessionId => sessionId
