@@ -811,22 +811,60 @@ export function createLiveManager(deps) {
     }
   }
 
+  // yt-dlp -g answers with one URL per format: YouTube usually gives TWO —
+  // a video-only URL and an audio-only URL. Taking only one line (or mapping
+  // streams by fixed input positions) records the wrong thing or kills
+  // ffmpeg outright ("Failed to set value '0:v:0' for option 'map'" when the
+  // kept URL has no video). So: probe every resolved URL for the stream
+  // types it carries, feed ALL of them to ffmpeg as inputs, and let
+  // ffmpeg's own stream selection pick the best video + audio across them —
+  // the behaviour the pre-pipe engine relied on.
+  async function probeMediaInputs(urls) {
+    let hasVideo = false, hasAudio = false, probed = false;
+    for (const u of urls) {
+      try {
+        const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type',
+          '-of', 'default=noprint_wrappers=1:nokey=1', u], 45000);
+        const types = stdout.split(/\r?\n/).map(x => x.trim());
+        if (types.includes('video')) hasVideo = true;
+        if (types.includes('audio')) hasAudio = true;
+        probed = true;
+      } catch { /* unprobeable URL: stay optimistic, like the old engine */ }
+    }
+    if (!probed) return { hasVideo: true, hasAudio: true };
+    return { hasVideo, hasAudio };
+  }
+
+  async function resolveMediaInputs(url) {
+    const urls = (await runYtDlp(['-g', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
+    if (!urls.length) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
+    const kinds = await probeMediaInputs(urls);
+    if (!kinds.hasVideo) throw new Error('yt-dlp resolved that stream without a video track, so there is nothing to clip. Try the stream link again in a moment.');
+    return { urls, hasAudio: kinds.hasAudio };
+  }
+
   // ── Session lifecycle ──────────────────────────────────────────────────────
   // Spawn the ffmpeg ingest for a session. startNumber continues the segment
   // numbering when a recording is resumed after a restart.
-  function beginIngest(s, mediaUrl, startNumber) {
+  function beginIngest(s, mediaUrls, startNumber) {
     fs.mkdirSync(segmentDir(s), { recursive: true });
     if (s.audioStartSec == null) s.audioStartSec = startNumber > 0 ? segStartAt(s, startNumber) : 0;
     const segPattern = path.join(segmentDir(s), 'seg-%05d.ts');
     // Two outputs (PeakCut-style): the video buffer as stream-copy segments,
-    // and the audio again as raw 16 kHz mono on stdout — the pipe that
-    // drives per-second loudness and the ~7-second transcription steps.
-    // The audio maps are optional (?) so a video-only source still records;
-    // poll()'s watchdog then falls back to per-segment analysis.
-    const args = ['-y', '-i', mediaUrl, '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-f', 'segment',
-      '-segment_time', String(SEGMENT_SECONDS), '-segment_format', 'mpegts', '-reset_timestamps', '1'];
+    // and — when the source has audio — the audio again as raw 16 kHz mono
+    // on stdout, the pipe that drives per-second loudness and the
+    // ~7-second transcription steps. No -map anywhere: ffmpeg selects the
+    // best streams across all inputs itself (-vn keeps the pipe audio-only).
+    // With no audio track at all, poll()'s watchdog falls back to
+    // per-segment analysis.
+    const args = ['-y'];
+    for (const u of mediaUrls) args.push('-i', u);
+    args.push('-c', 'copy', '-f', 'segment',
+      '-segment_time', String(SEGMENT_SECONDS), '-segment_format', 'mpegts', '-reset_timestamps', '1');
     if (startNumber > 0) args.push('-segment_start_number', String(startNumber));
-    args.push(segPattern, '-map', '0:a:0?', '-vn', '-ac', '1', '-ar', String(AUDIO_SR), '-f', 's16le', 'pipe:1');
+    args.push(segPattern);
+    if (s.hasAudioPipe !== false) args.push('-vn', '-ac', '1', '-ar', String(AUDIO_SR), '-f', 's16le', 'pipe:1');
+    else s.audioDead = true;
     const proc = spawn('ffmpeg', args, { windowsHide: true });
     s.proc = proc;
     proc.stdout.on('data', d => feedAudio(s, d));
@@ -884,8 +922,9 @@ export function createLiveManager(deps) {
         s.error = 'Server restarted; the channel is live again but with a different stream, so the old session was not resumed.';
         persist(); return;
       }
-      const mediaUrl = (await runYtDlp(['-g', '--no-playlist', '--no-warnings', s.url], 90000)).split(/\r?\n/).filter(Boolean).at(-1);
-      if (!mediaUrl) {
+      let media;
+      try { media = await resolveMediaInputs(s.url); }
+      catch {
         s.error = 'Server restarted; could not re-resolve the stream to resume recording.';
         persist(); return;
       }
@@ -893,8 +932,9 @@ export function createLiveManager(deps) {
       existing.forEach(seg => s.processed.add(seg.name));
       const nextIndex = existing.length ? existing.at(-1).index + 1 : 0;
       s.status = 'recording'; s.error = null; s.endedAt = null;
+      s.hasAudioPipe = media.hasAudio;
       startChat(s);
-      beginIngest(s, mediaUrl, nextIndex);
+      beginIngest(s, media.urls, nextIndex);
       addVerdict(s, Math.round(segStartAt(s, nextIndex)), 'Recording resumed after a server restart');
       broadcast('live_status', { sessionId: s.id, status: 'recording', title: s.title });
       persist();
@@ -913,10 +953,9 @@ export function createLiveManager(deps) {
     if (/^false$/i.test(isLiveRaw.trim())) {
       throw new Error('That link is not a live stream right now (yt-dlp reports is_live=false). Paste a link to a stream that is currently live.');
     }
-    let mediaUrl;
-    try { mediaUrl = (await runYtDlp(['-g', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean).at(-1); }
-    catch (err) { throw new Error(`Could not resolve a playable stream URL: ${err.message.slice(-400)}`); }
-    if (!mediaUrl) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
+    let media;
+    try { media = await resolveMediaInputs(url); }
+    catch (err) { throw new Error(err.message.startsWith('yt-dlp') ? err.message : `Could not resolve a playable stream URL: ${err.message.slice(-400)}`); }
 
     const id = `${Date.now().toString(36)}${createHash('md5').update(url + Date.now()).digest('hex').slice(0, 6)}`;
     const s = {
@@ -943,10 +982,11 @@ export function createLiveManager(deps) {
       verdicts: [], spikes: 0, asrWarned: false,
       audioBuf: Buffer.alloc(0), audioTotalBytes: 0, audioBaseSamples: 0, audioLevelSec: 0, audioStartSec: 0,
       audioPipeSeen: false, audioDead: false, audioStepBusy: false, lagWarned: false,
+      hasAudioPipe: media.hasAudio,
     };
     sessions.set(id, s);
     startChat(s);
-    beginIngest(s, mediaUrl, 0);
+    beginIngest(s, media.urls, 0);
     persist();
     broadcast('live_status', { sessionId: id, status: 'recording', title: s.title });
     return publicSession(s);
