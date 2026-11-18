@@ -1721,6 +1721,24 @@ function showLiveError(msg) {
 }
 function hideLiveError() { document.getElementById('live-error').classList.add('hidden'); }
 
+function liveSettingsFromControls() {
+  return {
+    captionLang: document.getElementById('live-lang').value,
+    captionStyle: document.getElementById('live-style').value,
+    sensitivity: Number(document.getElementById('live-sensitivity').value),
+    clipSeconds: Number(document.getElementById('live-clip-seconds').value),
+    clipsPerHour: Number(document.getElementById('live-per-hour').value),
+    minGapMin: Number(document.getElementById('live-min-gap').value),
+    aiEveryMin: Number(document.getElementById('live-ai-every').value),
+    minClipScore: Number(document.getElementById('live-min-score').value),
+    decisionMode: document.getElementById('live-decide-mode').value,
+    mustClipMin: Number(document.getElementById('live-must-clip-min').value),
+    bufferMinutes: Number(document.getElementById('live-buffer-min').value),
+    triggerWords: document.getElementById('live-trigger-words').value,
+    transcribePeaks: document.getElementById('live-transcribe-peaks').checked,
+  };
+}
+
 async function startLive() {
   hideLiveError();
   const url = document.getElementById('live-url').value.trim();
@@ -1730,22 +1748,7 @@ async function startLive() {
   try {
     const res = await fetch('/api/live/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        url,
-        captionLang: document.getElementById('live-lang').value,
-        captionStyle: document.getElementById('live-style').value,
-        sensitivity: Number(document.getElementById('live-sensitivity').value),
-        clipSeconds: Number(document.getElementById('live-clip-seconds').value),
-        clipsPerHour: Number(document.getElementById('live-per-hour').value),
-        minGapMin: Number(document.getElementById('live-min-gap').value),
-        aiEveryMin: Number(document.getElementById('live-ai-every').value),
-        minClipScore: Number(document.getElementById('live-min-score').value),
-        decisionMode: document.getElementById('live-decide-mode').value,
-        mustClipMin: Number(document.getElementById('live-must-clip-min').value),
-        bufferMinutes: Number(document.getElementById('live-buffer-min').value),
-        triggerWords: document.getElementById('live-trigger-words').value,
-        transcribePeaks: document.getElementById('live-transcribe-peaks').checked
-      })
+      body: JSON.stringify({ url, ...liveSettingsFromControls() })
     });
     const data = await res.json();
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not start live clipping.'); return; }
@@ -1961,7 +1964,7 @@ async function addWatchChannel() {
   const url = document.getElementById('watch-url').value.trim();
   if (!url) { showLiveError('Paste a channel link to watch.'); return; }
   try {
-    const res = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    const res = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, options: liveSettingsFromControls() }) });
     const data = await res.json();
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not add that channel.'); return; }
     document.getElementById('watch-url').value = '';

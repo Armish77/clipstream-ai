@@ -2004,7 +2004,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/live/watch' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, watch: live.addWatch(payload.url) }); }
+      try { sendJson(res, 200, { success: true, watch: live.addWatch(payload.url, payload.options || {}) }); }
       catch (err) { sendJson(res, 422, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;

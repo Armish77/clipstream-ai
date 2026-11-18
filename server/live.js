@@ -885,10 +885,22 @@ export function createLiveManager(deps) {
       fs.writeFileSync(watchFile, JSON.stringify(watchlist, null, 2));
     } catch (err) { console.warn('Could not persist watchlist:', err.message); }
   }
-  function addWatch(rawUrl) {
+  function addWatch(rawUrl, options = {}) {
     const url = validateStreamUrl(normalizeLiveUrl(String(rawUrl || '').trim()));
     if (watchlist.some(w => w.url === url)) throw new Error('That channel is already on the watchlist.');
-    const w = { id: `watch-${Date.now().toString(36)}`, url, addedAt: new Date().toISOString(), lastState: 'waiting' };
+    const w = {
+      id: `watch-${Date.now().toString(36)}`, url, addedAt: new Date().toISOString(), lastState: 'waiting',
+      options: {
+        captionLang: options.captionLang === 'english' || options.captionLang === 'hinglish' ? options.captionLang : 'hinglish',
+        captionStyle: String(options.captionStyle || 'hormozi').slice(0, 40),
+        sensitivity: clamp(options.sensitivity, 0, 100, 60), clipSeconds: clamp(options.clipSeconds, 15, 90, 45),
+        clipsPerHour: clamp(options.clipsPerHour, 1, 60, 4), minGapMin: clamp(options.minGapMin, 0, 60, 2),
+        aiEveryMin: clamp(options.aiEveryMin, 1, 30, 3), minClipScore: clamp(options.minClipScore, 0, 100, 55),
+        decisionMode: options.decisionMode === 'either' ? 'either' : 'both',
+        mustClipMin: clamp(options.mustClipMin, 0, 240, 0), bufferMinutes: clamp(options.bufferMinutes, 5, 120, 10),
+        triggerWords: String(options.triggerWords || '').split(',').map(x => x.trim()).filter(x => x.length >= 3 && x.length <= 80).slice(0, 12).join(', '),
+      },
+    };
     watchlist.unshift(w); persistWatch();
     return w;
   }
@@ -917,7 +929,7 @@ export function createLiveManager(deps) {
         try {
           const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', w.url], 45000);
           if (/^true$/i.test(out.trim())) {
-            await start({ url: w.url, captionLang: 'hinglish', captionStyle: 'hormozi', sensitivity: 60, clipSeconds: 45, clipsPerHour: 4, minGapMin: 2 });
+            await start({ ...w.options, url: w.url });
             w.lastState = 'recording';
           }
         } catch { /* not live yet, or yt-dlp could not tell — try again next minute */ }
