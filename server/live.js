@@ -83,16 +83,35 @@ async function pythonBin() {
   throw new Error('Python is not available on this machine, so yt-dlp cannot run.');
 }
 
+// YouTube intermittently bot-walls yt-dlp ("Sign in to confirm you're not a
+// bot") — it can work at 14:26 and block at 15:41 from the same PC. The cure
+// yt-dlp itself names is borrowing the sign-in cookies of a browser the user
+// is logged into. So: run plain first; on a bot-wall error, retry with
+// --cookies-from-browser chrome, then edge, then firefox, and remember the
+// browser that worked for every later call. CLIPSTREAM_YT_COOKIES can force
+// one browser, or 'none' to disable borrowing.
+let ytCookieBrowser = process.env.CLIPSTREAM_YT_COOKIES || null;
+const YT_COOKIE_BROWSERS = ['chrome', 'edge', 'firefox'];
 async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
+  const withCookies = browser => (browser && browser !== 'none' ? ['--cookies-from-browser', browser, ...args] : args);
   try {
-    const { stdout } = await execFileP(bin, ['-m', 'yt_dlp', ...args], timeout, 16 * 1024 * 1024);
+    const { stdout } = await execFileP(bin, ['-m', 'yt_dlp', ...withCookies(ytCookieBrowser)], timeout, 16 * 1024 * 1024);
     return stdout.trim();
   } catch (err) {
     if (/No module named yt_dlp/i.test(err.message)) {
       throw new Error('yt-dlp is not installed for this Python. Install it (pip install yt-dlp) and restart the server.');
     }
-    throw err;
+    if (!/not a bot|Sign in to confirm/i.test(err.message) || ytCookieBrowser === 'none') throw err;
+    for (const browser of YT_COOKIE_BROWSERS) {
+      if (browser === ytCookieBrowser) continue;
+      try {
+        const { stdout } = await execFileP(bin, ['-m', 'yt_dlp', ...withCookies(browser)], timeout, 16 * 1024 * 1024);
+        ytCookieBrowser = browser;
+        return stdout.trim();
+      } catch { /* that browser has no usable sign-in — try the next one */ }
+    }
+    throw new Error('YouTube is asking for a sign-in check (its bot wall) and no browser sign-in could be borrowed. Open Chrome on this PC, make sure you are signed in to YouTube there, then try again.');
   }
 }
 

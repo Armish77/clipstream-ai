@@ -75,30 +75,42 @@ async function fetchTwitchChatOffsets(vodId, duration) {
   return offsets;
 }
 
-// YouTube live-chat replay via yt-dlp's live_chat subtitle track.
+// YouTube live-chat replay via yt-dlp's live_chat subtitle track. Retries
+// with borrowed browser cookies when YouTube's bot wall blocks the plain
+// attempt (same defence as live.js / index.js).
 function fetchYouTubeChatOffsets(videoUrl, workDir) {
   return new Promise((resolve) => {
     const prefix = path.join(workDir, 'livechat-fetch');
-    execFile('python', ['-m', 'yt_dlp', '--skip-download', '--no-warnings',
-      '--write-subs', '--sub-langs', 'live_chat', '--sub-format', 'json',
-      '-o', `${prefix}.%(ext)s`, videoUrl],
-      { timeout: 240000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err) => {
-        const file = `${prefix}.live_chat.json`;
-        if (err || !fs.existsSync(file)) return resolve(null);
-        try {
-          const offsets = [];
-          for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-            if (!line.trim()) continue;
-            try {
-              const action = JSON.parse(line)?.replayChatItemAction;
-              const ms = Number(action?.videoOffsetTimeMsec);
-              if (Number.isFinite(ms) && ms >= 0) offsets.push(ms / 1000);
-            } catch { /* one bad line never sinks the replay */ }
+    const file = `${prefix}.live_chat.json`;
+    const attempt = (cookieArgs, remaining) => {
+      execFile('python', ['-m', 'yt_dlp', ...cookieArgs, '--skip-download', '--no-warnings',
+        '--write-subs', '--sub-langs', 'live_chat', '--sub-format', 'json',
+        '-o', `${prefix}.%(ext)s`, videoUrl],
+        { timeout: 240000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+          if (err || !fs.existsSync(file)) {
+            // Only the bot wall earns a cookie retry — a video without a
+            // chat replay should fail once, fast.
+            if (remaining.length && /not a bot|Sign in to confirm/i.test(stderr || err?.message || '')) {
+              return attempt(['--cookies-from-browser', remaining[0]], remaining.slice(1));
+            }
+            return resolve(null);
           }
-          fs.rmSync(file, { force: true });
-          resolve(offsets.length ? offsets : null);
-        } catch { resolve(null); }
-      });
+          try {
+            const offsets = [];
+            for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+              if (!line.trim()) continue;
+              try {
+                const action = JSON.parse(line)?.replayChatItemAction;
+                const ms = Number(action?.videoOffsetTimeMsec);
+                if (Number.isFinite(ms) && ms >= 0) offsets.push(ms / 1000);
+              } catch { /* one bad line never sinks the replay */ }
+            }
+            fs.rmSync(file, { force: true });
+            resolve(offsets.length ? offsets : null);
+          } catch { resolve(null); }
+        });
+    };
+    attempt([], ['chrome', 'edge', 'firefox']);
   });
 }
 
