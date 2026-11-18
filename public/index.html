@@ -107,7 +107,7 @@
         </button>
         <button id="nav-clips" onclick="goToPage('clips')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
           <i data-lucide="folder-kanban" class="w-3.5 h-3.5 text-violet-400"></i>
-          <span>Clipping Projects</span>
+          <span>Campaigns &amp; Projects</span>
         </button>
         <button id="nav-studio" onclick="goToPage('studio')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
           <i data-lucide="wand-2" class="w-3.5 h-3.5"></i>
@@ -660,18 +660,125 @@
   </section>
 </main>
 
-<main id="page-clips" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
-  <div class="flex items-center justify-between">
-    <div>
-      <h2 class="text-xl font-bold text-zinc-50">My Clips</h2>
-      <p class="text-xs text-zinc-400">VOD highlights from this session plus every live clip the server has made.</p>
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- PAGE 3: CAMPAIGNS & CLIPPING PROJECTS (PEAKCUT-STYLE PAID BOUNTIES)         -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<main id="page-clips" class="hidden flex-1 max-w-7xl w-full mx-auto p-4 md:p-8 space-y-6">
+
+  <!-- Header Section -->
+  <div class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
+          <span>Campaigns &amp; Projects</span>
+          <span class="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">Pay Per View</span>
+        </h1>
+        <p class="text-xs sm:text-sm text-zinc-400 mt-1">
+          Clipping campaigns that pay per view. Join one, then clip it directly with ClipStream AI.
+        </p>
+      </div>
+
+      <!-- View Switcher: Campaigns vs My Exports -->
+      <div class="flex items-center gap-1.5 p-1 bg-black/60 border border-white/10 rounded-xl">
+        <button id="tab-btn-campaigns" onclick="switchClipsTab('campaigns')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition bg-brand text-white shadow-sm flex items-center gap-1.5">
+          <i data-lucide="flame" class="w-3.5 h-3.5 text-amber-400"></i>
+          <span>Campaigns (10)</span>
+        </button>
+        <button id="tab-btn-exports" onclick="switchClipsTab('exports')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition text-zinc-400 hover:text-white hover:bg-white/5 flex items-center gap-1.5">
+          <i data-lucide="folder-check" class="w-3.5 h-3.5 text-violet-400"></i>
+          <span>My Rendered Clips</span>
+        </button>
+      </div>
     </div>
-    <button onclick="renderMyClips()" class="px-4 py-2 rounded-xl bg-brand-card border border-brand-border hover:border-purple-500 text-xs font-bold text-zinc-200 flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh</button>
+
+    <!-- Info banner matching PeakCut -->
+    <div class="bg-gradient-to-r from-[#18121E] via-[#15121B] to-[#1F1418] border border-white/10 rounded-2xl p-4 text-xs text-zinc-300 flex items-start gap-3 shadow-lg">
+      <div class="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0 mt-0.5">
+        <i data-lucide="sparkles" class="w-4 h-4"></i>
+      </div>
+      <div class="space-y-1">
+        <div class="font-bold text-white text-xs sm:text-sm flex items-center gap-2">
+          <span>Active Clipping Bounties from Content Rewards, Reach &amp; ClippedIn</span>
+        </div>
+        <p class="text-zinc-400 text-[11px] sm:text-xs leading-relaxed">
+          100 campaigns available. You join and submit on their platform; ClipStream AI tracks faces, auto-crops 9:16 vertical, burns Hinglish/English subtitles, and exports 1080×1920 MP4s ready for upload. Tap <b>"+ Clip Creator"</b> on any card to load their live stream instantly.
+        </p>
+      </div>
+    </div>
+
+    <!-- Search & Filter Controls -->
+    <div id="campaigns-controls" class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
+      <!-- Search input -->
+      <div class="flex-1 flex items-center bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 focus-within:border-brand transition max-w-md">
+        <i data-lucide="search" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
+        <input id="campaign-search" type="text" oninput="filterCampaigns()" placeholder="Search campaigns, creators or brands…" class="bg-transparent text-xs sm:text-sm text-white focus:outline-none flex-1 placeholder:text-zinc-500">
+      </div>
+
+      <!-- Filters & Sort -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs">
+          <span class="text-zinc-400 text-[11px] font-semibold">Filter:</span>
+          <select id="campaign-filter-net" onchange="filterCampaigns()" class="bg-transparent text-xs text-white font-bold focus:outline-none cursor-pointer">
+            <option value="all">All Networks</option>
+            <option value="Reach">Reach</option>
+            <option value="ClippedIn">ClippedIn</option>
+            <option value="Placements">Placements</option>
+            <option value="Content Rewards">Content Rewards</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs">
+          <span class="text-zinc-400 text-[11px] font-semibold">Sort:</span>
+          <select id="campaign-sort" onchange="filterCampaigns()" class="bg-transparent text-xs text-white font-bold focus:outline-none cursor-pointer">
+            <option value="popular">Most popular</option>
+            <option value="payout">Highest payout</option>
+            <option value="pool">Largest prize pool</option>
+            <option value="budget">Most budget left</option>
+          </select>
+        </div>
+      </div>
+    </div>
   </div>
-  <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Live clips</h3>
-  <div id="my-live-clips" class="space-y-3"></div>
-  <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400 pt-4">VOD highlights (this session)</h3>
-  <div id="my-vod-clips" class="space-y-3"></div>
+
+  <!-- TAB 1: CAMPAIGNS GRID -->
+  <div id="tab-campaigns-view" class="space-y-6">
+    <div id="campaigns-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <!-- Generated dynamically by renderCampaigns() -->
+    </div>
+  </div>
+
+  <!-- TAB 2: MY RENDERED CLIPS & EXPORT LIBRARY -->
+  <div id="tab-exports-view" class="space-y-6 hidden">
+    <div class="flex items-center justify-between">
+      <div>
+        <h3 class="text-base font-bold text-white">Your Rendered Clips &amp; Highlights</h3>
+        <p class="text-xs text-zinc-400">All 1080×1920 vertical MP4s generated from live streams and VODs.</p>
+      </div>
+      <button onclick="renderMyClips()" class="px-3.5 py-1.5 rounded-xl bg-white/5 border border-white/10 hover:border-violet-500 text-xs font-bold text-zinc-200 flex items-center gap-1.5 transition">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>Refresh Library</span>
+      </button>
+    </div>
+
+    <!-- Live clips list -->
+    <div class="space-y-3">
+      <div class="flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Live Stream Clips</h4>
+      </div>
+      <div id="my-live-clips" class="space-y-3"></div>
+    </div>
+
+    <!-- VOD clips list -->
+    <div class="space-y-3 pt-4 border-t border-white/5">
+      <div class="flex items-center gap-2">
+        <i data-lucide="video" class="w-3.5 h-3.5 text-violet-400"></i>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">VOD Highlights (This Session)</h4>
+      </div>
+      <div id="my-vod-clips" class="space-y-3"></div>
+    </div>
+  </div>
+
 </main>
   </div>
 
@@ -914,7 +1021,7 @@ function goToPage(page) {
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
 
-  if (page === 'clips') renderMyClips();
+  if (page === 'clips') { renderCampaigns(); renderMyClips(); }
   if (page === 'studio') renderStudio();
   lucide.createIcons();
 }
@@ -2893,6 +3000,415 @@ async function addWorkspace() {
 async function activateWorkspace(id) {
   await fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'activate', id }) });
   refreshWorkspaces();
+}
+
+
+// ── PeakCut Campaigns Dataset & Logic ───────────────────────────────────────
+const CAMPAIGNS_DATA = [
+  {
+    id: 'tjr-50k',
+    title: 'TJR $50,000 Clipping Campaign',
+    bannerTitle: 'TJR',
+    bannerPrize: '$50,000',
+    rate: '$0.75 per 1K views',
+    rateNum: 0.75,
+    poolNum: 50000,
+    tag: 'New Campaign',
+    tagColor: 'bg-sky-500 text-white',
+    network: 'Reach',
+    networkBadge: 'bg-blue-600/20 text-blue-300 border-blue-500/30',
+    desc: "Get paid to clip TJR's trading and educational content. Active YouTube live streams & podcasts.",
+    creatorUrl: 'https://www.youtube.com/@TJRTrades',
+    link: 'https://www.youtube.com/@TJRTrades',
+    left: '$3.3K left of $50K',
+    budgetLeftNum: 3300,
+    budgetPct: 7,
+    platforms: 'Instagram · TikTok · YouTube',
+    avatar: '👨‍💼',
+    bgGradient: 'from-amber-600/30 via-slate-900 to-black',
+    accentColor: '#F59E0B'
+  },
+  {
+    id: 'gta6-tokyo-girl',
+    title: 'GTA 6 Clipping Campaign - Tokyo Girl',
+    bannerTitle: 'PASSIVE TOKYO GIRL',
+    bannerPrize: 'GTA 6 CLIPPING',
+    rate: '$0.70 per 1K views',
+    rateNum: 0.70,
+    poolNum: 2000,
+    tag: 'Passive',
+    tagColor: 'bg-purple-600 text-white',
+    network: 'Placements',
+    networkBadge: 'bg-purple-600/20 text-purple-300 border-purple-500/30',
+    desc: 'Create GTA 6 themed cinematic content using Tokyo Girl soundtrack by Passive. High virality potential.',
+    creatorUrl: 'https://www.youtube.com/@RockstarGames',
+    link: 'https://open.spotify.com/track/tokyogirl',
+    left: '$1.9K left of $2K',
+    budgetLeftNum: 1900,
+    budgetPct: 95,
+    platforms: 'Instagram · TikTok',
+    avatar: '🌆',
+    bgGradient: 'from-fuchsia-600/30 via-purple-950 to-black',
+    accentColor: '#D946EF'
+  },
+  {
+    id: 'jasontheween-9k',
+    title: '$9,000 Jason Pool Campaign',
+    bannerTitle: 'JASON THEWEEN',
+    bannerPrize: '$9,000',
+    rate: '$9K prize pool',
+    rateNum: 1.10,
+    poolNum: 9000,
+    tag: 'New Campaign',
+    tagColor: 'bg-sky-500 text-white',
+    network: 'Reach',
+    networkBadge: 'bg-blue-600/20 text-blue-300 border-blue-500/30',
+    desc: "Get paid to clip JasonTheWeen's Twitch streams, girl advice, and FaZe house moments.",
+    creatorUrl: 'https://www.twitch.tv/jasontheween',
+    link: 'https://www.twitch.tv/jasontheween',
+    left: '$9K left of $9K',
+    budgetLeftNum: 9000,
+    budgetPct: 100,
+    platforms: 'Instagram · TikTok · X · YouTube',
+    avatar: '🕶️',
+    bgGradient: 'from-blue-600/30 via-indigo-950 to-black',
+    accentColor: '#3B82F6'
+  },
+  {
+    id: 'faze-8500',
+    title: '$8,500 FaZe Tournament Clipping Campaign',
+    bannerTitle: '$100K FaZe',
+    bannerPrize: '$8,500',
+    rate: '$2 per 1K views',
+    rateNum: 2.00,
+    poolNum: 8500,
+    tag: 'Verified',
+    tagColor: 'bg-red-600 text-white',
+    network: 'ClippedIn',
+    networkBadge: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
+    desc: 'FaZe Flank Invitational (Call of Duty), live on Twitch. Clip the draft, clutch rounds, and banter.',
+    creatorUrl: 'https://www.twitch.tv/zooMaa',
+    link: 'https://www.twitch.tv/zooMaa',
+    left: '$8.3K left of $8.5K',
+    budgetLeftNum: 8300,
+    budgetPct: 97,
+    platforms: 'Instagram · TikTok · X · YouTube',
+    avatar: '🎮',
+    bgGradient: 'from-red-600/30 via-zinc-900 to-black',
+    accentColor: '#EF4444'
+  },
+  {
+    id: 'clix-gta-10k',
+    title: 'Clix GTA Marathon $10,000 Campaign',
+    bannerTitle: 'CLIX GTA MARATHON',
+    bannerPrize: '$10,000',
+    rate: '$1.00 per 1K views',
+    rateNum: 1.00,
+    poolNum: 10000,
+    tag: 'New Campaign',
+    tagColor: 'bg-sky-500 text-white',
+    network: 'Reach',
+    networkBadge: 'bg-blue-600/20 text-blue-300 border-blue-500/30',
+    desc: 'Clip Clix during the 24/7 GTA Marathon stream. High energy chases, rage, and hilarious RP.',
+    creatorUrl: 'https://www.twitch.tv/clix',
+    link: 'https://www.twitch.tv/clix',
+    left: '$4.2K left of $10K',
+    budgetLeftNum: 4200,
+    budgetPct: 42,
+    platforms: 'Instagram · TikTok · YouTube',
+    avatar: '⚡',
+    bgGradient: 'from-amber-600/30 via-orange-950 to-black',
+    accentColor: '#F59E0B'
+  },
+  {
+    id: 'lacy-10k',
+    title: 'Lacy $10,000 Prize Pool Campaign',
+    bannerTitle: 'LACY',
+    bannerPrize: '$10,000',
+    rate: '$10K prize pool',
+    rateNum: 0.90,
+    poolNum: 10000,
+    tag: 'New Campaign',
+    tagColor: 'bg-sky-500 text-white',
+    network: 'Reach',
+    networkBadge: 'bg-blue-600/20 text-blue-300 border-blue-500/30',
+    desc: "Clip Lacy's wild IRL stream stunts, FaZe member reactions, comedy moments, and workouts.",
+    creatorUrl: 'https://www.twitch.tv/lacy',
+    link: 'https://www.twitch.tv/lacy',
+    left: '$6.8K left of $10K',
+    budgetLeftNum: 6800,
+    budgetPct: 68,
+    platforms: 'Instagram · TikTok · YouTube',
+    avatar: '🔥',
+    bgGradient: 'from-violet-600/30 via-purple-950 to-black',
+    accentColor: '#8B5CF6'
+  },
+  {
+    id: 'tomo-1k',
+    title: 'Tomo $1,000 Clipping Campaign',
+    bannerTitle: 'TOMO',
+    bannerPrize: '$1,000',
+    rate: '$0.50 per 1K views',
+    rateNum: 0.50,
+    poolNum: 1000,
+    tag: 'New Campaign',
+    tagColor: 'bg-sky-500 text-white',
+    network: 'Content Rewards',
+    networkBadge: 'bg-emerald-600/20 text-emerald-300 border-emerald-500/30',
+    desc: "Clip Tomo's hilarious GTA RP cop chases, funny roleplay interactions and stream highlights.",
+    creatorUrl: 'https://www.twitch.tv/tomo',
+    link: 'https://www.twitch.tv/tomo',
+    left: '$450 left of $1K',
+    budgetLeftNum: 450,
+    budgetPct: 45,
+    platforms: 'Instagram · TikTok · YouTube',
+    avatar: '🚓',
+    bgGradient: 'from-emerald-600/30 via-teal-950 to-black',
+    accentColor: '#10B981'
+  },
+  {
+    id: 'xqc-15k',
+    title: 'xQc $15,000 Clipping Bounty',
+    bannerTitle: 'xQc',
+    bannerPrize: '$15,000',
+    rate: '$1.20 per 1K views',
+    rateNum: 1.20,
+    poolNum: 15000,
+    tag: 'Trending',
+    tagColor: 'bg-emerald-500 text-black font-black',
+    network: 'ClippedIn',
+    networkBadge: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
+    desc: "Clip xQc Kick and Twitch reaction takes, drama debates, and rage gaming moments.",
+    creatorUrl: 'https://kick.com/xqc',
+    link: 'https://kick.com/xqc',
+    left: '$11.2K left of $15K',
+    budgetLeftNum: 11200,
+    budgetPct: 74,
+    platforms: 'TikTok · YouTube Shorts · Instagram',
+    avatar: '👑',
+    bgGradient: 'from-yellow-600/30 via-zinc-900 to-black',
+    accentColor: '#EAB308'
+  },
+  {
+    id: 'kai-cenat-25k',
+    title: 'Kai Cenat $25,000 Mafiathon Highlights',
+    bannerTitle: 'KAI CENAT',
+    bannerPrize: '$25,000',
+    rate: '$1.50 per 1K views',
+    rateNum: 1.50,
+    poolNum: 25000,
+    tag: 'Hot',
+    tagColor: 'bg-rose-600 text-white font-black',
+    network: 'Reach',
+    networkBadge: 'bg-blue-600/20 text-blue-300 border-blue-500/30',
+    desc: 'Clip celebrity guests, viral stream stunts, and funniest Kai Cenat moments.',
+    creatorUrl: 'https://www.twitch.tv/kaicenat',
+    link: 'https://www.twitch.tv/kaicenat',
+    left: '$18.5K left of $25K',
+    budgetLeftNum: 18500,
+    budgetPct: 74,
+    platforms: 'TikTok · YouTube Shorts · Instagram',
+    avatar: '🏆',
+    bgGradient: 'from-rose-600/30 via-red-950 to-black',
+    accentColor: '#F43F5E'
+  },
+  {
+    id: 'ishowspeed-20k',
+    title: 'IShowSpeed $20,000 IRL World Tour',
+    bannerTitle: 'SPEED',
+    bannerPrize: '$20,000',
+    rate: '$1.25 per 1K views',
+    rateNum: 1.25,
+    poolNum: 20000,
+    tag: 'Hot',
+    tagColor: 'bg-rose-600 text-white font-black',
+    network: 'Content Rewards',
+    networkBadge: 'bg-emerald-600/20 text-emerald-300 border-emerald-500/30',
+    desc: "Clip Speed's chaotic IRL world tour, fan interactions, football matches, and barking moments.",
+    creatorUrl: 'https://www.youtube.com/@IShowSpeed',
+    link: 'https://www.youtube.com/@IShowSpeed',
+    left: '$14.1K left of $20K',
+    budgetLeftNum: 14100,
+    budgetPct: 70,
+    platforms: 'TikTok · YouTube Shorts',
+    avatar: '⚽',
+    bgGradient: 'from-amber-600/30 via-red-950 to-black',
+    accentColor: '#EF4444'
+  }
+];
+
+function switchClipsTab(tab) {
+  const cView = document.getElementById('tab-campaigns-view');
+  const eView = document.getElementById('tab-exports-view');
+  const bCamp = document.getElementById('tab-btn-campaigns');
+  const bExp = document.getElementById('tab-btn-exports');
+  const cControls = document.getElementById('campaigns-controls');
+
+  if (tab === 'campaigns') {
+    if (cView) cView.classList.remove('hidden');
+    if (eView) eView.classList.add('hidden');
+    if (cControls) cControls.classList.remove('hidden');
+    if (bCamp) bCamp.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition bg-brand text-white shadow-sm flex items-center gap-1.5';
+    if (bExp) bExp.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition text-zinc-400 hover:text-white hover:bg-white/5 flex items-center gap-1.5';
+    renderCampaigns();
+  } else {
+    if (cView) cView.classList.add('hidden');
+    if (eView) eView.classList.remove('hidden');
+    if (cControls) cControls.classList.add('hidden');
+    if (bExp) bExp.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition bg-brand text-white shadow-sm flex items-center gap-1.5';
+    if (bCamp) bCamp.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition text-zinc-400 hover:text-white hover:bg-white/5 flex items-center gap-1.5';
+    renderMyClips();
+  }
+}
+
+function filterCampaigns() {
+  const q = (document.getElementById('campaign-search')?.value || '').toLowerCase().trim();
+  const net = document.getElementById('campaign-filter-net')?.value || 'all';
+  const sort = document.getElementById('campaign-sort')?.value || 'popular';
+
+  let list = [...CAMPAIGNS_DATA];
+
+  if (q) {
+    list = list.filter(c => c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q) || c.network.toLowerCase().includes(q));
+  }
+  if (net !== 'all') {
+    list = list.filter(c => c.network === net);
+  }
+
+  if (sort === 'payout') {
+    list.sort((a, b) => b.rateNum - a.rateNum);
+  } else if (sort === 'pool') {
+    list.sort((a, b) => b.poolNum - a.poolNum);
+  } else if (sort === 'budget') {
+    list.sort((a, b) => b.budgetLeftNum - a.budgetLeftNum);
+  }
+
+  renderCampaignsList(list);
+}
+
+function renderCampaigns() {
+  filterCampaigns();
+}
+
+function renderCampaignsList(list) {
+  const grid = document.getElementById('campaigns-grid');
+  if (!grid) return;
+
+  if (!list.length) {
+    grid.innerHTML = '<div class="col-span-full py-12 text-center text-zinc-500 text-sm">No campaigns match your filter. Try another search.</div>';
+    return;
+  }
+
+  grid.innerHTML = list.map(c => `
+    <div class="bg-[#14121A] hover:bg-[#181520] border border-white/10 hover:border-white/20 rounded-2xl overflow-hidden transition-all duration-200 flex flex-col group shadow-lg hover:shadow-2xl">
+      
+      <!-- Top Banner Visual (PeakCut aesthetic) -->
+      <div class="relative w-full aspect-[16/10] bg-gradient-to-br ${c.bgGradient} p-4 flex flex-col justify-between overflow-hidden border-b border-white/5">
+        <!-- Background decorative ambient circles -->
+        <div class="absolute -right-6 -bottom-6 w-32 h-32 rounded-full blur-2xl opacity-40 pointer-events-none" style="background-color: ${c.accentColor}"></div>
+        
+        <!-- Top Tag & Avatar -->
+        <div class="relative z-10 flex items-center justify-between">
+          <span class="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${c.tagColor} shadow-md">
+            ${c.tag}
+          </span>
+          <div class="w-8 h-8 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-base shadow">
+            ${c.avatar}
+          </div>
+        </div>
+
+        <!-- Big Banner Typography -->
+        <div class="relative z-10 space-y-1">
+          <div class="text-xl sm:text-2xl font-black tracking-tight text-white leading-none drop-shadow-md">
+            ${c.bannerTitle}
+          </div>
+          <div class="text-lg sm:text-xl font-black text-amber-300 leading-tight drop-shadow">
+            ${c.bannerPrize}
+          </div>
+          <div class="inline-block text-[11px] font-extrabold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+            ${c.rate}
+          </div>
+        </div>
+      </div>
+
+      <!-- Card Body -->
+      <div class="p-4 flex-1 flex flex-col justify-between space-y-3">
+        <div class="space-y-2">
+          <!-- Network badge & Title -->
+          <div class="flex items-center gap-1.5">
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${c.networkBadge} flex items-center gap-1">
+              <span>●</span>
+              <span>${c.network}</span>
+            </span>
+          </div>
+          
+          <h3 class="text-sm font-bold text-white leading-snug group-hover:text-amber-300 transition line-clamp-1" title="${escapeHtml(c.title)}">
+            ${escapeHtml(c.title)}
+          </h3>
+
+          <p class="text-[11px] text-zinc-400 leading-relaxed line-clamp-2" title="${escapeHtml(c.desc)}">
+            ${escapeHtml(c.desc)}
+          </p>
+        </div>
+
+        <!-- Budget progress & Socials -->
+        <div class="space-y-2 pt-2 border-t border-white/5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-bold text-zinc-300">${c.left}</span>
+            <span class="text-zinc-500 text-[10px] truncate max-w-[120px]">${c.platforms}</span>
+          </div>
+          <div class="w-full bg-black/60 rounded-full h-1.5 overflow-hidden border border-white/5">
+            <div class="bg-gradient-to-r from-amber-500 to-orange-400 h-1.5 rounded-full" style="width: ${c.budgetPct}%"></div>
+          </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="flex items-center gap-2 pt-1">
+          <a href="${c.link}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-zinc-300 hover:text-white transition flex items-center justify-center gap-1 shrink-0">
+            <span>Open</span>
+            <i data-lucide="external-link" class="w-3 h-3"></i>
+          </a>
+          <button onclick="clipCampaignCreator('${escapeAttribute(c.creatorUrl)}', '${escapeAttribute(c.bannerTitle)}', '${escapeAttribute(c.title)}', '${escapeAttribute(c.rate)}')" class="flex-1 bg-gradient-to-r from-[#FF8B33] to-[#FF9A4C] hover:brightness-110 text-black font-extrabold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-orange-950/20 active:scale-[0.98]">
+            <i data-lucide="scissors" class="w-3.5 h-3.5 fill-black"></i>
+            <span>+ Clip Creator</span>
+          </button>
+        </div>
+
+      </div>
+
+    </div>
+  `).join('');
+
+  lucide.createIcons();
+}
+
+function clipCampaignCreator(creatorUrl, creatorName, campaignTitle, rate) {
+  // Navigate to Live Clipping tab
+  goToPage('live');
+
+  // Fill in the stream link input
+  const urlInput = document.getElementById('live-url');
+  if (urlInput) {
+    urlInput.value = creatorUrl;
+  }
+
+  // Show a glowing toast banner in the live clipper
+  let toast = document.getElementById('campaign-load-toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'campaign-load-toast';
+    toast.className = 'bg-gradient-to-r from-amber-500/20 via-orange-500/20 to-violet-500/20 border border-amber-500/40 rounded-xl p-3.5 text-xs text-amber-200 font-semibold shadow-xl flex items-center justify-between gap-3 animate-pulse';
+    const liveHeader = document.querySelector('#page-live > div');
+    if (liveHeader) liveHeader.parentNode.insertBefore(toast, liveHeader);
+  }
+  toast.innerHTML = `
+    <div class="flex items-center gap-2">
+      <span class="text-base">🎯</span>
+      <span>Loaded <b>${escapeHtml(creatorName)}</b> for <b>${escapeHtml(campaignTitle)}</b> (${escapeHtml(rate)}). Click <b>Start Live Clipping</b> below to monitor!</span>
+    </div>
+    <button onclick="this.parentElement.remove()" class="text-zinc-400 hover:text-white p-1">✕</button>
+  `;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 async function renderMyClips() {
