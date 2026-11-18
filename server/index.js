@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
+import { askPeakCutJudge, buildPeakCutSignalPrompt, buildPeakCutTranscriptPrompt, parsePeakCutMoments } from './peakcut-live-brain.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1651,7 +1652,19 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
 // a key is set, the local transcript + loudness scorer otherwise), run on one
 // live transcript window. Cues arrive in stream time; the picker works in
 // window-relative time, so shift in and shift the moments back out.
-async function judgeLiveWindow(cues, windowStart) {
+async function judgeLiveWindow(cues, windowStart, context = {}) {
+  const peakCutPrompt = buildPeakCutTranscriptPrompt({
+    cues, start: windowStart, end: Math.max(...cues.map(c => Number(c.end) || 0)),
+    title: context.title, uploader: context.uploader, minLen: 15, maxLen: 60,
+    n: context.aiEveryMin <= 2 ? 1 : 2, must: context.mustDue,
+  });
+  if (peakCutPrompt && (process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY)) {
+    try {
+      const moments = parsePeakCutMoments(await askPeakCutJudge(peakCutPrompt, 'transcript judge'));
+      globalThis.lastClipSelectionEngine = 'PeakCut MIT live transcript judge';
+      return moments;
+    } catch (err) { console.warn('PeakCut transcript judge failed; using ClipStream fallback:', err.message); }
+  }
   const rel = cues.map(c => ({ ...c, start: Math.max(0, c.start - windowStart), end: Math.max(0, c.end - windowStart) }));
   const duration = rel.reduce((max, c) => Math.max(max, c.end), 0);
   if (duration < 10 || rel.length < 3) return [];
@@ -1662,6 +1675,19 @@ async function judgeLiveWindow(cues, windowStart) {
     const score = localScorer ? Math.max(0, Math.min(100, Math.round(rawScore * 10))) : rawScore;
     return { ...m, score, start: m.start + windowStart, end: m.end + windowStart };
   });
+}
+
+async function judgeLiveSignals({ levels, baselineLevels, chat, start, end }) {
+  const prompt = buildPeakCutSignalPrompt({ levels, baselineLevels, chat, start, end });
+  if (!prompt || !(process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY)) return null;
+  try {
+    const moments = parsePeakCutMoments(await askPeakCutJudge(prompt, 'reaction judge'));
+    globalThis.lastClipSelectionEngine = 'PeakCut MIT dual live judges';
+    return moments;
+  } catch (err) {
+    console.warn('PeakCut reaction judge failed; using ClipStream signal fallback:', err.message);
+    return null;
+  }
 }
 
 const live = createLiveManager({
@@ -1676,6 +1702,7 @@ const live = createLiveManager({
   driveUpload,
   broadcast: broadcastSSE,
   judgeLiveWindow,
+  judgeLiveSignals,
 });
 
 function sendJson(res, status, obj) {

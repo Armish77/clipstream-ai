@@ -200,7 +200,7 @@ export function normalizeLiveUrl(rawUrl) {
 
 export function createLiveManager(deps) {
   const { downloadsDir, exportsDir, dataDir, asrWorkerPath, runPythonJson,
-          buildVerticalFilter, buildKaraokeAss, makeKaraokeCues, driveUpload, broadcast, judgeLiveWindow } = deps;
+          buildVerticalFilter, buildKaraokeAss, makeKaraokeCues, driveUpload, broadcast, judgeLiveWindow, judgeLiveSignals } = deps;
   const sessionsFile = path.join(dataDir, 'live-sessions.json');
   const sessions = new Map();
 
@@ -507,7 +507,7 @@ export function createLiveManager(deps) {
     }
     let moments = [];
     s.aiChecks = (s.aiChecks || 0) + 1;
-    try { moments = await judgeLiveWindow(cues, windowStart); }
+    try { moments = await judgeLiveWindow(cues, windowStart, { title: s.title, uploader: s.url, aiEveryMin: s.aiEveryMin, mustDue }); }
     catch (err) { addVerdict(s, windowEnd, `AI error: ${String(err.message).slice(0, 90)}`); return; }
     if (!moments.length) { addVerdict(s, windowEnd, `Words judge: nothing clip-worthy (${why})`); return; }
     const valid = moments.filter(m => Number.isFinite(Number(m.start)) && Number.isFinite(Number(m.end)) && Number(m.end) > Number(m.start));
@@ -527,18 +527,35 @@ export function createLiveManager(deps) {
       return;
     }
     const fromTrigger = /jump|clip/i.test(why);
+    let signalMoments = null;
+    if (typeof judgeLiveSignals === 'function') {
+      const sigStart = Math.max(0, Math.floor(windowStart));
+      const sigEnd = Math.min(s.levelsDb.length, Math.ceil(windowEnd));
+      const chatLag = /^https?:\/\/(?:www\.)?twitch\.tv\//i.test(s.url || '') ? CHAT_LAG_SECONDS : 0;
+      const chatStart = Math.max(0, sigStart + chatLag);
+      const chatEnd = Math.max(chatStart, sigEnd + chatLag);
+      try {
+        signalMoments = await judgeLiveSignals({ levels: s.levelsDb.slice(sigStart, sigEnd), baselineLevels: s.levelsDb,
+          chat: Array.from({ length: Math.max(0, chatEnd - chatStart) }, (_, i) => s.chatPerSec[chatStart + i] || 0),
+          start: sigStart, end: sigEnd });
+      } catch { signalMoments = null; }
+    }
+    const signalMatches = Array.isArray(signalMoments) ? signalMoments.filter(signal =>
+      signal.end >= m.start - 10 && signal.start <= m.end + 10 && signal.score >= 50) : [];
     const reaction = momentReactionScore(s, m);
-    const reactionScore = fromTrigger ? Math.max(65, reaction.score) : reaction.score;
-    const bothJudges = reactionScore >= 65;
+    const reactionScore = signalMoments ? Math.max(0, ...signalMatches.map(signal => signal.score)) : reaction.score;
+    const bothJudges = signalMoments ? signalMatches.length > 0 : reactionScore >= 65;
     const wordsSure = s.decisionMode === 'either' && wordsScore >= 90;
     if (!bothJudges && !wordsSure && !mustDue) {
-      addVerdict(s, windowEnd, `Reaction judge said no: words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} (${reaction.evidence})`);
+      const signalEvidence = signalMoments ? 'no matching audience-reaction moment' : reaction.evidence;
+      addVerdict(s, windowEnd, `Reaction judge said no: words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} (${signalEvidence})`);
       return;
     }
     const durationSec = clamp(s.clipSeconds, 15, 90, 45);
     const startSec = Math.max(0, Math.round((Number(m.start) + Number(m.end) - durationSec) / 2));
-    const decision = mustDue ? 'scheduled fallback' : wordsSure && !bothJudges ? 'high-confidence words judge' : 'both judges agreed';
-    const reason = `AI judge: ${(m.reason || m.title || 'transcript moment')} · words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} · ${decision}${fromTrigger ? ` · ${why.toLowerCase()}` : ''}`;
+    const decision = mustDue && !bothJudges && !wordsSure ? 'scheduled fallback' : wordsSure && !bothJudges ? 'high-confidence words judge' : 'both judges agreed';
+    const signalReason = signalMatches[0]?.reason || reaction.evidence;
+    const reason = `PeakCut dual judge: ${(m.reason || m.title || 'transcript moment')} · words ${Math.round(wordsScore)} · signal ${Math.round(reactionScore)} (${signalReason}) · ${decision}${fromTrigger ? ` · ${why.toLowerCase()}` : ''}`;
     s.lastClipMadeAt = m.start;
     s.autoClipTimes.push(Date.now());
     addVerdict(s, windowEnd, `Clipped: ${decision}${fromTrigger ? ` · ${why.toLowerCase()}` : ''}`);
