@@ -44,6 +44,9 @@ You are taking over development of **ClipStream AI**, a working local web app ow
 - **Stickers**: the browser renders the chosen emoji to a PNG with its own colour emoji font and POSTs a data URL; the server overlays it in the export filter chain (all branches route through a `preLogo` label). Do not switch this to ffmpeg drawtext — colour emoji fonts don't render through drawtext.
 - **Your Reaction**: browser records camera+mic (MediaRecorder) while the clip plays → `POST /api/reaction-upload` stores `data/reactions/reac-<ts>.webm|mp4` → export runs a second pass (`applyReaction`) compositing it as a white-bordered 320px PiP at the top-left with the voice mixed in (amix weights 1 : 0.85), looped/trimmed to the export's real duration. If the composite fails, the plain export is kept and `reactionApplied:false` is reported.
 - Finished exports upload to the owner's Google Drive via the app's own OAuth and get anyone-with-link share URLs.
+- **Copyright-free music (2026-11-18)**: per-card select in the extras panel (None / Chill / Upbeat / Cinematic). The beds are **synthesised at export time** by `applyMusicBed` using ffmpeg `aevalsrc` chord expressions (`MUSIC_BEDS` in server/index.js) and mixed under the original audio as a post-export pass (like the reaction pass) — there are no audio files and nothing licensed, which is the entire point. If the mix fails, the plain export is kept and `musicApplied:false` is reported.
+- **Layouts (2026-11-18)**: `full` (default speaker crop), `gameplay` (split), and `blur` — Blur Fill: the whole source frame fitted and centred over a blurred, darkened copy of itself; nothing cropped. Opt-in only; silence removal still applies to `full` only.
+- **Framing styles (2026-11-18)**: chosen in the caption popup, applied at processing time and stored per clip (`clip.framingStyle`), cache key includes the style. `face` = Face Follow (default), `smooth` = Smooth Follow (5-sample averaging + per-step travel cap in `buildVerticalFilter`), `center` = Center Lock (fixed centre crop; probes dimensions with ffprobe and never calls the face worker, so it works even when face analysis is unavailable). Note: `face_worker.py` requires **opencv 4.x** — OpenCV 5 removed `cv2.CascadeClassifier`.
 
 ## Heat Map (newest feature)
 
@@ -62,7 +65,7 @@ You are taking over development of **ClipStream AI**, a working local web app ow
 
 ## Design identity (do not drift)
 
-- PeakCut-style sidebar **layout**, but ClipStream's own colours: ink-slate sidebar, slate-50 content, white cards, teal brand (#0D9488 / #14B8A6). Live nav + Start Live are red by design. The owner explicitly rejected copying PeakCut's orange palette and rejects the generic neon "vibe coding" look. Keep the UI simple — he is not a developer.
+- **Redesigned 2026-11-18 to a dark "Studio Violet" theme** (owner asked for a full redesign): near-black frame (#08080B sidebar, #0C0C11 content), dark cards (#15151D), violet brand (#7C3AED / #8B5CF6), Sora headings + Inter body. The theme is driven by the `brand`/`frame` tokens in the Tailwind config inside `public/index.html` plus a utility-class sweep — change tokens first, not individual classes. The white elements that remain in the caption-modal template cards are deliberate: they are mini previews of how captions look in the export. Live nav + Start Live are red by design. The owner explicitly rejected copying PeakCut's orange palette and rejects the generic neon "vibe coding" look. Keep the UI simple — he is not a developer.
 
 ## Working alongside Muse (the other AI)
 
@@ -84,7 +87,7 @@ This project is co-developed with **Muse** (Meta's assistant), who works on it f
 
 ## Current state and what's pending (as of 17 Nov 2026)
 
-- Latest commits on `main`: `fa077f6` initial repo snapshot → `85595ddf` caption engine rebuild → `80ce2c9a` Whisper large-v3 → `51687bd1` heat map + stickers + reaction → `fc343596` modal scroll fix (caption/reaction popups now `max-h-[92vh] overflow-y-auto` — they were taller than the screen with the Generate button unreachable) → `f9740014` loanword restoration + beam 5 + model name in summary.
+- Latest commits on `main`: `fa077f6` initial repo snapshot → `85595ddf` caption engine rebuild → `80ce2c9a` Whisper large-v3 → `51687bd1` heat map + stickers + reaction → `fc343596` modal scroll fix → `f9740014` loanword restoration + beam 5 + model name in summary → `f5c10970` + `01103be1` this handover → `e39a07e` Codex's deferred-CUDA CPU-retry fix (pushed from the PC) → `0d1501b9` dark Studio Violet redesign + copyright-free music + Blur Fill layout + framing styles (VM-verified: music bed −23.9 dB mean in a silent window vs −91 dB control; blur band sharp vs blurred zones; center lock / face tracking / smooth follow modes all returned by real exports).
 - Owner still needs to: run the pull, process a video, and confirm (a) the results page shows the Heat graph, (b) the summary line reads "local Whisper large-v3", (c) Hinglish captions keep English words in English.
 - `GEMINI_API_KEY` in his `.env`: obtained by him but the setup step was never confirmed. If it's absent, moment selection uses the local scorer and Hinglish uses the rules engine — both work, AI is just better.
 - Big test planned: Thursday 19 Nov 2026, a 24-hour GTA VI livestream on YouTube's channel — prep is adding `youtube.com/youtube` to Auto-Watch and setting Peak Sensitivity to 40–50.
