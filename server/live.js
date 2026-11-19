@@ -106,17 +106,21 @@ let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies-from-browser', 
 function ytWorkaroundCandidates() {
   const list = [];
   const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.resolve('data/cookies.txt');
-  try { if (fs.existsSync(cookieFile)) list.push(['--cookies', cookieFile]); } catch { /* no file, no problem */ }
+  const hasCookie = fs.existsSync(cookieFile);
+  if (hasCookie) {
+    list.push(['--cookies', cookieFile]);
+    list.push(['--cookies', cookieFile, '--extractor-args', 'youtube:player_client=tv,android_vr']);
+    list.push(['--cookies', cookieFile, '--extractor-args', 'youtube:player_client=ios,web_safari']);
+  }
+  // Alternate TV & VR clients that bypass web botguard without cookies
+  list.push(['--extractor-args', 'youtube:player_client=tv,android_vr']);
+  list.push(['--extractor-args', 'youtube:player_client=ios,android']);
+  list.push(['--extractor-args', 'youtube:player_client=web_safari']);
   const forced = process.env.CLIPSTREAM_YT_COOKIES;
   if (forced && forced !== 'none') list.push(['--cookies-from-browser', forced]);
-  list.push(['--cookies-from-browser', 'chrome']);
-  list.push(['--extractor-args', 'youtube:player_client=android_vr']);
-  list.push(['--extractor-args', 'youtube:player_client=ios']);
-  list.push(['--extractor-args', 'youtube:player_client=tv']);
-  list.push(['--extractor-args', 'youtube:player_client=web_safari']);
-  list.push(['--extractor-args', 'youtube:player_client=android']);
-  list.push(['--cookies-from-browser', 'edge']);
   list.push(['--cookies-from-browser', 'firefox']);
+  list.push(['--cookies-from-browser', 'chrome']);
+  list.push(['--cookies-from-browser', 'edge']);
   return list;
 }
 function describeWorkaround(prefix) {
@@ -128,7 +132,8 @@ function describeWorkaround(prefix) {
 }
 async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
-  const baseArgs = ['--js-runtimes', 'node', '--remote-components', 'ejs:github'];
+  const nodeBin = process.execPath || 'node';
+  const baseArgs = ['--js-runtimes', `node:${nodeBin}`, '--remote-components', 'ejs:github'];
   const attempt = async prefix => (await execFileP(bin, ['-m', 'yt_dlp', ...baseArgs, ...(prefix || []), ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   try {
     return await attempt(ytWorkaround);
