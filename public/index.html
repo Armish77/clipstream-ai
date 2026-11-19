@@ -2273,13 +2273,37 @@ function showLiveError(msg) {
   const txt = document.getElementById('live-error-text');
   const tip = document.getElementById('live-error-tip');
   if (el) el.classList.remove('hidden');
+
+  // Handle scheduled / upcoming live events cleanly without showing error alarms
+  const isScheduled = /will begin in|Premieres in|scheduled/i.test(msg);
+  if (isScheduled) {
+    if (el) el.className = 'p-4 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs space-y-2';
+    if (txt) {
+      const cleanMsg = String(msg || '').replace(/^ERROR:\s*\[youtube\]\s*[\w-]+:\s*/i, '');
+      txt.innerHTML = `
+        <div class="flex items-center gap-2 font-bold text-sm text-amber-300">
+          <span>⏳</span>
+          <span>Upcoming Live Stream — 24/7 Auto-Watch Engaged</span>
+        </div>
+        <p class="text-xs text-amber-200/90 leading-relaxed mt-1">
+          ${escapeHtml(cleanMsg)}.
+          <br><span class="font-semibold text-emerald-300">ClipStream is monitoring this channel.</span> Recording and 9:16 vertical clipping will begin automatically the exact second the stream goes live!
+        </p>
+      `;
+    }
+    if (tip) tip.classList.add('hidden');
+    return;
+  }
+
+  if (el) el.className = 'p-4 rounded-xl bg-red-950/40 border border-red-500/30 text-red-200 text-xs space-y-2';
   if (/bot wall|Sign in to confirm/i.test(msg)) {
     if (txt) txt.innerHTML = '<span class="font-bold text-red-300">YouTube Bot-Wall Active:</span> YouTube blocked access because it requires your logged-in browser session cookies for live streams. Export your Chrome cookies to <span class="font-mono text-amber-300 bg-black/40 px-1 py-0.5 rounded">data/cookies.txt</span> to bypass it permanently, or switch to any Twitch / Kick stream (which never have bot walls).';
+    if (tip) tip.classList.remove('hidden');
   } else {
     if (txt) txt.textContent = msg;
     else if (el) el.textContent = msg;
+    if (tip) tip.classList.add('hidden');
   }
-  if (tip && (/cookie/i.test(msg) || /bot wall/i.test(msg) || /youtube/i.test(msg))) tip.classList.remove('hidden');
 }
 function hideLiveError() {
   document.getElementById('live-error')?.classList.add('hidden');
