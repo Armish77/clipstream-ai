@@ -456,8 +456,8 @@
           <span>Captions Layout</span>
         </label>
         <select id="live-caption-layout" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
-          <option value="bottom" selected>Bottom Lower-Third (Optimal for Shorts &amp; Reels)</option>
-          <option value="middle">Middle Center (Reaction Focus)</option>
+          <option value="middle" selected>Middle Heading Area (Between Facecam &amp; Gameplay)</option>
+          <option value="bottom">Bottom Lower-Third (Optimal for Shorts &amp; Reels)</option>
           <option value="top">Top Third</option>
         </select>
       </div>
@@ -2357,7 +2357,7 @@ async function startLive() {
       body: JSON.stringify({
         url,
         frameLayout: document.getElementById('live-frame-layout')?.value || 'split',
-        captionLayout: document.getElementById('live-caption-layout')?.value || 'bottom',
+        captionLayout: document.getElementById('live-caption-layout')?.value || 'middle',
         captionLang: document.getElementById('live-lang')?.value || 'hinglish',
         captionStyle: document.getElementById('live-style')?.value || 'hormozi',
         sensitivity: Number(document.getElementById('live-sensitivity')?.value || 60),

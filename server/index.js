@@ -789,14 +789,18 @@ const ASS_STYLES = {
   whitecard: { size: 56, outline: 10, shadow: 0, active: '&H0088940D&', primary: '&H00000000&', outlineCol: '&H00FFFFFF&', back: '&H00FFFFFF&', borderStyle: 3 },
   podcast: { size: 76, outline: 5, shadow: 1, active: '&H0000CCFF&' },
 };
-function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookText = '', hookColorAss = '&H00FFFFFF&') {
+function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookText = '', hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
   const st = ASS_STYLES[styleName] || ASS_STYLES.hormozi;
-  const marginV = contextFit ? 680 : 300;
+  const isMiddleHeading = contextFit || captionPlacement === 'middle';
+  const marginV = isMiddleHeading ? 1100 : 300;
+  const fontName = isMiddleHeading ? 'Arial Black' : 'Arial';
+  const fontSize = isMiddleHeading ? Math.max(64, st.size) : st.size;
   const capPrimary = st.primary || '&H00FFFFFF&';
   const capOutline = st.outlineCol || '&H00000000&';
   const capBack = st.back || '&H00000000&';
   const capBorder = st.borderStyle || 1;
-  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Cap,Arial,${st.size},${capPrimary},${capPrimary},${capOutline},${capBack},-1,0,0,0,100,100,0,0,${capBorder},${st.outline},${st.shadow},2,60,60,${marginV},1\nStyle: Hook,Arial,52,&H00000000,&H00000000,${hookColorAss},&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,50,50,140,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
+  const outlineThick = isMiddleHeading ? Math.max(6, st.outline) : st.outline;
+  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Cap,${fontName},${fontSize},${capPrimary},${capPrimary},${capOutline},${capBack},-1,0,0,0,100,100,0,0,${capBorder},${outlineThick},${st.shadow},2,60,60,${marginV},1\nStyle: Hook,Arial,52,&H00000000,&H00000000,${hookColorAss},&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,50,50,140,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
   const escape = value => String(value || '').replace(/\\/g, '\\\\').replace(/[{}]/g, '\\$&').replace(/\r?\n/g, ' ');
   const events = [];
   // Clean in-frame captions only: no forced top-screen title box crowding the subject.
@@ -890,6 +894,46 @@ function cropPathExpression(points, cropWidth, sourceWidth, duration) {
 const framingCache = new Map();
 
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
+  // Streamer Facecam + Gameplay Stacked Layout (9:16 vertical)
+  // Top (1080x760): Streamer facecam cropped around speaker face/webcam
+  // Divider banner (1080x12): Sleek separator where viral heading captions sit
+  // Bottom (1080x1160): Main gameplay / stream screen
+  if (framingStyle === 'split' || framingStyle === 'stacked') {
+    let analysis = null;
+    try {
+      analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 120000);
+    } catch {}
+    const width = Number(analysis?.width) || 1920;
+    const height = Number(analysis?.height) || 1080;
+    const samples = analysis?.samples || [];
+
+    let bestFace = null;
+    for (const s of samples) {
+      if (s.faces && s.faces.length) {
+        for (const f of s.faces) {
+          if (!bestFace || (f.w * f.h > bestFace.w * bestFace.h)) bestFace = f;
+        }
+      }
+    }
+
+    let topCrop;
+    if (bestFace) {
+      const boxW = Math.max(480, Math.min(width, Math.round(bestFace.w * 3.4)));
+      const boxH = Math.max(340, Math.min(height, Math.round(boxW * 760 / 1080)));
+      const evenW = Math.floor(boxW / 2) * 2;
+      const evenH = Math.floor(boxH / 2) * 2;
+      const boxX = Math.max(0, Math.min(width - evenW, Math.round(bestFace.cx - evenW / 2)));
+      const boxY = Math.max(0, Math.min(height - evenH, Math.round(bestFace.cy - evenH / 2)));
+      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:760:force_original_aspect_ratio=increase,crop=1080:760`;
+    } else {
+      topCrop = `crop=w=iw:h=round(iw*760/1080):x=0:y=0,scale=1080:760`;
+    }
+
+    const bottomCrop = `scale=1080:1160:force_original_aspect_ratio=increase,crop=1080:1160`;
+    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=754:w=1080:h=12:color=black@0.9:t=fill[v0]`;
+    return { graph, mode: 'split stacked', complex: true, isSplit: true, previewCenters: [50] };
+  }
+
   // Center Lock never needs face analysis: probe the dimensions directly, so
   // this framing still works when the face worker is unavailable (screen
   // recordings and gameplay have no faces to track anyway).

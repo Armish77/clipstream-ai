@@ -475,14 +475,16 @@ export function createLiveManager(deps) {
           cues = [...credit, ...cues];
         }
         let framing;
-        try { framing = await buildVerticalFilter(trimmed, 0, durationSec); }
+        const requestedFrameLayout = s.frameLayout || 'split';
+        try { framing = await buildVerticalFilter(trimmed, 0, durationSec, requestedFrameLayout); }
         catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'center fallback', complex: false }; }
         const filename = `${clipId}.mp4`;
         const outputPath = path.join(exportsDir, filename);
         const args = ['-y', '-i', trimmed];
         if (cues.length > 0) {
           const assPath = path.join(workDir, 'captions.ass');
-          fs.writeFileSync(assPath, buildKaraokeAss(cues, framing.mode === 'portrait context'), 'utf8');
+          const isMiddleHeading = (s.captionLayout === 'middle' || requestedFrameLayout === 'split' || framing.isSplit);
+          fs.writeFileSync(assPath, buildKaraokeAss(cues, isMiddleHeading, s.captionStyle || 'hormozi', '', '&H00FFFFFF&', isMiddleHeading ? 'middle' : 'bottom'), 'utf8');
           const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
           if (framing.complex) args.push('-filter_complex', `${framing.graph};[v0]ass=filename='${escapedAss}'[vout]`, '-map', '[vout]', '-map', '0:a?');
           else args.push('-vf', `${framing.graph},ass='${escapedAss}'`, '-map', '0:v?', '-map', '0:a?');
@@ -1055,6 +1057,8 @@ export function createLiveManager(deps) {
     const s = {
       id, url, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,
       creatorId: opts.creatorId || null, creatorName: opts.creatorName || null, autoMode: !!opts.autoMode,
+      frameLayout: String(opts.frameLayout || 'split'),
+      captionLayout: String(opts.captionLayout || 'middle'),
       captionLang: (opts.captionLang === 'english' || opts.captionLang === 'hinglish' || /^[a-z]{2,3}$/.test(String(opts.captionLang || ''))) ? String(opts.captionLang).toLowerCase() : 'hinglish',
       captionStyle: String(opts.captionStyle || 'hormozi').slice(0, 40),
       sensitivity: clamp(opts.sensitivity, 0, 100, 60),
