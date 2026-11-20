@@ -843,7 +843,7 @@ const ASS_STYLES = {
 function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookText = '', hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
   const st = ASS_STYLES[styleName] || ASS_STYLES.hormozi;
   const isMiddleHeading = contextFit || captionPlacement === 'middle';
-  const marginV = isMiddleHeading ? 1100 : 300;
+  const marginV = isMiddleHeading ? 960 : 300;
   const fontName = isMiddleHeading ? 'Arial Black' : 'Arial';
   const fontSize = isMiddleHeading ? Math.max(64, st.size) : st.size;
   const capPrimary = st.primary || '&H00FFFFFF&';
@@ -972,23 +972,28 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
 
     let topCrop;
     if (bestFace) {
-      const boxW = Math.max(390, Math.min(width, Math.round(bestFace.w * 3.2)));
-      const boxH = Math.max(230, Math.min(height, Math.round(boxW * 640 / 1080)));
+      const boxW = Math.max(420, Math.min(width, Math.round(bestFace.w * 3.6)));
+      const boxH = Math.max(300, Math.min(height, Math.round(boxW * 960 / 1080)));
       const evenW = Math.floor(boxW / 2) * 2;
       const evenH = Math.floor(boxH / 2) * 2;
-      // If the streamer is on the left edge, lock left to 0
+      
       let boxX = Math.max(0, Math.min(width - evenW, Math.round(bestFace.cx - evenW / 2)));
-      if (bestFace.cx < width * 0.28) boxX = 0;
-      else if (bestFace.cx > width * 0.72) boxX = width - evenW;
-      const boxY = Math.max(0, Math.min(height - evenH, Math.round(bestFace.cy - evenH / 2)));
-      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:640:force_original_aspect_ratio=increase,crop=1080:640`;
+      if (bestFace.cx < width * 0.35) boxX = 0;
+      else if (bestFace.cx > width * 0.65) boxX = width - evenW;
+
+      let boxY = Math.max(0, Math.min(height - evenH, Math.round(bestFace.cy - evenH / 2)));
+      if (bestFace.cy < height * 0.35) boxY = 0;
+      else if (bestFace.cy > height * 0.65) boxY = height - evenH;
+
+      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960`;
     } else {
-      // Golden 1:2 ratio fallback: 1080x640 webcam on top
-      topCrop = `crop=w=390:h=231:x=0:y=420,scale=1080:640:force_original_aspect_ratio=increase,crop=1080:640`;
+      // 50/50 half layout fallback: top-left streamer facecam on top (1080x960)
+      topCrop = `crop=w=460:h=408:x=0:y=0,scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960`;
     }
 
-    const bottomCrop = `scale=-1:1280,crop=1080:1280`;
-    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=637:w=1080:h=6:color=black:t=fill[v0]`;
+    // Bottom 50% half: actual gameplay scaled and cropped to fill 1080x960
+    const bottomCrop = `scale=-1:960,crop=1080:960`;
+    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=956:w=1080:h=8:color=black:t=fill[v0]`;
     return { graph, mode: 'split stacked', complex: true, isSplit: true, previewCenters: [50] };
   }
 

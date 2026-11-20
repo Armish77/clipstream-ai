@@ -39,7 +39,7 @@ def av_offset_seconds(video_path):
 
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
-    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
+    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "tiny"
     try:
         from faster_whisper import WhisperModel
     except Exception as exc:

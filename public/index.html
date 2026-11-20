@@ -2756,10 +2756,10 @@ function renderLiveClips(sessionClips) {
   const list = document.getElementById('live-clips-list');
   if (!list) return;
 
-  // Show clips cut from THIS live stream, or fall back to recent clips
-  const clipsToShow = (Array.isArray(sessionClips) && sessionClips.length > 0)
-    ? sessionClips
-    : (Array.isArray(allLiveClipsCache) && allLiveClipsCache.length > 0 ? allLiveClipsCache : []);
+  // Show clips cut from THIS active live stream ONLY. Never display random clips from past/other streamers!
+  const clipsToShow = (liveSession && Array.isArray(liveSession.clips))
+    ? liveSession.clips
+    : (Array.isArray(sessionClips) && sessionClips.length > 0 ? sessionClips : []);
 
   const badge = document.getElementById('live-clips-count-badge');
   if (badge) badge.textContent = `${clipsToShow.filter(c => c.status === 'ready').length} Ready`;
@@ -2768,10 +2768,12 @@ function renderLiveClips(sessionClips) {
     list.innerHTML = clipsToShow.map(clipCardHtml).join('');
   } else {
     list.innerHTML = `
-      <div class="col-span-full p-8 text-center bg-[#14121A] border border-white/10 rounded-2xl text-zinc-500 space-y-2">
-        <i data-lucide="scissors" class="w-8 h-8 mx-auto text-zinc-600"></i>
-        <p class="text-sm font-semibold text-zinc-300">No clips cut yet in this live session</p>
-        <p class="text-xs text-zinc-500 max-w-md mx-auto">Moments from this live stream will appear here automatically, or click "Clip Last (30s / 45s / 60s)" above to cut a moment instantly.</p>
+      <div class="col-span-full p-8 text-center bg-[#14121A] border border-white/10 rounded-2xl text-zinc-500 space-y-3">
+        <div class="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center mx-auto animate-pulse">
+          <i data-lucide="radio" class="w-5 h-5"></i>
+        </div>
+        <p class="text-sm font-semibold text-zinc-200">Recording Live Stream Buffer</p>
+        <p class="text-xs text-zinc-400 max-w-md mx-auto">The stream is actively recording into the buffer. Clips will appear here automatically when exciting moments happen, or you can click <strong>"Clip Last 30s / 45s / 60s"</strong> above to cut a moment right now.</p>
       </div>
     `;
   }
