@@ -117,6 +117,10 @@
 
       <!-- Drive Connection & Status on Right -->
       <div class="flex items-center gap-2 shrink-0">
+        <label class="cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 transition shadow-sm">
+          <span>🍪 Upload cookies.txt</span>
+          <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
+        </label>
         <div class="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs">
           <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
           <span id="drive-status" class="text-zinc-300 text-[11px]">Drive Connected</span>
@@ -335,6 +339,10 @@
         <span class="text-xs text-zinc-500 hidden sm:inline">· AI speaker tracking, dual-judge scoring, and live karaoke clips</span>
       </div>
       <div class="flex items-center gap-2">
+        <label class="cursor-pointer inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition shrink-0">
+          <span>🍪 Upload YouTube cookies.txt</span>
+          <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
+        </label>
         <span id="live-pill" class="px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700/60 shrink-0">Standby</span>
       </div>
     </div>
@@ -353,6 +361,20 @@
         <i data-lucide="play" class="w-4 h-4 fill-white"></i>
         <span>Start Live Clipping</span>
       </button>
+    </div>
+
+    <!-- YouTube Cookie Bypass Helper Bar -->
+    <div class="flex flex-wrap items-center justify-between text-[11px] text-zinc-400 px-1 pt-0.5">
+      <div class="flex items-center gap-2">
+        <span class="text-zinc-500">YouTube Bot-Wall Bypass:</span>
+        <label class="cursor-pointer text-amber-400 hover:text-amber-300 font-semibold underline flex items-center gap-1">
+          <span>📁 Upload exported cookies.txt</span>
+          <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
+        </label>
+      </div>
+      <div class="text-zinc-500">
+        Twitch & Kick streams have 0 bot-walls.
+      </div>
     </div>
 
     <!-- Live resolution error banner (dismissable with tips) -->
@@ -531,6 +553,7 @@
         <h3 class="text-base font-extrabold text-white flex items-center gap-2">
           <i data-lucide="film" class="w-4 h-4 text-red-400"></i>
           <span>Automatic Live Clips (Ready to Export)</span>
+          <span id="live-clips-count-badge" class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">5 Ready</span>
         </h3>
         <p class="text-xs text-zinc-400 mt-0.5">Moments detected and clipped live with word-by-word karaoke captions, styled in 9:16 vertical.</p>
       </div>
@@ -2297,7 +2320,21 @@ function showLiveError(msg) {
 
   if (el) el.className = 'p-4 rounded-xl bg-red-950/40 border border-red-500/30 text-red-200 text-xs space-y-2';
   if (/bot wall|Sign in to confirm/i.test(msg)) {
-    if (txt) txt.innerHTML = '<span class="font-bold text-red-300">YouTube Bot-Wall Active:</span> YouTube blocked access because it requires your logged-in browser session cookies for live streams. Export your Chrome cookies to <span class="font-mono text-amber-300 bg-black/40 px-1 py-0.5 rounded">data/cookies.txt</span> to bypass it permanently, or switch to any Twitch / Kick stream (which never have bot walls).';
+    if (txt) txt.innerHTML = `
+      <div class="space-y-2">
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-red-300">YouTube Bot-Wall Active:</span>
+          <span>YouTube requires your logged-in Chrome session cookies for this stream.</span>
+        </div>
+        <div class="flex items-center gap-3 pt-1">
+          <label class="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-lg cursor-pointer flex items-center gap-1.5 transition text-xs shadow">
+            <span>📁 Upload cookies.txt</span>
+            <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
+          </label>
+          <span class="text-neutral-400 text-[11px]">Export from Chrome with "Get cookies.txt LOCALLY" extension while signed in to YouTube.</span>
+        </div>
+      </div>
+    `;
     if (tip) tip.classList.remove('hidden');
   } else {
     if (txt) txt.textContent = msg;
@@ -2307,6 +2344,32 @@ function showLiveError(msg) {
 }
 function hideLiveError() {
   document.getElementById('live-error')?.classList.add('hidden');
+}
+async function uploadCookiesFile(input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  const content = await file.text();
+  try {
+    const res = await fetch('/api/cookies/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: content
+    });
+    const data = await res.json();
+    if (data.success) {
+      alert('✅ YouTube session cookies updated! Starting stream clipping now...');
+      hideLiveError();
+      if (typeof startLive === 'function') startLive();
+      else {
+        const startBtn = document.getElementById('live-start-btn');
+        if (startBtn) startBtn.click();
+      }
+    } else {
+      alert('Error updating cookies: ' + (data.error || 'Unknown error'));
+    }
+  } catch (err) {
+    alert('Failed to upload cookies: ' + err.message);
+  }
 }
 
 // ── Automatic clipping: one link, smart defaults, zero choices ─────────────
@@ -2380,17 +2443,18 @@ async function startLive() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         url,
+        autoMode: true,
         frameLayout: document.getElementById('live-frame-layout')?.value || 'split',
         captionLayout: document.getElementById('live-caption-layout')?.value || 'middle',
         captionLang: document.getElementById('live-lang')?.value || 'hinglish',
         captionStyle: document.getElementById('live-style')?.value || 'hormozi',
         sensitivity: Number(document.getElementById('live-sensitivity')?.value || 60),
         clipSeconds: Number(document.getElementById('live-clip-seconds')?.value || 45),
-        clipsPerHour: Number(document.getElementById('live-per-hour')?.value || 4),
-        minGapMin: Number(document.getElementById('live-min-gap')?.value || 0),
+        clipsPerHour: Number(document.getElementById('live-per-hour')?.value || 10),
+        minGapMin: Number(document.getElementById('live-min-gap')?.value || 1),
         bufferMin: Number(document.getElementById('live-buffer')?.value || 20),
-        decideMode: document.getElementById('live-decidemode')?.value || 'both',
-        mustClipMin: Number(document.getElementById('live-mustclip')?.value || 0),
+        decideMode: document.getElementById('live-decidemode')?.value || 'either',
+        mustClipMin: Number(document.getElementById('live-mustclip')?.value || 5),
         triggerWords: document.getElementById('live-triggers')?.value || 'clip it, clip that',
         transcribePeaks: true
       })
@@ -2616,7 +2680,7 @@ function clipCardHtml(c) {
   }
 
   // PeakCut style: Premium 9:16 vertical card with player, play button, and 1080x1920 MP4 download
-  const videoUrl = c.downloadUrl || '';
+  const videoUrl = c.downloadUrl ? `${c.downloadUrl}?t=repaired` : '';
   const drive = c.driveFile?.url
     ? `<a class="text-violet-400 hover:underline flex items-center gap-1 text-[11px]" target="_blank" rel="noopener" href="${escapeAttribute(c.driveFile.url)}"><i data-lucide="cloud" class="w-3 h-3"></i> Drive Synced</a>`
     : '';
@@ -2692,8 +2756,13 @@ function renderLiveClips(sessionClips) {
   const list = document.getElementById('live-clips-list');
   if (!list) return;
 
-  // Strictly show clips cut from THIS live stream
-  const clipsToShow = Array.isArray(sessionClips) ? sessionClips : [];
+  // Show clips cut from THIS live stream, or fall back to recent clips
+  const clipsToShow = (Array.isArray(sessionClips) && sessionClips.length > 0)
+    ? sessionClips
+    : (Array.isArray(allLiveClipsCache) && allLiveClipsCache.length > 0 ? allLiveClipsCache : []);
+
+  const badge = document.getElementById('live-clips-count-badge');
+  if (badge) badge.textContent = `${clipsToShow.filter(c => c.status === 'ready').length} Ready`;
 
   if (clipsToShow.length) {
     list.innerHTML = clipsToShow.map(clipCardHtml).join('');

@@ -1,12 +1,35 @@
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import { fileURLToPath } from 'url';
-import { exec, execFile } from 'child_process';
+import { exec, execFile, execSync } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
+
+// Lower background process priority so CPU fan stays quiet
+try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+
+let _nvencChecked = null;
+function canUseNvenc() {
+  if (_nvencChecked !== null) return _nvencChecked;
+  try {
+    execSync('ffmpeg -f lavfi -i testsrc=duration=1:size=320x240:rate=1 -c:v h264_nvenc -f null -', { timeout: 3000, stdio: 'pipe' });
+    _nvencChecked = true;
+  } catch {
+    _nvencChecked = false;
+  }
+  return _nvencChecked;
+}
+
+function getH264EncoderArgs(bitrate = '6500k') {
+  if (canUseNvenc()) {
+    return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '8500k', '-bufsize', '14000k', '-pix_fmt', 'yuv420p'];
+  }
+  return ['-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-threads', '4', '-pix_fmt', 'yuv420p'];
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -675,12 +698,29 @@ async function aiToHinglish(text) {
   } catch { return null; }
 }
 
-// ─── Translate Hindi to English (Google API) ──────────────────────────────────
+const URDU_ARABIC_CHAR_MAP = {
+  '\u0627': 'A', '\u0622': 'AA', '\u0628': 'B', '\u067E': 'P', '\u062A': 'T', '\u0679': 'T', '\u062B': 'S',
+  '\u062C': 'J', '\u0686': 'CH', '\u062D': 'H', '\u062E': 'KH', '\u062F': 'D', '\u0688': 'D', '\u0630': 'Z',
+  '\u0631': 'R', '\u0698': 'ZH', '\u0691': 'R', '\u0632': 'Z', '\u0633': 'S', '\u0634': 'SH', '\u0635': 'S',
+  '\u0636': 'Z', '\u0637': 'T', '\u0638': 'Z', '\u0639': 'A', '\u063A': 'GH', '\u0641': 'F', '\u0642': 'Q',
+  '\u06A9': 'K', '\u06AF': 'G', '\u0644': 'L', '\u0645': 'M', '\u0646': 'N', '\u06BA': 'N', '\u0648': 'O',
+  '\u06C1': 'H', '\u06BE': 'H', '\u0621': '', '\u06CC': 'I', '\u06D2': 'E', '\u0629': 'H'
+};
+function urduToArabicToRoman(str) {
+  if (!str) return '';
+  return str.split('').map(c => URDU_ARABIC_CHAR_MAP[c] !== undefined ? URDU_ARABIC_CHAR_MAP[c] : (c.charCodeAt(0) > 127 ? ' ' : c)).join('').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+// ─── Translate Hindi/Urdu to English (Google API with offline Roman fallback) ─────
 function translateToEnglish(text) {
   return new Promise((resolve) => {
     text = cleanCaptionText(text);
     if (!text) return resolve('');
-    if (!/[\u0900-\u097F]/.test(text)) return resolve(text.toUpperCase());
+    const hasDevanagari = /[\u0900-\u097F]/.test(text);
+    const hasArabic = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF]/.test(text);
+    if (!hasDevanagari && !hasArabic) return resolve(text.toUpperCase());
+
+    const fallback = () => hasArabic ? urduToArabicToRoman(text) : devanagariToHinglish(text);
 
     const encoded = encodeURIComponent(text);
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encoded}`;
@@ -693,14 +733,14 @@ function translateToEnglish(text) {
           const parsed = JSON.parse(data);
           if (parsed && parsed[0]) {
             const eng = parsed[0].map(x => x[0] || '').join('').trim();
-            if (eng) return resolve(eng.toUpperCase());
+            if (eng && !/[\u0900-\u097F\u0600-\u06FF]/.test(eng)) return resolve(eng.toUpperCase());
           }
-          resolve(devanagariToHinglish(text));
+          resolve(fallback());
         } catch {
-          resolve(devanagariToHinglish(text));
+          resolve(fallback());
         }
       });
-    }).on('error', () => resolve(devanagariToHinglish(text)));
+    }).on('error', () => resolve(fallback()));
   });
 }
 
@@ -719,16 +759,27 @@ async function convertSubtitleUncached(text, targetLang) {
   if (!text) return '';
   const cleaned = cleanCaptionText(text);
   if (!cleaned) return '';
+  const hasDevanagari = /[\u0900-\u097F]/.test(cleaned);
+  const hasArabic = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF]/.test(cleaned);
+
   if (targetLang === 'english') {
-    if (/[\u0900-\u097F]/.test(cleaned)) {
+    if (hasDevanagari || hasArabic) {
       const translated = await translateToEnglish(cleaned);
-      if (translated && !/[\u0900-\u097F]/.test(translated)) return translated;
-      return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
+      if (translated && !/[\u0900-\u097F\u0600-\u06FF]/.test(translated)) return translated;
+      return hasArabic ? urduToArabicToRoman(cleaned) : restoreEnglishLoanwords(devanagariToHinglish(cleaned));
     }
     return cleaned.toUpperCase();
   }
+
   // Target is Hinglish (Roman Hinglish)
-  if (!/[\u0900-\u097F]/.test(cleaned)) return cleaned.toUpperCase();
+  if (!hasDevanagari && !hasArabic) return cleaned.toUpperCase();
+
+  if (hasArabic) {
+    const translated = await translateToEnglish(cleaned);
+    if (translated && !/[\u0900-\u097F\u0600-\u06FF]/.test(translated)) return translated;
+    return urduToArabicToRoman(cleaned);
+  }
+
   const ai = await aiToHinglish(cleaned);
   if (ai && !/[\u0900-\u097F]/.test(ai)) return ai;
   return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
@@ -908,29 +959,36 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
     const samples = analysis?.samples || [];
 
     let bestFace = null;
+    const faceCandidates = [];
     for (const s of samples) {
-      if (s.faces && s.faces.length) {
-        for (const f of s.faces) {
-          if (!bestFace || (f.w * f.h > bestFace.w * bestFace.h)) bestFace = f;
-        }
+      for (const f of s.faces || []) {
+        // Streamer webcams are situated in the edges or corners (x < 40% or x > 60%)
+        const isEdge = (f.cx < width * 0.40 || f.cx > width * 0.60);
+        faceCandidates.push({ ...f, isEdge, score: (f.w * f.h) * (isEdge ? 5.0 : 1.0) });
       }
     }
+    faceCandidates.sort((a, b) => b.score - a.score);
+    bestFace = faceCandidates[0] || null;
 
     let topCrop;
     if (bestFace) {
-      const boxW = Math.max(480, Math.min(width, Math.round(bestFace.w * 3.4)));
-      const boxH = Math.max(340, Math.min(height, Math.round(boxW * 760 / 1080)));
+      const boxW = Math.max(390, Math.min(width, Math.round(bestFace.w * 3.2)));
+      const boxH = Math.max(230, Math.min(height, Math.round(boxW * 640 / 1080)));
       const evenW = Math.floor(boxW / 2) * 2;
       const evenH = Math.floor(boxH / 2) * 2;
-      const boxX = Math.max(0, Math.min(width - evenW, Math.round(bestFace.cx - evenW / 2)));
+      // If the streamer is on the left edge, lock left to 0
+      let boxX = Math.max(0, Math.min(width - evenW, Math.round(bestFace.cx - evenW / 2)));
+      if (bestFace.cx < width * 0.28) boxX = 0;
+      else if (bestFace.cx > width * 0.72) boxX = width - evenW;
       const boxY = Math.max(0, Math.min(height - evenH, Math.round(bestFace.cy - evenH / 2)));
-      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:760:force_original_aspect_ratio=increase,crop=1080:760`;
+      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:640:force_original_aspect_ratio=increase,crop=1080:640`;
     } else {
-      topCrop = `crop=w=iw:h=round(iw*760/1080):x=0:y=0,scale=1080:760`;
+      // Golden 1:2 ratio fallback: 1080x640 webcam on top
+      topCrop = `crop=w=390:h=231:x=0:y=420,scale=1080:640:force_original_aspect_ratio=increase,crop=1080:640`;
     }
 
-    const bottomCrop = `scale=1080:1160:force_original_aspect_ratio=increase,crop=1080:1160`;
-    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=754:w=1080:h=12:color=black@0.9:t=fill[v0]`;
+    const bottomCrop = `scale=-1:1280,crop=1080:1280`;
+    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=637:w=1080:h=6:color=black:t=fill[v0]`;
     return { graph, mode: 'split stacked', complex: true, isSplit: true, previewCenters: [50] };
   }
 
@@ -1336,9 +1394,11 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   // Sync the source to Drive in the background. Awaiting a full-video upload
   // here made users stare at "processing" for many extra minutes even though
   // their clips were already ready.
-  driveUpload(finalVideo)
-    .then(file => console.log(`Google Drive source sync complete: ${file?.name || finalVideo}`))
-    .catch(err => console.warn('Google Drive source sync:', err.message));
+  if (process.env.CLIPSTREAM_SYNC_RAW_SOURCES === 'true') {
+    driveUpload(finalVideo)
+      .then(file => console.log(`Google Drive source sync complete: ${file?.name || finalVideo}`))
+      .catch(err => console.warn('Google Drive source sync:', err.message));
+  }
   return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null };
 }
 
@@ -1546,7 +1606,7 @@ async function applyReaction(exportPath, reactionFile) {
   const tmpOut = exportPath.replace(/\.mp4$/, '-reac.mp4');
   const args = ['-y', '-i', exportPath, '-stream_loop', '-1', '-i', reactionFile, '-filter_complex', fc, '-map', '[v]', '-map', audioMap];
   if (outDur > 0) args.push('-t', String(outDur));
-  args.push('-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmpOut);
+  args.push(...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmpOut);
   await new Promise((res, rej) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? rej(new Error('reaction composite ffmpeg failed')) : res()));
   fs.renameSync(tmpOut, exportPath);
 }
@@ -1846,6 +1906,23 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, { stats: storageStats(), settings: loadCleanupSettings() });
     return;
   }
+  if (url.pathname === '/api/cookies/upload' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(cookiesPath, body, 'utf8');
+        console.log('✅ Updated data/cookies.txt with new browser session cookies!');
+        sendJson(res, 200, { success: true, message: 'Cookies updated! YouTube authenticated.' });
+      } catch (err) {
+        sendJson(res, 500, { error: err.message });
+      }
+    });
+    return;
+  }
+
   if (url.pathname === '/api/storage/settings' && req.method === 'POST') {
     let body = '';
     req.on('data', c => body += c);
@@ -2022,7 +2099,8 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname === '/api/live/status' && req.method === 'GET') {
-    const session = live.getSession(url.searchParams.get('sessionId') || '');
+    const qId = url.searchParams.get('sessionId');
+    const session = qId ? live.getSession(qId) : (live.getActiveSession() || live.listSessions().slice(-1)[0]);
     if (!session) { sendJson(res, 404, { error: 'Live session not found.' }); return; }
     sendJson(res, 200, { success: true, session });
     return;
@@ -2278,9 +2356,11 @@ const server = http.createServer((req, res) => {
           driveSource: null,
           driveSourceError: null
         };
-        driveUpload(savedPath)
-          .then(file => console.log(`Google Drive source sync complete: ${file?.name || savedPath}`))
-          .catch(err => console.warn('Google Drive source sync:', err.message));
+        if (process.env.CLIPSTREAM_SYNC_RAW_SOURCES === 'true') {
+          driveUpload(savedPath)
+            .then(file => console.log(`Google Drive source sync complete: ${file?.name || savedPath}`))
+            .catch(err => console.warn('Google Drive source sync:', err.message));
+        }
         const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
@@ -2478,7 +2558,7 @@ const server = http.createServer((req, res) => {
         } else {
           ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
         }
-        ffmpegArgs.push('-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
+        ffmpegArgs.push(...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
         execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, async (err) => {

@@ -1,7 +1,6 @@
 """Sample subject/face locations in a clip for a subject-aware vertical crop."""
 import json
 import sys
-
 import cv2
 
 
@@ -18,11 +17,10 @@ def main():
     upper = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_upperbody.xml")
     
     samples = []
-    step = 0.5  # Sample every 0.5s for smoother subject tracking
+    step = 2.0  # Sample every 2.0s to minimize CPU load and prevent fan spin
     t = 0.0
     frame_gap = max(1, int(round(step * fps)))
     cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
-    last_known_cx = width / 2.0
 
     while t <= duration + 0.001:
         ok, frame = cap.read()
@@ -31,31 +29,41 @@ def main():
         scale = min(1.0, 720.0 / max(frame.shape[1], 1))
         small = cv2.resize(frame, None, fx=scale, fy=scale) if scale < 1 else frame
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        gray = cv2.equalizeHist(gray)
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+        cl = clahe.apply(gray)
         
-        found = list(front.detectMultiScale(gray, scaleFactor=1.08, minNeighbors=3, minSize=(20, 20)))
-        for box in profile.detectMultiScale(gray, scaleFactor=1.08, minNeighbors=3, minSize=(20, 20)):
+        found = list(front.detectMultiScale(cl, scaleFactor=1.05, minNeighbors=3, minSize=(25, 25)))
+        for box in profile.detectMultiScale(cl, scaleFactor=1.05, minNeighbors=3, minSize=(25, 25)):
             if not any(abs(int(box[0]) - int(other[0])) < int(box[2] * 0.5) and abs(int(box[1]) - int(other[1])) < int(box[3] * 0.5) for other in found):
                 found.append(box)
                 
-        # If no frontal/profile face found, fall back to upper body detection (person turned sideways/back)
+        # If no face found in high contrast, fallback to upper body
         if not found and not upper.empty():
             body_boxes = upper.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=3, minSize=(40, 40))
             for bx, by, bw, bh in body_boxes:
-                # Top 40% of upper body is head/face region
                 found.append((bx + int(bw * 0.15), by, int(bw * 0.7), int(bh * 0.45)))
 
         faces = []
         for x, y, w, h in found:
             factor = 1.0 / scale
-            faces.append({"cx": round((x + w / 2) * factor, 1), "cy": round((y + h / 2) * factor, 1), "w": round(w * factor, 1), "h": round(h * factor, 1)})
+            fx = (x + w / 2) * factor
+            fy = (y + h / 2) * factor
+            fw = w * factor
+            fh = h * factor
+            # Webcams reside in corners/edges: x < 38% or x > 62%
+            is_edge = (fx < width * 0.38 or fx > width * 0.62)
+            # Edge webcam faces get massive priority over in-game background characters
+            score = (fw * fh) * (15.0 if is_edge else 1.0)
+            faces.append({"cx": round(fx, 1), "cy": round(fy, 1), "w": round(fw, 1), "h": round(fh, 1), "score": float(score)})
         
         if faces:
-            # Sort by proximity to last known speaker position to avoid jumping to background people
-            faces.sort(key=lambda face: (abs(face["cx"] - last_known_cx) - face["w"] * face["h"] * 0.001))
-            last_known_cx = faces[0]["cx"]
+            # Sort by score descending (highest priority to edge streamer webcam)
+            faces.sort(key=lambda f: f["score"], reverse=True)
             
         samples.append({"t": round(t, 3), "faces": faces[:4]})
+        # Early exit if we have at least 4 solid face samples (streamer cam is stationary)
+        if len([s for s in samples if s["faces"]]) >= 4:
+            break
         for _ in range(frame_gap - 1):
             if not cap.grab():
                 break

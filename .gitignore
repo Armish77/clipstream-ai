@@ -5,3 +5,8 @@ data/
 public/downloads/
 public/exports/
 npm-debug.log*
+scratch/
+__pycache__/
+*.mp4
+clipstream-ai/
+peakcut*.html

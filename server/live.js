@@ -45,7 +45,12 @@
 import fs from 'fs';
 import path from 'path';
 import tls from 'tls';
+import { fileURLToPath } from 'url';
 import { execFile, spawn } from 'child_process';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_DATA_DIR = path.resolve(__dirname, '../data');
 import { createHash } from 'crypto';
 
 const SEGMENT_SECONDS = 10;
@@ -74,6 +79,25 @@ function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024) {
 }
 
 let pythonBinCache = null;
+let _nvencChecked = null;
+function canUseNvenc() {
+  if (_nvencChecked !== null) return _nvencChecked;
+  try {
+    const { execSync } = require('child_process');
+    execSync('ffmpeg -f lavfi -i testsrc=duration=1:size=320x240:rate=1 -c:v h264_nvenc -f null -', { timeout: 3000, stdio: 'pipe' });
+    _nvencChecked = true;
+  } catch {
+    _nvencChecked = false;
+  }
+  return _nvencChecked;
+}
+
+function getH264EncoderArgs(bitrate = '6500k') {
+  if (canUseNvenc()) {
+    return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '8500k', '-bufsize', '14000k', '-pix_fmt', 'yuv420p'];
+  }
+  return ['-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-threads', '4', '-pix_fmt', 'yuv420p'];
+}
 async function pythonBin() {
   if (pythonBinCache) return pythonBinCache;
   const defaultVenv = 'C:\\clipper\\.venv\\Scripts\\python.exe';
@@ -105,7 +129,7 @@ async function pythonBin() {
 let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies-from-browser', 'chrome']
 function ytWorkaroundCandidates() {
   const list = [];
-  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.resolve('data/cookies.txt');
+  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.join(PROJECT_DATA_DIR, 'cookies.txt');
   const hasCookie = fs.existsSync(cookieFile);
   if (hasCookie) {
     list.push(['--cookies', cookieFile]);
@@ -465,7 +489,7 @@ export function createLiveManager(deps) {
         await execFileP('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', assembled], 300000);
         const relStart = startSec - segStartAt(s, chosen[0].index);
         const trimmed = path.join(workDir, 'clip-source.mp4');
-        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '160k', trimmed], 300000);
+        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, ...getH264EncoderArgs('4000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000);
 
         // Real captions only: transcribe this window with the VOD ASR worker.
         let asr = { segments: [] };
@@ -497,7 +521,7 @@ export function createLiveManager(deps) {
           if (framing.complex) args.push('-filter_complex', framing.graph, '-map', '[v0]', '-map', '0:a?');
           else args.push('-vf', framing.graph, '-map', '0:v?', '-map', '0:a?');
         }
-        args.push('-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
+        args.push('-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100', ...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
         await execFileP('ffmpeg', args, 600000);
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;
@@ -1458,7 +1482,7 @@ export function createLiveManager(deps) {
         try {
           await execFileP('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=0x12161C:s=1080x1920:r=30:d=2', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
             '-vf', `drawtext=fontfile='${escFont}':text='${title}':fontcolor=white:fontsize=64:x=(w-text_w)/2:y=(h-text_h)/2`,
-            '-t', '2', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', card], 120000);
+            '-t', '2', ...getH264EncoderArgs('4000k'), '-c:a', 'aac', '-shortest', card], 120000);
           if (fs.existsSync(card)) parts.push(card);
         } catch { /* title card is best-effort */ }
       }
@@ -1470,7 +1494,7 @@ export function createLiveManager(deps) {
         await execFileP('ffmpeg', ['-y', '-i', src, '-t', '12',
           '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,fade=t=in:st=0:d=0.3,fade=t=out:st=11.6:d=0.4,format=yuv420p',
           '-af', 'aresample=48000,afade=t=in:st=0:d=0.3,afade=t=out:st=11.6:d=0.4',
-          '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '160k', part], 600000);
+          ...getH264EncoderArgs('5000k'), '-c:a', 'aac', '-b:a', '160k', part], 600000);
         parts.push(part); totalSec += 12;
       }
       if (parts.length < 2) throw new Error('Not enough finished clip files were found on disk to build the recap.');
