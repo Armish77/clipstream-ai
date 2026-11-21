@@ -972,9 +972,10 @@ function cropPathExpression(points, cropWidth, sourceWidth, duration) {
 // result instead of analysing a second time. Key: path|start|duration.
 const framingCache = new Map();
 
-async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'speed') {
+async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
   // Speed 50/50 Layout (Top: Facecam 1080x960, Middle: Captions, Bottom: Gameplay 1080x960)
-  if (framingStyle === 'speed' || framingStyle === 'split' || framingStyle === 'stacked' || framingStyle === 'face') {
+  // ONLY for live streams / gameplay clipping when explicitly requested as speed / split / stacked
+  if (framingStyle === 'speed' || framingStyle === 'split' || framingStyle === 'stacked') {
     let analysis = null;
     try {
       analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 120000);
@@ -2393,7 +2394,7 @@ const server = http.createServer((req, res) => {
         const inputUrl = (payload.url || '').trim();
         const captionLang = payload.captionLang === 'english' ? 'english' : 'hinglish';
         const captionStyle = payload.captionStyle || 'hormozi';
-        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(payload.framingStyle) ? payload.framingStyle : 'speed';
+        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
 
         if (!inputUrl) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -2441,7 +2442,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/process-upload' && req.method === 'POST') {
     const captionLang = url.searchParams.get('captionLang') === 'english' ? 'english' : 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
-    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'speed';
+    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
     const uploadId = `upload-${Date.now()}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
@@ -2581,7 +2582,7 @@ const server = http.createServer((req, res) => {
         const escapedAssPath = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
         // Reuse the framing analysed during processing when available, so
         // the export crop is exactly the crop the preview showed.
-        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(p.framingStyle) ? p.framingStyle : 'speed';
+        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(p.framingStyle) ? p.framingStyle : 'face';
         let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`) || framingCache.get(`${inputVideo}|${startTime}|${duration}`);
         if (!framing) {
           try {
