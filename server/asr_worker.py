@@ -39,7 +39,7 @@ def av_offset_seconds(video_path):
 
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
-    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "tiny"
+    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "base"
     try:
         from faster_whisper import WhisperModel
     except Exception as exc:
@@ -57,19 +57,15 @@ def main():
             raise RuntimeError("FFmpeg audio extraction failed: " + extract.stderr[-1200:])
 
         def load_whisper(name):
-            # GPU first when one is usable (a laptop RTX card transcribes
-            # several times faster than CPU); any failure falls through to
-            # CPU silently. Prefer the local cache: it avoids the Hugging
-            # Face download path entirely (which some hub versions break
-            # even for cached models) and makes repeat runs offline-fast.
+            # GPU first on RTX hardware (fast, zero CPU load, perfectly synced word timestamps)
             try:
-                return WhisperModel(name, device="cuda", compute_type="float16", local_files_only=True)
+                return WhisperModel(name, device="cuda", compute_type="float16")
             except Exception:
                 pass
             try:
-                return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=3, local_files_only=True)
+                return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=4)
             except Exception:
-                return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=3)
+                return WhisperModel("tiny", device="cpu", compute_type="int8", cpu_threads=3)
 
         def load_cpu_whisper(name):
             try:

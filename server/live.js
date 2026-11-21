@@ -46,7 +46,7 @@ import fs from 'fs';
 import path from 'path';
 import tls from 'tls';
 import { fileURLToPath } from 'url';
-import { execFile, spawn } from 'child_process';
+import { execFile, execSync, spawn } from 'child_process';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -83,7 +83,6 @@ let _nvencChecked = null;
 function canUseNvenc() {
   if (_nvencChecked !== null) return _nvencChecked;
   try {
-    const { execSync } = require('child_process');
     execSync('ffmpeg -f lavfi -i testsrc=duration=1:size=320x240:rate=1 -c:v h264_nvenc -f null -', { timeout: 3000, stdio: 'pipe' });
     _nvencChecked = true;
   } catch {

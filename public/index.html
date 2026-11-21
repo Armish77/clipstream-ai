@@ -2752,6 +2752,7 @@ async function loadAllLiveClips() {
   } catch {}
 }
 
+let lastRenderedLiveClipsSig = '';
 function renderLiveClips(sessionClips) {
   const list = document.getElementById('live-clips-list');
   if (!list) return;
@@ -2763,6 +2764,13 @@ function renderLiveClips(sessionClips) {
 
   const badge = document.getElementById('live-clips-count-badge');
   if (badge) badge.textContent = `${clipsToShow.filter(c => c.status === 'ready').length} Ready`;
+
+  const newSig = clipsToShow.map(c => `${c.id}:${c.status}:${c.downloadUrl || ''}`).join('|');
+  // Avoid re-rendering DOM every 3s if nothing changed, which stops video playback/preview from reloading!
+  if (newSig === lastRenderedLiveClipsSig && list.children.length > 0) {
+    return;
+  }
+  lastRenderedLiveClipsSig = newSig;
 
   if (clipsToShow.length) {
     list.innerHTML = clipsToShow.map(clipCardHtml).join('');

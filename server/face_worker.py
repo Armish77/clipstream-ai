@@ -1,31 +1,75 @@
 """Sample subject/face locations in a clip for a subject-aware vertical crop."""
 import json
+import os
+import subprocess
 import sys
 import cv2
+import numpy as np
+
+
+def read_frames_ffmpeg(video_path, start_s, duration, step=2.0):
+    """Fallback frame reader using ffmpeg pipe when cv2.VideoCapture cannot open container."""
+    frames = []
+    # Probe dimensions
+    cmd_probe = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "json", video_path]
+    try:
+        p = subprocess.run(cmd_probe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+        info = json.loads(p.stdout).get("streams", [{}])[0]
+        width = int(info.get("width") or 1920)
+        height = int(info.get("height") or 1080)
+    except Exception:
+        width, height = 1920, 1080
+
+    t = start_s
+    while t <= start_s + duration + 0.1 and len(frames) < 5:
+        cmd = ["ffmpeg", "-y", "-ss", str(max(0, t)), "-i", video_path, "-vframes", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+            if len(res.stdout) > 1000:
+                arr = np.frombuffer(res.stdout, dtype=np.uint8)
+                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if img is not None:
+                    frames.append((round(t - start_s, 2), img))
+        except Exception:
+            pass
+        t += step
+    return width, height, 30.0, frames
 
 
 def main():
     video_path, start_s, duration = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-    cap = cv2.VideoCapture(video_path)
-    if not cap.isOpened():
-        raise RuntimeError("OpenCV could not read the source video.")
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     front = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     profile = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
     upper = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_upperbody.xml")
-    
-    samples = []
-    step = 2.0  # Sample every 2.0s to minimize CPU load and prevent fan spin
-    t = 0.0
-    frame_gap = max(1, int(round(step * fps)))
-    cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
 
-    while t <= duration + 0.001:
-        ok, frame = cap.read()
-        if not ok:
-            break
+    raw_frames = []
+    width, height, fps = 1920, 1080, 30.0
+
+    cap = cv2.VideoCapture(video_path)
+    if cap.isOpened():
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1920
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        step = 2.0
+        frame_gap = max(1, int(round(step * fps)))
+        cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
+        t = 0.0
+        while t <= duration + 0.001 and len(raw_frames) < 6:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            raw_frames.append((round(t, 2), frame))
+            for _ in range(frame_gap - 1):
+                if not cap.grab():
+                    break
+            t += step
+        cap.release()
+
+    if not raw_frames:
+        width, height, fps, raw_frames = read_frames_ffmpeg(video_path, start_s, duration)
+
+    samples = []
+    for cur_t, frame in raw_frames:
         scale = min(1.0, 720.0 / max(frame.shape[1], 1))
         small = cv2.resize(frame, None, fx=scale, fy=scale) if scale < 1 else frame
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
@@ -37,7 +81,6 @@ def main():
             if not any(abs(int(box[0]) - int(other[0])) < int(box[2] * 0.5) and abs(int(box[1]) - int(other[1])) < int(box[3] * 0.5) for other in found):
                 found.append(box)
                 
-        # If no face found in high contrast, fallback to upper body
         if not found and not upper.empty():
             body_boxes = upper.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=3, minSize=(40, 40))
             for bx, by, bw, bh in body_boxes:
@@ -50,25 +93,19 @@ def main():
             fy = (y + h / 2) * factor
             fw = w * factor
             fh = h * factor
-            # Webcams reside in corners/edges: x < 38% or x > 62%
+            # Webcams reside in corners/edges (x < 38% or x > 62%)
             is_edge = (fx < width * 0.38 or fx > width * 0.62)
             # Edge webcam faces get massive priority over in-game background characters
             score = (fw * fh) * (15.0 if is_edge else 1.0)
             faces.append({"cx": round(fx, 1), "cy": round(fy, 1), "w": round(fw, 1), "h": round(fh, 1), "score": float(score)})
         
         if faces:
-            # Sort by score descending (highest priority to edge streamer webcam)
             faces.sort(key=lambda f: f["score"], reverse=True)
             
-        samples.append({"t": round(t, 3), "faces": faces[:4]})
-        # Early exit if we have at least 4 solid face samples (streamer cam is stationary)
+        samples.append({"t": cur_t, "faces": faces[:4]})
         if len([s for s in samples if s["faces"]]) >= 4:
             break
-        for _ in range(frame_gap - 1):
-            if not cap.grab():
-                break
-        t += step
-    cap.release()
+
     print(json.dumps({"width": width, "height": height, "fps": fps, "samples": samples}))
 
 

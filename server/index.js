@@ -844,14 +844,15 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
   const st = ASS_STYLES[styleName] || ASS_STYLES.hormozi;
   const isMiddleHeading = contextFit || captionPlacement === 'middle';
   const marginV = isMiddleHeading ? 960 : 300;
-  const fontName = isMiddleHeading ? 'Arial Black' : 'Arial';
-  const fontSize = isMiddleHeading ? Math.max(64, st.size) : st.size;
+  const fontName = isMiddleHeading ? 'Impact' : 'Arial Black';
+  const fontSize = isMiddleHeading ? 76 : st.size;
   const capPrimary = st.primary || '&H00FFFFFF&';
+  const capActive = isMiddleHeading ? '&H0000FFFF&' : (st.active || '&H0000FFFF&');
   const capOutline = st.outlineCol || '&H00000000&';
   const capBack = st.back || '&H00000000&';
   const capBorder = st.borderStyle || 1;
-  const outlineThick = isMiddleHeading ? Math.max(6, st.outline) : st.outline;
-  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Cap,${fontName},${fontSize},${capPrimary},${capPrimary},${capOutline},${capBack},-1,0,0,0,100,100,0,0,${capBorder},${outlineThick},${st.shadow},2,60,60,${marginV},1\nStyle: Hook,Arial,52,&H00000000,&H00000000,${hookColorAss},&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,50,50,140,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
+  const outlineThick = isMiddleHeading ? 8 : (st.outline || 5);
+  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Cap,${fontName},${fontSize},${capPrimary},${capPrimary},${capOutline},${capBack},-1,0,0,0,100,100,1,0,${capBorder},${outlineThick},${st.shadow || 2},2,60,60,${marginV},1\nStyle: Hook,Arial,52,&H00000000,&H00000000,${hookColorAss},&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,50,50,140,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
   const escape = value => String(value || '').replace(/\\/g, '\\\\').replace(/[{}]/g, '\\$&').replace(/\r?\n/g, ' ');
   const events = [];
   // Clean in-frame captions only: no forced top-screen title box crowding the subject.
@@ -897,9 +898,12 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
     }
     let offset = 0, fsOverride = '';
     const rendered = groups.map(group => {
-      const line = group.map((word, index) => (offset + index) === shownActive
-        ? `{\\c${st.active}}${escape(word)}{\\c${capPrimary}}`
-        : escape(word)).join(' ');
+      const line = group.map((word, index) => {
+        const text = isMiddleHeading ? escape(word).toUpperCase() : escape(word);
+        return (offset + index) === shownActive
+          ? `{\\c${capActive}}${text}{\\c${capPrimary}}`
+          : text;
+      }).join(' ');
       const w = estWidth(group.join(' '), st.size);
       if (w > MAX_LINE_W) {
         const scaled = Math.max(30, Math.floor(st.size * MAX_LINE_W / w));
@@ -972,27 +976,24 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
 
     let topCrop;
     if (bestFace) {
-      const boxW = Math.max(420, Math.min(width, Math.round(bestFace.w * 3.6)));
+      // Speed Layout: Crop tightly around streamer webcam face and chest (no gameplay in top half)
+      const boxW = Math.max(340, Math.min(width, Math.round(bestFace.w * 3.0)));
       const boxH = Math.max(300, Math.min(height, Math.round(boxW * 960 / 1080)));
       const evenW = Math.floor(boxW / 2) * 2;
       const evenH = Math.floor(boxH / 2) * 2;
       
-      let boxX = Math.max(0, Math.min(width - evenW, Math.round(bestFace.cx - evenW / 2)));
-      if (bestFace.cx < width * 0.35) boxX = 0;
-      else if (bestFace.cx > width * 0.65) boxX = width - evenW;
-
-      let boxY = Math.max(0, Math.min(height - evenH, Math.round(bestFace.cy - evenH / 2)));
-      if (bestFace.cy < height * 0.35) boxY = 0;
-      else if (bestFace.cy > height * 0.65) boxY = height - evenH;
+      // Center directly on face cx and cy
+      const boxX = Math.max(0, Math.min(width - evenW, Math.round(bestFace.cx - evenW / 2)));
+      const boxY = Math.max(0, Math.min(height - evenH, Math.round(bestFace.cy - evenH * 0.42)));
 
       topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960`;
     } else {
-      // 50/50 half layout fallback: top-left streamer facecam on top (1080x960)
-      topCrop = `crop=w=460:h=408:x=0:y=0,scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960`;
+      // Fallback streamer webcam: top-left corner webcam box (480x426) scaled to 1080x960
+      topCrop = `crop=w=480:h=426:x=30:y=60,scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960`;
     }
 
-    // Bottom 50% half: actual gameplay scaled and cropped to fill 1080x960
-    const bottomCrop = `scale=-1:960,crop=1080:960`;
+    // Bottom 50% half: actual gameplay centered (1080x960)
+    const bottomCrop = `crop=1080:960:(iw-1080)/2:(ih-960)/2`;
     const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=956:w=1080:h=8:color=black:t=fill[v0]`;
     return { graph, mode: 'split stacked', complex: true, isSplit: true, previewCenters: [50] };
   }
@@ -2625,15 +2626,18 @@ const server = http.createServer((req, res) => {
   let safePath = path.normalize(url.pathname).replace(/^(\.\.[\\/\\\\])+/, '');
   if (safePath === '/' || safePath === '\\') safePath = '/index.html';
   let filePath = path.join(PUBLIC_DIR, safePath);
-  if (!fs.existsSync(filePath)) filePath = path.join(PUBLIC_DIR, 'index.html');
+  if (!fs.existsSync(filePath)) {
+    if (safePath.includes('exports') || safePath.includes('downloads')) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Media file not found or still rendering');
+      return;
+    }
+    filePath = path.join(PUBLIC_DIR, 'index.html');
+  }
 
   const stat = fs.statSync(filePath);
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-
-  // Media files carry unique per-job names, so the browser may cache them
-  // hard (instant replays and reloads). The HTML shell must never be cached,
-  // or an app update would not show up on the next visit.
   const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=86400';
   const isMedia = ext === '.mp4' || ext === '.webm';
 
@@ -2641,9 +2645,9 @@ const server = http.createServer((req, res) => {
     const range = req.headers.range;
     if (range) {
       const parts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
+      const start = parts[0] ? parseInt(parts[0], 10) : 0;
       const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-      const chunksize = end - start + 1;
+      const chunksize = Math.max(0, end - start + 1);
       res.writeHead(206, {
         'Content-Range': `bytes ${start}-${end}/${stat.size}`,
         'Accept-Ranges': 'bytes',
@@ -2651,7 +2655,21 @@ const server = http.createServer((req, res) => {
         'Content-Type': contentType,
         'Cache-Control': cacheControl
       });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
       fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, {
+        'Content-Length': stat.size,
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': cacheControl
+      });
+      res.end();
       return;
     }
   }
@@ -2662,6 +2680,10 @@ const server = http.createServer((req, res) => {
     'Cache-Control': cacheControl,
     ...(isMedia ? { 'Accept-Ranges': 'bytes' } : {})
   });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
   fs.createReadStream(filePath).pipe(res);
 });
 
