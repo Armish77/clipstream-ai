@@ -1255,11 +1255,14 @@ async function makeClipThumbnail(videoPath, framing, seekTime, titleText, outPat
 }
 
 async function analyzeWithAI(duration, cues, localPath) {
-  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
+  const astraKey = process.env.ASTRA_API_KEY;
+  const geminiKey = (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.startsWith('AIza')) ? process.env.GEMINI_API_KEY : null;
+  const apiKey = astraKey || process.env.CLIPSTREAM_AI_KEY || geminiKey || process.env.OPENAI_API_KEY;
   if (!apiKey || !cues.length) {
     globalThis.lastClipSelectionEngine = 'local transcript scorer';
     return rerankLocalMoments(duration, cues, localPath);
   }
+  globalThis.lastClipSelectionEngine = astraKey ? 'Astra Cloud AI (GPT-6.1)' : 'Cloud AI Scorer';
   const transcript = cues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n');
   const chunks = [];
   // Keep every part of a long video's transcript in scope; ask one candidate per time block.
@@ -1271,9 +1274,25 @@ async function analyzeWithAI(duration, cues, localPath) {
     const found = [];
     const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
     let responseText;
-    if (process.env.GEMINI_API_KEY) {
+    if (astraKey) {
+      const model = process.env.ASTRA_MODEL || 'gpt-6.1-sol';
+      const endpoint = (process.env.ASTRA_API_BASE || 'https://api.xingchiapi.com/v1').replace(/\/+$/, '') + '/responses';
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'authorization': `Bearer ${astraKey}`,
+          'user-agent': 'opencode/1.0.0'
+        },
+        body: JSON.stringify({ model, input: prompt })
+      });
+      if (!response.ok) throw new Error(`Astra AI request failed (${response.status})`);
+      const resData = await response.json();
+      const assistantMsg = (resData.output || []).find(o => o.role === 'assistant');
+      responseText = assistantMsg?.content?.[0]?.text;
+    } else if (geminiKey) {
       const model = process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash';
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } })
       });
@@ -1287,7 +1306,8 @@ async function analyzeWithAI(duration, cues, localPath) {
       if (!response.ok) throw new Error(`AI request failed (${response.status})`);
       responseText = (await response.json()).choices?.[0]?.message?.content;
     }
-    const parsed = JSON.parse(responseText || '{}');
+    const cleanJson = (responseText || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanJson || '{}');
     for (const clip of (parsed.clips || []).slice(0, 1)) {
       const start = Math.max(0, Number(clip.start));
       const end = Math.min(duration, Number(clip.end));
