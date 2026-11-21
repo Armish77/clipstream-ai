@@ -948,12 +948,9 @@ function cropPathExpression(points, cropWidth, sourceWidth, duration) {
 // result instead of analysing a second time. Key: path|start|duration.
 const framingCache = new Map();
 
-async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
-  // Streamer Facecam + Gameplay Stacked Layout (9:16 vertical)
-  // Top (1080x760): Streamer facecam cropped around speaker face/webcam
-  // Divider banner (1080x12): Sleek separator where viral heading captions sit
-  // Bottom (1080x1160): Main gameplay / stream screen
-  if (framingStyle === 'split' || framingStyle === 'stacked') {
+async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'speed') {
+  // Speed 50/50 Layout (Top: Facecam 1080x960, Middle: Captions, Bottom: Gameplay 1080x960)
+  if (framingStyle === 'speed' || framingStyle === 'split' || framingStyle === 'stacked' || framingStyle === 'face') {
     let analysis = null;
     try {
       analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 120000);
@@ -1333,29 +1330,41 @@ async function analyzeWithAI(duration, cues, localPath) {
 // Same YouTube bot-wall defence as live.js: on a "Sign in to confirm you're
 // not a bot" error, walk the workaround list (cookies.txt → browser cookies
 // → alternate player clients → other browsers) and remember what worked.
+const POT_SERVER_HOME = 'C:\\Users\\armis\\bgutil-ytdlp-pot-provider\\server';
+const HAS_POT = fs.existsSync(path.join(POT_SERVER_HOME, 'build', 'generate_once.js'));
+const POT_ARGS = HAS_POT ? ['--extractor-args', `youtubepot-bgutilscript:server_home=${POT_SERVER_HOME}`] : [];
+
 let ytWorkaroundVod = null;
 function ytWorkaroundCandidatesVod() {
   const list = [];
-  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.resolve('data/cookies.txt');
-  try { if (fs.existsSync(cookieFile)) list.push(['--cookies', cookieFile]); } catch { /* no file */ }
-  const forced = process.env.CLIPSTREAM_YT_COOKIES;
-  if (forced && forced !== 'none') list.push(['--cookies-from-browser', forced]);
-  list.push(['--cookies-from-browser', 'chrome']);
+  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.join(DATA_DIR, 'cookies.txt');
+  const hasCookies = fs.existsSync(cookieFile) && fs.statSync(cookieFile).size > 100;
+
+  if (hasCookies && HAS_POT) {
+    list.push(['--cookies', cookieFile, ...POT_ARGS]);
+  }
+  if (hasCookies) {
+    list.push(['--cookies', cookieFile]);
+  }
+  if (HAS_POT) {
+    list.push([...POT_ARGS]);
+    list.push([...POT_ARGS, '--extractor-args', 'youtube:player-client=mweb,tv,web_safari']);
+  }
   list.push(['--extractor-args', 'youtube:player_client=android_vr']);
   list.push(['--extractor-args', 'youtube:player_client=ios']);
   list.push(['--extractor-args', 'youtube:player_client=tv']);
   list.push(['--extractor-args', 'youtube:player_client=web_safari']);
   list.push(['--extractor-args', 'youtube:player_client=android']);
-  list.push(['--cookies-from-browser', 'edge']);
-  list.push(['--cookies-from-browser', 'firefox']);
   return list;
 }
 function describeWorkaroundVod(prefix) {
   if (!prefix) return 'plain';
-  if (prefix[0] === '--cookies') return 'cookies.txt file';
-  if (prefix[0] === '--cookies-from-browser') return `${prefix[1]} cookies`;
-  const m = /player_client=([\w,]+)/.exec(prefix[1] || '');
-  return m ? `${m[1]} player` : prefix.join(' ');
+  const str = prefix.join(' ');
+  if (str.includes('--cookies') && str.includes('youtubepot')) return 'cookies.txt + BotGuard PO Token';
+  if (str.includes('--cookies')) return 'cookies.txt file';
+  if (str.includes('youtubepot')) return 'BotGuard PO Token';
+  const m = /player_client=([\w,]+)/.exec(str);
+  return m ? `${m[1]} player` : str;
 }
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
@@ -1369,7 +1378,9 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     throw new Error('Use a public HTTPS video link (YouTube, Twitch, Kick, Drive, Dropbox, Loom, Rumble or a direct video file).');
   }
   const fallbackId = extractYouTubeId(inputUrl) || `vid_${createHash('md5').update(inputUrl).digest('hex').slice(0, 8)}`;
-  const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile('python', ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
+  const defaultVenvPython = 'C:\\clipper\\.venv\\Scripts\\python.exe';
+  const pythonExecutable = fs.existsSync(defaultVenvPython) ? defaultVenvPython : (process.env.CLIPSTREAM_PYTHON || 'python');
+  const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
   const run = async (args, timeout = 300000) => {
     const attempt = prefix => runOnce([...(prefix || []), ...args], timeout);
     try { return await attempt(ytWorkaroundVod); }
@@ -1382,7 +1393,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
         tried.push(describeWorkaroundVod(prefix));
         try { const out = await attempt(prefix); ytWorkaroundVod = prefix; return out; } catch (e) { lastErr = e; /* try the next workaround */ }
       }
-      throw new Error(`YouTube's bot wall blocked every route (tried: ${tried.join(', ')}). The reliable fix is a cookies.txt in the app's data folder — export it from Chrome with the "Get cookies.txt LOCALLY" extension while signed in to YouTube, save it as data\\cookies.txt, then try again. Last error: ${String(lastErr.message).slice(-220)}`);
+      throw new Error(`YouTube's bot wall blocked this video URL (tried: ${tried.join(', ')}). To clip this video without restrictions, click "Upload Video File" below to process the MP4 file directly — Whisper transcription and Speed 50/50 layout run 100% locally on your RTX GPU with zero rate limits! Or export full Google session cookies including .google.com (SID, SSID) into data\\cookies.txt. Last error: ${String(lastErr.message).slice(-220)}`);
     }
   };
   const info = await run(['--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', inputUrl], 90000);
@@ -1406,7 +1417,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   }
   if (!fs.existsSync(finalVideo) || fs.statSync(finalVideo).size < 100000) {
     console.log(`Downloading source video ${actualId}...`);
-    await run(['--js-runtimes', 'node', '--remote-components', 'ejs:github', '-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '--merge-output-format', 'mp4', '--no-playlist', '--force-overwrites', '-o', finalVideo, inputUrl], 600000);
+    await run(['-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '--merge-output-format', 'mp4', '--no-playlist', '--force-overwrites', '-o', finalVideo, inputUrl], 600000);
   }
   if (!fs.existsSync(finalVideo)) throw new Error('yt-dlp did not produce an MP4 file. Check that FFmpeg is installed and the URL is publicly accessible.');
   let transcriptSource = 'downloaded captions';
@@ -1940,8 +1951,15 @@ const server = http.createServer((req, res) => {
         const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
         fs.mkdirSync(DATA_DIR, { recursive: true });
         fs.writeFileSync(cookiesPath, body, 'utf8');
-        console.log('✅ Updated data/cookies.txt with new browser session cookies!');
-        sendJson(res, 200, { success: true, message: 'Cookies updated! YouTube authenticated.' });
+        ytWorkaroundVod = HAS_POT ? ['--cookies', cookiesPath, ...POT_ARGS] : ['--cookies', cookiesPath];
+        console.log('✅ Updated data/cookies.txt with new browser session cookies + BotGuard PO Token!');
+        const hasGoogle = body.includes('.google.com') || body.includes('SID');
+        sendJson(res, 200, {
+          success: true,
+          message: hasGoogle
+            ? 'Cookies updated! Full Google authentication active with BotGuard PO Token.'
+            : 'Cookies uploaded! Note: If YouTube blocks again, export with .google.com cookies included or upload the video file directly.'
+        });
       } catch (err) {
         sendJson(res, 500, { error: err.message });
       }
@@ -2293,7 +2311,7 @@ const server = http.createServer((req, res) => {
         const inputUrl = (payload.url || '').trim();
         const captionLang = payload.captionLang === 'english' ? 'english' : 'hinglish';
         const captionStyle = payload.captionStyle || 'hormozi';
-        const framingStyle = ['face', 'smooth', 'center'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
+        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(payload.framingStyle) ? payload.framingStyle : 'speed';
 
         if (!inputUrl) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -2341,7 +2359,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/process-upload' && req.method === 'POST') {
     const captionLang = url.searchParams.get('captionLang') === 'english' ? 'english' : 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
-    const framingStyle = ['face', 'smooth', 'center'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
+    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'speed';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
     const uploadId = `upload-${Date.now()}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
@@ -2481,7 +2499,7 @@ const server = http.createServer((req, res) => {
         const escapedAssPath = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
         // Reuse the framing analysed during processing when available, so
         // the export crop is exactly the crop the preview showed.
-        const framingStyle = ['face', 'smooth', 'center'].includes(p.framingStyle) ? p.framingStyle : 'face';
+        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(p.framingStyle) ? p.framingStyle : 'speed';
         let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`) || framingCache.get(`${inputVideo}|${startTime}|${duration}`);
         if (!framing) {
           try {

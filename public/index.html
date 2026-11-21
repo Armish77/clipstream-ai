@@ -899,10 +899,10 @@
       <div class="space-y-2 text-sm text-zinc-200">
         <label class="flex items-center gap-2 cursor-pointer"><input id="opt-silence" type="checkbox" class="accent-violet-600" onchange="clearTemplateSelection()"> Remove silences — tighten dead air, captions re-timed</label>
         <label class="flex items-center gap-2 cursor-pointer">Layout
-          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full">Full frame 9:16 (speaker)</option><option value="gameplay">Split screen — gameplay below</option></select>
+          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="speed" selected>Speed 50/50 (Facecam top, Gameplay below)</option><option value="gameplay">Split screen — gameplay below</option><option value="full">Full frame 9:16 (speaker)</option></select>
         </label>
         <label class="flex items-center gap-2 cursor-pointer">Framing
-          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face">Face Follow — crop tracks the speaker</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option></select>
+          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="speed" selected>Speed 50/50 — Streamer Webcam top, Gameplay bottom</option><option value="face">Face Follow — crop tracks the speaker</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option></select>
         </label>
       </div>
     </div>
@@ -1153,8 +1153,9 @@ async function startClipping() {
   }, 200);
 
   try {
+    const framingChoice = document.getElementById('opt-framing')?.value || 'speed';
     const res = pendingUploadFile
-      ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}&framingStyle=${encodeURIComponent(document.getElementById('opt-framing')?.value || 'face')}`, {
+      ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}&framingStyle=${encodeURIComponent(framingChoice)}`, {
           method: 'POST',
           headers: { 'x-file-name': pendingUploadFile.name },
           body: pendingUploadFile
@@ -1162,7 +1163,7 @@ async function startClipping() {
       : await fetch('/api/process-video', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: urlInput, captionStyle: chosenStyle, captionLang: chosenLang, framingStyle: document.getElementById('opt-framing')?.value || 'face' })
+          body: JSON.stringify({ url: urlInput, captionStyle: chosenStyle, captionLang: chosenLang, framingStyle: framingChoice })
         });
     pendingUploadFile = null;
     const data = await res.json();
