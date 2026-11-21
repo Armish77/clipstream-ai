@@ -520,7 +520,7 @@ export function createLiveManager(deps) {
           if (framing.complex) args.push('-filter_complex', framing.graph, '-map', '[v0]', '-map', '0:a?');
           else args.push('-vf', framing.graph, '-map', '0:v?', '-map', '0:a?');
         }
-        args.push('-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100', ...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
+        args.push('-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
         await execFileP('ffmpeg', args, 600000);
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;

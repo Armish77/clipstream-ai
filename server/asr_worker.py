@@ -5,6 +5,19 @@ import subprocess
 import sys
 import tempfile
 
+if sys.platform == "win32":
+    try:
+        import site
+        for sp in site.getsitepackages():
+            nvidia_dir = os.path.join(sp, "nvidia")
+            if os.path.isdir(nvidia_dir):
+                for sub in os.listdir(nvidia_dir):
+                    bin_dir = os.path.join(nvidia_dir, sub, "bin")
+                    if os.path.isdir(bin_dir) and hasattr(os, "add_dll_directory"):
+                        os.add_dll_directory(bin_dir)
+    except Exception:
+        pass
+
 
 def av_offset_seconds(video_path):
     """Audio start_time minus video start_time, in seconds.
@@ -73,24 +86,10 @@ def main():
             except Exception:
                 return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=3)
 
-        URDU_ARABIC_MAP = {
-            '\u0627': 'A', '\u0622': 'AA', '\u0628': 'B', '\u067E': 'P', '\u062A': 'T', '\u0679': 'T', '\u062B': 'S',
-            '\u062C': 'J', '\u0686': 'CH', '\u062D': 'H', '\u062E': 'KH', '\u062F': 'D', '\u0688': 'D', '\u0630': 'Z',
-            '\u0631': 'R', '\u0698': 'ZH', '\u0691': 'R', '\u0632': 'Z', '\u0633': 'S', '\u0634': 'SH', '\u0635': 'S',
-            '\u0636': 'Z', '\u0637': 'T', '\u0638': 'Z', '\u0639': 'A', '\u063A': 'GH', '\u0641': 'F', '\u0642': 'Q',
-            '\u06A9': 'K', '\u06AF': 'G', '\u0644': 'L', '\u0645': 'M', '\u0646': 'N', '\u06BA': 'N', '\u0648': 'O',
-            '\u06C1': 'H', '\u06BE': 'H', '\u0621': '', '\u06CC': 'I', '\u06D2': 'E', '\u0629': 'H'
-        }
-
-        def sanitize_arabic_script(s):
-            if not any('\u0600' <= ch <= '\u06FF' or '\u0750' <= ch <= '\u077F' or '\uFB50' <= ch <= '\uFDFF' for ch in s):
-                return s
-            return "".join(URDU_ARABIC_MAP.get(ch, ch if ord(ch) < 128 else " ") for ch in s).strip()
-
         def transcribe_all(active_model, active_task, active_language):
             prompt = None
             if caption_mode == "hinglish":
-                prompt = "Transcribe strictly in English or Romanized Hinglish Latin alphabet (e.g. bhai kya ho raha hai, mast gameplay, epic reaction). Do not output Arabic or Urdu script."
+                prompt = "Transcribe in clean Hindi Devanagari script: भाई क्या चल रहा है, गेमप्ले, रिएक्शन."
             elif caption_mode == "english":
                 prompt = "Translate all speech into clean English. Streamer reaction and gaming moment."
 
@@ -99,6 +98,7 @@ def main():
                 "beam_size": 5,
                 "word_timestamps": True,
                 "vad_filter": True,
+                "vad_parameters": dict(min_silence_duration_ms=400),
                 "language": active_language,
             }
             if prompt:
@@ -115,10 +115,10 @@ def main():
             for segment in segments_iter:
                 words = []
                 for word in segment.words or []:
-                    value = sanitize_arabic_script((word.word or "").strip())
+                    value = (word.word or "").strip()
                     if value:
                         words.append({"text": value, "start": round(float(word.start), 3), "end": round(float(word.end), 3)})
-                text = sanitize_arabic_script((segment.text or "").strip())
+                text = (segment.text or "").strip()
                 if text:
                     result.append({"start": round(float(segment.start), 3), "end": round(float(segment.end), 3), "text": text, "words": words})
             return detected, result

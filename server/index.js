@@ -664,31 +664,54 @@ function restoreEnglishLoanwords(romanText) {
 }
 
 async function aiToHinglish(text) {
-  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
+  const astraKey = process.env.ASTRA_API_KEY;
+  if (astraKey) {
+    try {
+      const endpoint = (process.env.ASTRA_API_BASE || 'https://api.xingchiapi.com/v1').replace(/\/+$/, '') + '/responses';
+      const prompt = `Convert this Hindi or Urdu transcript into natural Roman Hinglish (Hindi written in English alphabet, e.g. "bhai kya ho raha hai", "scene mein kitne characters"). Reply with ONLY the Roman Hinglish text, no quotes, no explanation:\n\n${text}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${astraKey}`,
+          'User-Agent': 'opencode/1.0.0'
+        },
+        body: JSON.stringify({
+          model: process.env.ASTRA_MODEL || 'gpt-6.1-sol',
+          input: prompt
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const msg = data.output?.find(o => o.type === 'message');
+        const txt = msg?.content?.[0]?.text;
+        if (txt) {
+          const cleaned = txt.replace(/^["'\s]+|["'\s]+$/g, '').split('\n')[0].trim();
+          if (cleaned && !/[\u0900-\u097F\u0600-\u06FF]/.test(cleaned)) {
+            return cleaned.toUpperCase();
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Astra AI Hinglish conversion warning:', e.message);
+    }
+  }
+
+  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.OPENAI_API_KEY;
   if (!apiKey) return null;
   const prompt = `Convert this Hindi (Devanagari) transcript line into Roman Hinglish — Hindi written in English letters, exactly the way Indian creators write video captions (examples: तैयार हो जाओ → taiyaar ho jao; लड़का बहुत खुश है → ladka bahut khush hai; सब हंस रहे हैं → sab hans rahe hain). Keep any English words exactly as they are. Keep the same words in the same order — do not add, remove or translate words. Reply with ONLY the converted line, no quotes, no explanation.\n\n${text}`;
   try {
     let responseText;
-    if (process.env.GEMINI_API_KEY) {
-      const model = process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash';
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0 } }),
-        signal: AbortSignal.timeout(20000)
-      });
-      if (!response.ok) return null;
-      responseText = (await response.json()).candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
-    } else {
-      const model = process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini';
-      const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
-      const response = await fetch(endpoint, {
-        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, temperature: 0, messages: [{ role: 'user', content: prompt }] }),
-        signal: AbortSignal.timeout(20000)
-      });
-      if (!response.ok) return null;
-      responseText = (await response.json()).choices?.[0]?.message?.content;
-    }
+    const model = process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini';
+    const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
+    const response = await fetch(endpoint, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, temperature: 0, messages: [{ role: 'user', content: prompt }] }),
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!response.ok) return null;
+    responseText = (await response.json()).choices?.[0]?.message?.content;
     const line = String(responseText || '').replace(/^["'\s]+|["'\s]+$/g, '').split('\n')[0].trim();
     if (!line || /[\u0900-\u097F]/.test(line)) return null;
     const srcWords = text.split(/\s+/).filter(Boolean).length;
@@ -774,14 +797,15 @@ async function convertSubtitleUncached(text, targetLang) {
   // Target is Hinglish (Roman Hinglish)
   if (!hasDevanagari && !hasArabic) return cleaned.toUpperCase();
 
+  const ai = await aiToHinglish(cleaned);
+  if (ai && !/[\u0900-\u097F\u0600-\u06FF]/.test(ai)) return ai;
+
   if (hasArabic) {
     const translated = await translateToEnglish(cleaned);
     if (translated && !/[\u0900-\u097F\u0600-\u06FF]/.test(translated)) return translated;
     return urduToArabicToRoman(cleaned);
   }
 
-  const ai = await aiToHinglish(cleaned);
-  if (ai && !/[\u0900-\u097F]/.test(ai)) return ai;
   return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
 }
 
@@ -960,37 +984,69 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 's
     const samples = analysis?.samples || [];
 
     let bestFace = null;
-    const faceCandidates = [];
+    // Cluster face detections across samples to isolate persistent streamer webcam from transient gameplay noise
+    const clusters = [];
     for (const s of samples) {
       for (const f of s.faces || []) {
-        // Streamer webcams are situated in the edges or corners (x < 40% or x > 60%)
-        const isEdge = (f.cx < width * 0.40 || f.cx > width * 0.60);
-        faceCandidates.push({ ...f, isEdge, score: (f.w * f.h) * (isEdge ? 5.0 : 1.0) });
+        let match = clusters.find(c => Math.hypot(c.cx - f.cx, c.cy - f.cy) < 140);
+        if (!match) {
+          match = { cx: f.cx, cy: f.cy, w: f.w, h: f.h, count: 0 };
+          clusters.push(match);
+        }
+        match.count++;
+        match.cx = (match.cx + f.cx) / 2;
+        match.cy = (match.cy + f.cy) / 2;
+        match.w = (match.w + f.w) / 2;
+        match.h = (match.h + f.h) / 2;
       }
     }
-    faceCandidates.sort((a, b) => b.score - a.score);
-    bestFace = faceCandidates[0] || null;
+
+    for (const c of clusters) {
+      // Corner check: webcam overlays are located in corners (x < 32% or x > 68%)
+      const isCorner = (c.cx < width * 0.32 || c.cx > width * 0.68) && (c.cy < height * 0.44 || c.cy > height * 0.48);
+      // Plausible streamer face size inside webcam box (50px to 190px in 1080p stream)
+      const plausibleSize = (c.w >= 50 && c.w <= 190);
+      c.score = (c.count * 150) + (isCorner ? 120 : 0) + (plausibleSize ? 60 : -100);
+    }
+    clusters.sort((a, b) => b.score - a.score);
+    bestFace = clusters[0] || null;
 
     let topCrop;
     if (bestFace) {
       // Speed Layout: Crop tightly around streamer webcam face and chest (no gameplay in top half)
-      const boxW = Math.max(340, Math.min(width, Math.round(bestFace.w * 3.0)));
-      const boxH = Math.max(300, Math.min(height, Math.round(boxW * 960 / 1080)));
+      const boxW = Math.max(260, Math.min(380, Math.round(bestFace.w * 3.0)));
+      const boxH = Math.round(boxW * 960 / 1080);
       const evenW = Math.floor(boxW / 2) * 2;
       const evenH = Math.floor(boxH / 2) * 2;
       
-      // Center directly on face cx and cy
-      const boxX = Math.max(0, Math.min(width - evenW, Math.round(bestFace.cx - evenW / 2)));
-      const boxY = Math.max(0, Math.min(height - evenH, Math.round(bestFace.cy - evenH * 0.42)));
+      let boxX = Math.round(bestFace.cx - evenW / 2);
+      let boxY = Math.round(bestFace.cy - evenH * 0.42);
 
-      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960`;
+      // If webcam is along left border, pull tight to x=0
+      if (bestFace.cx < width * 0.30) {
+        boxX = Math.max(0, Math.min(boxX, Math.round(bestFace.cx - evenW * 0.70)));
+        if (boxX < 40) boxX = 0;
+      }
+      // If webcam is along right border, pull tight to right
+      if (bestFace.cx > width * 0.70) {
+        boxX = Math.min(width - evenW, Math.max(boxX, Math.round(bestFace.cx - evenW * 0.30)));
+      }
+      // If webcam is in lower half (e.g. bottom-left corner), prevent spilling below webcam box
+      if (bestFace.cy > height * 0.50) {
+        const bottomEdge = Math.min(height, Math.round(bestFace.cy + bestFace.h * 1.2));
+        boxY = Math.max(0, Math.min(boxY, bottomEdge - evenH));
+      }
+      boxX = Math.max(0, Math.min(width - evenW, boxX));
+      boxY = Math.max(0, Math.min(height - evenH, boxY));
+
+      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setpts=PTS-STARTPTS`;
     } else {
-      // Fallback streamer webcam: top-left corner webcam box (480x426) scaled to 1080x960
-      topCrop = `crop=w=480:h=426:x=30:y=60,scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960`;
+      // Fallback streamer webcam: bottom-left corner webcam box (320x284) scaled to 1080x960
+      topCrop = `crop=w=320:h=284:x=0:y=470,scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setpts=PTS-STARTPTS`;
     }
 
     // Bottom 50% half: actual gameplay centered (1080x960)
-    const bottomCrop = `crop=1080:960:(iw-1080)/2:(ih-960)/2`;
+    const bottomCrop = `crop=1080:960:(iw-1080)/2:(ih-960)/2,setpts=PTS-STARTPTS`;
     const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=956:w=1080:h=8:color=black:t=fill[v0]`;
     return { graph, mode: 'split stacked', complex: true, isSplit: true, previewCenters: [50] };
   }
@@ -1417,9 +1473,35 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   }
   if (!fs.existsSync(finalVideo) || fs.statSync(finalVideo).size < 100000) {
     console.log(`Downloading source video ${actualId}...`);
-    await run(['-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '--merge-output-format', 'mp4', '--no-playlist', '--force-overwrites', '-o', finalVideo, inputUrl], 600000);
+    await run(['-f', 'bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/bv*[vcodec^=avc1][height<=1080]+ba/bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'vcodec:h264,acodec:m4a', '--merge-output-format', 'mp4', '--no-playlist', '--force-overwrites', '-o', finalVideo, inputUrl], 600000);
   }
   if (!fs.existsSync(finalVideo)) throw new Error('yt-dlp did not produce an MP4 file. Check that FFmpeg is installed and the URL is publicly accessible.');
+
+  // Ensure universal H.264 codec so HTML5 <video> can play preview in all browsers without AV1 extensions
+  try {
+    const vcodec = await new Promise((res) => {
+      execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=noprint_wrappers=1:nokey=1', finalVideo], { timeout: 30000, windowsHide: true }, (e, o) => res(String(o || '').trim().toLowerCase()));
+    });
+    if (vcodec === 'av01' || vcodec === 'vp9') {
+      console.log(`Transcoding ${actualId}.mp4 from ${vcodec} to H.264 for instant browser preview playback...`);
+      const tempH264 = path.join(DOWNLOADS_DIR, `${actualId}-h264.mp4`);
+      await new Promise((res, rej) => {
+        execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'h264_nvenc', '-preset', 'p4', '-b:v', '4500k', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e) => {
+          if (e) {
+            execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e2) => e2 ? rej(e2) : res());
+          } else {
+            res();
+          }
+        });
+      });
+      if (fs.existsSync(tempH264) && fs.statSync(tempH264).size > 100000) {
+        fs.unlinkSync(finalVideo);
+        fs.renameSync(tempH264, finalVideo);
+      }
+    }
+  } catch (probeErr) {
+    console.warn('Video codec verification warning:', probeErr.message);
+  }
   let transcriptSource = 'downloaded captions';
   if (!rawCues.length) {
     console.log(`No public caption track for ${actualId}; transcribing locally with faster-whisper...`);
@@ -2552,7 +2634,7 @@ const server = http.createServer((req, res) => {
         const captionsForAss = silencePlan ? silencePlan.captions : timedCaptions;
         // Put context-fit captions over the lower edge of the full-frame panel.
         fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template !== 'full', p.captionStyle || 'hormozi', p.hookTitle || '', hookColor), 'utf8');
-        const ffmpegArgs = ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo];
+        const ffmpegArgs = ['-y', '-accurate_seek', '-ss', String(startTime), '-i', inputVideo, '-t', String(duration)];
         // The filler loops forever, so bound it on input AND output: unbound,
         // the vstack framesync kept generating frames past the clip window
         // (a 16s test rendered 17+ minutes before the timeout killed it).
@@ -2588,19 +2670,19 @@ const server = http.createServer((req, res) => {
           let chain = `[0:v]scale=1080:1180:force_original_aspect_ratio=increase,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase,crop=1080:740[bot];[top][bot]vstack=inputs=2[vstk];[vstk]ass='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
-          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
         } else if (framing.complex) {
           let chain = `${framing.graph};[v0]ass=filename='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
-          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         } else if (logoPath || stickerPath) {
           let chain = `[0:v]${framing.graph},ass='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
-          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         } else {
-          ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11');
+          ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         }
         ffmpegArgs.push(...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
 
