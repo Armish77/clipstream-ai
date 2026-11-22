@@ -39,6 +39,8 @@ def read_frames_ffmpeg(video_path, start_s, duration, step=2.0):
 def main():
     video_path, start_s, duration = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
     front = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    alt2 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml")
+    alt = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_alt.xml")
     profile = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
     upper = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_upperbody.xml")
 
@@ -70,33 +72,42 @@ def main():
 
     samples = []
     for cur_t, frame in raw_frames:
-        scale = min(1.0, 720.0 / max(frame.shape[1], 1))
-        small = cv2.resize(frame, None, fx=scale, fy=scale) if scale < 1 else frame
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
-        cl = clahe.apply(gray)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         
-        found = list(front.detectMultiScale(cl, scaleFactor=1.05, minNeighbors=3, minSize=(25, 25)))
-        for box in profile.detectMultiScale(cl, scaleFactor=1.05, minNeighbors=3, minSize=(25, 25)):
-            if not any(abs(int(box[0]) - int(other[0])) < int(box[2] * 0.5) and abs(int(box[1]) - int(other[1])) < int(box[3] * 0.5) for other in found):
+        # Run alt2 first (best for glasses/beards/headbands), then alt, then front
+        found = []
+        if not alt2.empty():
+            for box in alt2.detectMultiScale(gray, scaleFactor=1.05, minNeighbors=2, minSize=(35, 35)):
                 found.append(box)
+        if not alt.empty():
+            for box in alt.detectMultiScale(gray, scaleFactor=1.05, minNeighbors=2, minSize=(35, 35)):
+                if not any(abs(int(box[0]) - int(other[0])) < int(box[2] * 0.5) and abs(int(box[1]) - int(other[1])) < int(box[3] * 0.5) for other in found):
+                    found.append(box)
+        if not front.empty():
+            for box in front.detectMultiScale(gray, scaleFactor=1.05, minNeighbors=3, minSize=(35, 35)):
+                if not any(abs(int(box[0]) - int(other[0])) < int(box[2] * 0.5) and abs(int(box[1]) - int(other[1])) < int(box[3] * 0.5) for other in found):
+                    found.append(box)
+        if not profile.empty():
+            for box in profile.detectMultiScale(gray, scaleFactor=1.05, minNeighbors=3, minSize=(35, 35)):
+                if not any(abs(int(box[0]) - int(other[0])) < int(box[2] * 0.5) and abs(int(box[1]) - int(other[1])) < int(box[3] * 0.5) for other in found):
+                    found.append(box)
                 
         if not found and not upper.empty():
-            body_boxes = upper.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=3, minSize=(40, 40))
+            body_boxes = upper.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=3, minSize=(45, 45))
             for bx, by, bw, bh in body_boxes:
                 found.append((bx + int(bw * 0.15), by, int(bw * 0.7), int(bh * 0.45)))
 
         faces = []
         for x, y, w, h in found:
-            factor = 1.0 / scale
-            fx = (x + w / 2) * factor
-            fy = (y + h / 2) * factor
-            fw = w * factor
-            fh = h * factor
-            # Webcams reside in corners/edges (x < 38% or x > 62%)
-            is_edge = (fx < width * 0.38 or fx > width * 0.62)
-            # Edge webcam faces get massive priority over in-game background characters
-            score = (fw * fh) * (15.0 if is_edge else 1.0)
+            fx = x + w / 2.0
+            fy = y + h / 2.0
+            fw = float(w)
+            fh = float(h)
+            # Corner/edge check: webcams reside in corners (x < 35% or x > 65%)
+            is_edge = (fx < width * 0.35 or fx > width * 0.65) and (fy < height * 0.42 or fy > height * 0.45)
+            # Streamer faces are close to camera (w >= 65px), in-game pedestrians are small
+            is_streamer_size = (fw >= 65.0 and fw <= 220.0)
+            score = (fw * fh) * (30.0 if (is_edge and is_streamer_size) else (5.0 if is_edge else 0.5))
             faces.append({"cx": round(fx, 1), "cy": round(fy, 1), "w": round(fw, 1), "h": round(fh, 1), "score": float(score)})
         
         if faces:

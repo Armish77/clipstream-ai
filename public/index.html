@@ -464,11 +464,11 @@
           <span>Frame Layout</span>
         </label>
         <select id="live-frame-layout" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
-          <option value="split" selected>Speed 30/70 — Streamer Webcam top (30%), Gameplay bottom (70%)</option>
+          <option value="split" selected>Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option>
           <option value="stream_only">Only Actual Stream (Full-Frame 9:16)</option>
           <option value="face_only">Only Facecam (Speaker-Locked 9:16)</option>
         </select>
-        <p class="text-[11px] text-zinc-500">Speed layout: 30% top streamer webcam with 70% bottom gameplay, and captions in between.</p>
+        <p class="text-[11px] text-zinc-500">Speed layout: 40% top streamer webcam with 60% bottom gameplay, and captions in between.</p>
       </div>
 
       <!-- 2. Captions Layout (Positioning / Placement) -->
@@ -899,10 +899,10 @@
       <div class="space-y-2 text-sm text-zinc-200">
         <label class="flex items-center gap-2 cursor-pointer"><input id="opt-silence" type="checkbox" class="accent-violet-600" onchange="clearTemplateSelection()"> Remove silences — tighten dead air, captions re-timed</label>
         <label class="flex items-center gap-2 cursor-pointer">Layout
-          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full" selected>Full frame 9:16 (speaker)</option><option value="gameplay">Split screen — gameplay below</option><option value="speed">Speed 30/70 (Facecam top 30%, Gameplay 70%)</option></select>
+          <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full" selected>Full frame 9:16 (speaker)</option><option value="gameplay">Split screen — gameplay below</option><option value="speed">Speed 40/60 (Facecam top 40%, Gameplay 60%)</option></select>
         </label>
         <label class="flex items-center gap-2 cursor-pointer">Framing
-          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face" selected>Face Follow — crop tracks the speaker (9:16)</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option><option value="speed">Speed 30/70 — Streamer Webcam top (30%), Gameplay bottom (70%)</option></select>
+          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face" selected>Face Follow — crop tracks the speaker (9:16)</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option><option value="speed">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option></select>
         </label>
       </div>
     </div>

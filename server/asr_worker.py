@@ -77,15 +77,18 @@ def main():
             raise RuntimeError("FFmpeg audio extraction failed: " + extract.stderr[-1200:])
 
         def load_whisper(name):
-            # GPU first on RTX hardware (fast, zero CPU load, perfectly synced word timestamps)
+            # GPU first on RTX hardware (fast, int8_float16 uses only ~1.6GB VRAM, preventing OOM)
             try:
-                return WhisperModel(name, device="cuda", compute_type="float16")
+                return WhisperModel(name, device="cuda", compute_type="int8_float16", local_files_only=True)
             except Exception:
-                pass
+                try:
+                    return WhisperModel(name, device="cuda", compute_type="float16")
+                except Exception:
+                    pass
             try:
                 return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=4)
             except Exception:
-                return WhisperModel("tiny", device="cpu", compute_type="int8", cpu_threads=3)
+                return WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=3)
 
         def load_cpu_whisper(name):
             try:
@@ -96,9 +99,9 @@ def main():
         def transcribe_all(active_model, active_task, active_language):
             prompt = None
             if caption_mode == "hinglish":
-                prompt = "Transcribe in clean Hindi Devanagari script: भाई क्या चल रहा है, गेमप्ले, रिएक्शन."
+                prompt = "Gaming livestream reaction and commentary in Hinglish and English: Let's go chat, bhai, kya scene hai, gameplay, reaction, mission, GTA, car."
             elif caption_mode == "english":
-                prompt = "Translate all speech into clean English. Streamer reaction and gaming moment."
+                prompt = "Translate all speech into clean English. Streamer reaction, chat, and gaming moment."
 
             kwargs = {
                 "task": active_task,
@@ -148,9 +151,9 @@ def main():
                 except Exception as fallback_error:
                     raise RuntimeError("Whisper model is not cached and could not be downloaded. Connect to the internet once, or set CLIPSTREAM_ASR_MODEL to an installed model.") from fallback_error
         task = "translate" if caption_mode == "english" else "transcribe"
-        # Any other caption_mode is a Whisper language code (es, fr, de, ja,
-        # ...): transcribe in that language. english/hinglish keep auto-detect.
-        language = "hi" if caption_mode == "hinglish" else (None if caption_mode == "english" else caption_mode)
+        # In Hinglish mode, do NOT force language="hi". Creators speak Hinglish (mix of English and Hindi).
+        # Let Whisper auto-detect (language=None), while initial_prompt guides the mixed vocabulary.
+        language = None if caption_mode in ("hinglish", "english") else caption_mode
         try:
             info, segments = transcribe_all(model, task, language)
         except Exception as device_error:

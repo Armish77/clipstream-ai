@@ -898,9 +898,9 @@ const ASS_STYLES = {
 function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookText = '', hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
   const st = ASS_STYLES[styleName] || ASS_STYLES.hormozi;
   const isMiddleHeading = contextFit || captionPlacement === 'middle';
-  // For 30/70 layout: seam is at y=576 from top. MarginV from bottom = 1920 - 640 = 1280.
-  // This positions the captions right below the 30% divider seam, perfectly in between webcam and gameplay.
-  const marginV = isMiddleHeading ? 1280 : 300;
+  // For 40/60 layout: seam is at y=768 from top. MarginV from bottom = 1920 - 820 = 1100.
+  // This positions the captions right below the 40% divider seam, perfectly in between webcam and gameplay.
+  const marginV = isMiddleHeading ? 1100 : 300;
   const fontName = isMiddleHeading ? 'Impact' : 'Arial Black';
   const fontSize = isMiddleHeading ? 76 : st.size;
   const capPrimary = st.primary || '&H00FFFFFF&';
@@ -1006,7 +1006,7 @@ function cropPathExpression(points, cropWidth, sourceWidth, duration) {
 const framingCache = new Map();
 
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
-  // Speed 30/70 Layout (Top: 30% Streamer Facecam 1080x576, Middle: Captions in Between, Bottom: 70% Gameplay 1080x1344)
+  // Speed 40/60 Layout (Top: 40% Streamer Facecam 1080x768, Middle: Captions in Between, Bottom: 60% Gameplay 1080x1152)
   // ONLY for live streams / gameplay clipping when explicitly requested as speed / split / stacked
   if (framingStyle === 'speed' || framingStyle === 'split' || framingStyle === 'stacked') {
     let analysis = null;
@@ -1022,55 +1022,54 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
     const clusters = [];
     for (const s of samples) {
       for (const f of s.faces || []) {
-        let match = clusters.find(c => Math.hypot(c.cx - f.cx, c.cy - f.cy) < 140);
+        let match = clusters.find(c => Math.hypot(c.cx - f.cx, c.cy - f.cy) < 130);
         if (!match) {
           match = { cx: f.cx, cy: f.cy, w: f.w, h: f.h, count: 0 };
           clusters.push(match);
         }
         match.count++;
-        match.cx = (match.cx + f.cx) / 2;
-        match.cy = (match.cy + f.cy) / 2;
-        match.w = (match.w + f.w) / 2;
-        match.h = (match.h + f.h) / 2;
+        match.cx = (match.cx * (match.count - 1) + f.cx) / match.count;
+        match.cy = (match.cy * (match.count - 1) + f.cy) / match.count;
+        match.w = (match.w * (match.count - 1) + f.w) / match.count;
+        match.h = (match.h * (match.count - 1) + f.h) / match.count;
       }
     }
 
     for (const c of clusters) {
-      // Corner check: webcam overlays are located in corners (x < 32% or x > 68%)
-      const isCorner = (c.cx < width * 0.32 || c.cx > width * 0.68) && (c.cy < height * 0.44 || c.cy > height * 0.48);
-      // Plausible streamer face size inside webcam box (50px to 190px in 1080p stream)
-      const plausibleSize = (c.w >= 50 && c.w <= 190);
-      c.score = (c.count * 150) + (isCorner ? 120 : 0) + (plausibleSize ? 60 : -100);
+      // Corner check: webcam overlays are located in corners (x < 35% or x > 65%)
+      const isCorner = (c.cx < width * 0.35 || c.cx > width * 0.65) && (c.cy < height * 0.42 || c.cy > height * 0.45);
+      // Streamer face size inside webcam box (65px to 220px in 1080p stream)
+      const isStreamerSize = (c.w >= 65 && c.w <= 220);
+      c.score = (c.count * 500) + (isCorner ? 350 : -350) + (isStreamerSize ? 200 : -200);
     }
     clusters.sort((a, b) => b.score - a.score);
     bestFace = clusters[0] || null;
 
-    const topH = 576; // Exact 30% of 1920
-    const bottomH = 1344; // Exact 70% of 1920
+    const topH = 768; // Exact 40% of 1920
+    const bottomH = 1152; // Exact 60% of 1920
 
     let topCrop;
-    if (bestFace) {
-      // Speed Layout: Crop tightly around streamer webcam face and chest (no gameplay in top 30%)
-      const boxW = Math.max(260, Math.min(390, Math.round(bestFace.w * 3.2)));
+    if (bestFace && (bestFace.cx < width * 0.38 || bestFace.cx > width * 0.62)) {
+      // Speed Layout: Crop tightly around streamer webcam face and chest (no gameplay in top 40%)
+      const boxW = Math.max(300, Math.min(420, Math.round(bestFace.w * 3.4)));
       const boxH = Math.round(boxW * topH / 1080);
       const evenW = Math.floor(boxW / 2) * 2;
       const evenH = Math.floor(boxH / 2) * 2;
       
       let boxX = Math.round(bestFace.cx - evenW / 2);
-      let boxY = Math.round(bestFace.cy - evenH * 0.42);
+      let boxY = Math.round(bestFace.cy - evenH * 0.45);
 
-      // If webcam is along left border, pull tight to x=0
+      // If webcam is along left border (like GTA streamer), anchor to x=0
       if (bestFace.cx < width * 0.30) {
-        boxX = Math.max(0, Math.min(boxX, Math.round(bestFace.cx - evenW * 0.70)));
-        if (boxX < 40) boxX = 0;
+        boxX = 0;
       }
-      // If webcam is along right border, pull tight to right
+      // If webcam is along right border, anchor to right
       if (bestFace.cx > width * 0.70) {
-        boxX = Math.min(width - evenW, Math.max(boxX, Math.round(bestFace.cx - evenW * 0.30)));
+        boxX = width - evenW;
       }
       // If webcam is in lower half (e.g. bottom-left corner), prevent spilling below webcam box
       if (bestFace.cy > height * 0.50) {
-        const bottomEdge = Math.min(height, Math.round(bestFace.cy + bestFace.h * 1.2));
+        const bottomEdge = Math.min(height, Math.round(bestFace.cy + bestFace.h * 1.3));
         boxY = Math.max(0, Math.min(boxY, bottomEdge - evenH));
       }
       boxX = Math.max(0, Math.min(width - evenW, boxX));
@@ -1078,15 +1077,15 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
 
       topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:${topH}:force_original_aspect_ratio=increase,crop=1080:${topH},setpts=PTS-STARTPTS`;
     } else {
-      // Fallback streamer webcam: bottom-left corner webcam box scaled to 1080x576
-      topCrop = `crop=w=320:h=170:x=0:y=470,scale=1080:${topH}:force_original_aspect_ratio=increase,crop=1080:${topH},setpts=PTS-STARTPTS`;
+      // Fallback streamer webcam: bottom-left corner webcam box (390x277 at x=0, y=440) scaled to 1080x768
+      topCrop = `crop=w=390:h=277:x=0:y=440,scale=1080:${topH}:force_original_aspect_ratio=increase,crop=1080:${topH},setpts=PTS-STARTPTS`;
     }
 
-    // Bottom 70% half: actual gameplay centered (1080x1344)
-    // Scale 1080p source gameplay to height 1344 (1920 -> 2390) and crop width to 1080
-    const bottomCrop = `scale=2390:${bottomH}:force_original_aspect_ratio=increase,crop=1080:${bottomH},setpts=PTS-STARTPTS`;
-    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=572:w=1080:h=8:color=black:t=fill[v0]`;
-    return { graph, mode: 'split stacked 30/70', complex: true, isSplit: true, previewCenters: [30] };
+    // Bottom 60% half: actual gameplay centered (1080x1152)
+    // Scale 1080p source gameplay to height 1152 (1920 -> 2048) and crop width to 1080
+    const bottomCrop = `scale=2048:${bottomH}:force_original_aspect_ratio=increase,crop=1080:${bottomH},setpts=PTS-STARTPTS`;
+    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=764:w=1080:h=8:color=black:t=fill[v0]`;
+    return { graph, mode: 'split stacked 40/60', complex: true, isSplit: true, previewCenters: [40] };
   }
 
   // Center Lock never needs face analysis: probe the dimensions directly, so
