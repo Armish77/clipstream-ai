@@ -8,13 +8,20 @@ import tempfile
 if sys.platform == "win32":
     try:
         import site
+        bin_dirs = []
         for sp in site.getsitepackages():
             nvidia_dir = os.path.join(sp, "nvidia")
             if os.path.isdir(nvidia_dir):
                 for sub in os.listdir(nvidia_dir):
-                    bin_dir = os.path.join(nvidia_dir, sub, "bin")
-                    if os.path.isdir(bin_dir) and hasattr(os, "add_dll_directory"):
-                        os.add_dll_directory(bin_dir)
+                    bd = os.path.join(nvidia_dir, sub, "bin")
+                    if os.path.isdir(bd):
+                        bin_dirs.append(bd)
+                        try:
+                            os.add_dll_directory(bd)
+                        except Exception:
+                            pass
+        if bin_dirs:
+            os.environ["PATH"] = ";".join(bin_dirs) + ";" + os.environ.get("PATH", "")
     except Exception:
         pass
 
@@ -52,7 +59,7 @@ def av_offset_seconds(video_path):
 
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
-    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "base"
+    model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
     try:
         from faster_whisper import WhisperModel
     except Exception as exc:

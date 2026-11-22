@@ -492,9 +492,9 @@ export function createLiveManager(deps) {
 
         // Real captions only: transcribe this window with the VOD ASR worker.
         let asr = { segments: [] };
-        try { asr = await runPythonJson(asrWorkerPath, [trimmed, s.captionLang], 5 * 60 * 1000); } catch {}
+        try { asr = await runPythonJson(asrWorkerPath, [trimmed, s.captionLang || 'hinglish'], 5 * 60 * 1000); } catch (err) { console.warn('[Live ASR Error]:', err.message); }
         let cues = [];
-        try { cues = await makeKaraokeCues(asr?.segments || [], 0, durationSec, s.captionLang); } catch {}
+        try { cues = await makeKaraokeCues(asr?.segments || [], 0, durationSec, s.captionLang || 'hinglish'); } catch (err) { console.warn('[Live Cues Error]:', err.message); }
         if (sponsor) {
           const line = `Clip requested by ${sponsor}`.slice(0, 64);
           const words = line.split(' ');

@@ -734,6 +734,34 @@ function urduToArabicToRoman(str) {
   return str.split('').map(c => URDU_ARABIC_CHAR_MAP[c] !== undefined ? URDU_ARABIC_CHAR_MAP[c] : (c.charCodeAt(0) > 127 ? ' ' : c)).join('').replace(/\s+/g, ' ').trim().toUpperCase();
 }
 
+// ─── Google Roman Hinglish Transliteration (&dt=rm) ──────────────────────────
+function googleRomanHinglish(text) {
+  return new Promise((resolve) => {
+    text = cleanCaptionText(text);
+    if (!text) return resolve('');
+    const encoded = encodeURIComponent(text);
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=hi&tl=en&dt=t&dt=rm&q=${encoded}`;
+    https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+      let data = '';
+      res.on('data', chunk => data += chunk);
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed && Array.isArray(parsed[0])) {
+            const rm = parsed[0].find(item => item && item[3]);
+            if (rm && rm[3] && !/[\u0900-\u097F\u0600-\u06FF]/.test(rm[3])) {
+              return resolve(rm[3].trim().toUpperCase());
+            }
+          }
+          resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    }).on('error', () => resolve(null));
+  });
+}
+
 // ─── Translate Hindi/Urdu to English (Google API with offline Roman fallback) ─────
 function translateToEnglish(text) {
   return new Promise((resolve) => {
@@ -796,6 +824,9 @@ async function convertSubtitleUncached(text, targetLang) {
 
   // Target is Hinglish (Roman Hinglish)
   if (!hasDevanagari && !hasArabic) return cleaned.toUpperCase();
+
+  const googleHinglish = await googleRomanHinglish(cleaned);
+  if (googleHinglish) return googleHinglish;
 
   const ai = await aiToHinglish(cleaned);
   if (ai && !/[\u0900-\u097F\u0600-\u06FF]/.test(ai)) return ai;
@@ -867,7 +898,9 @@ const ASS_STYLES = {
 function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookText = '', hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
   const st = ASS_STYLES[styleName] || ASS_STYLES.hormozi;
   const isMiddleHeading = contextFit || captionPlacement === 'middle';
-  const marginV = isMiddleHeading ? 960 : 300;
+  // For 30/70 layout: seam is at y=576 from top. MarginV from bottom = 1920 - 640 = 1280.
+  // This positions the captions right below the 30% divider seam, perfectly in between webcam and gameplay.
+  const marginV = isMiddleHeading ? 1280 : 300;
   const fontName = isMiddleHeading ? 'Impact' : 'Arial Black';
   const fontSize = isMiddleHeading ? 76 : st.size;
   const capPrimary = st.primary || '&H00FFFFFF&';
@@ -973,7 +1006,7 @@ function cropPathExpression(points, cropWidth, sourceWidth, duration) {
 const framingCache = new Map();
 
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
-  // Speed 50/50 Layout (Top: Facecam 1080x960, Middle: Captions, Bottom: Gameplay 1080x960)
+  // Speed 30/70 Layout (Top: 30% Streamer Facecam 1080x576, Middle: Captions in Between, Bottom: 70% Gameplay 1080x1344)
   // ONLY for live streams / gameplay clipping when explicitly requested as speed / split / stacked
   if (framingStyle === 'speed' || framingStyle === 'split' || framingStyle === 'stacked') {
     let analysis = null;
@@ -1012,11 +1045,14 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
     clusters.sort((a, b) => b.score - a.score);
     bestFace = clusters[0] || null;
 
+    const topH = 576; // Exact 30% of 1920
+    const bottomH = 1344; // Exact 70% of 1920
+
     let topCrop;
     if (bestFace) {
-      // Speed Layout: Crop tightly around streamer webcam face and chest (no gameplay in top half)
-      const boxW = Math.max(260, Math.min(380, Math.round(bestFace.w * 3.0)));
-      const boxH = Math.round(boxW * 960 / 1080);
+      // Speed Layout: Crop tightly around streamer webcam face and chest (no gameplay in top 30%)
+      const boxW = Math.max(260, Math.min(390, Math.round(bestFace.w * 3.2)));
+      const boxH = Math.round(boxW * topH / 1080);
       const evenW = Math.floor(boxW / 2) * 2;
       const evenH = Math.floor(boxH / 2) * 2;
       
@@ -1040,16 +1076,17 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
       boxX = Math.max(0, Math.min(width - evenW, boxX));
       boxY = Math.max(0, Math.min(height - evenH, boxY));
 
-      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setpts=PTS-STARTPTS`;
+      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:${topH}:force_original_aspect_ratio=increase,crop=1080:${topH},setpts=PTS-STARTPTS`;
     } else {
-      // Fallback streamer webcam: bottom-left corner webcam box (320x284) scaled to 1080x960
-      topCrop = `crop=w=320:h=284:x=0:y=470,scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setpts=PTS-STARTPTS`;
+      // Fallback streamer webcam: bottom-left corner webcam box scaled to 1080x576
+      topCrop = `crop=w=320:h=170:x=0:y=470,scale=1080:${topH}:force_original_aspect_ratio=increase,crop=1080:${topH},setpts=PTS-STARTPTS`;
     }
 
-    // Bottom 50% half: actual gameplay centered (1080x960)
-    const bottomCrop = `crop=1080:960:(iw-1080)/2:(ih-960)/2,setpts=PTS-STARTPTS`;
-    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=956:w=1080:h=8:color=black:t=fill[v0]`;
-    return { graph, mode: 'split stacked', complex: true, isSplit: true, previewCenters: [50] };
+    // Bottom 70% half: actual gameplay centered (1080x1344)
+    // Scale 1080p source gameplay to height 1344 (1920 -> 2390) and crop width to 1080
+    const bottomCrop = `scale=2390:${bottomH}:force_original_aspect_ratio=increase,crop=1080:${bottomH},setpts=PTS-STARTPTS`;
+    const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=572:w=1080:h=8:color=black:t=fill[v0]`;
+    return { graph, mode: 'split stacked 30/70', complex: true, isSplit: true, previewCenters: [30] };
   }
 
   // Center Lock never needs face analysis: probe the dimensions directly, so
