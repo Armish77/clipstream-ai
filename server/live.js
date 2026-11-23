@@ -91,11 +91,11 @@ function canUseNvenc() {
   return _nvencChecked;
 }
 
-function getH264EncoderArgs(bitrate = '6500k') {
+function getH264EncoderArgs(bitrate = '12000k') {
   if (canUseNvenc()) {
-    return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '8500k', '-bufsize', '14000k', '-pix_fmt', 'yuv420p'];
+    return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '16000k', '-bufsize', '24000k', '-pix_fmt', 'yuv420p'];
   }
-  return ['-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-threads', '4', '-pix_fmt', 'yuv420p'];
+  return ['-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-threads', '4', '-pix_fmt', 'yuv420p'];
 }
 async function pythonBin() {
   if (pythonBinCache) return pythonBinCache;
@@ -486,7 +486,7 @@ export function createLiveManager(deps) {
         await execFileP('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', assembled], 300000);
         const relStart = startSec - segStartAt(s, chosen[0].index);
         const trimmed = path.join(workDir, 'clip-source.mp4');
-        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, ...getH264EncoderArgs('4000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000);
+        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000);
 
         // Real captions only: transcribe this window with the VOD ASR worker.
         let asr = { segments: [] };
@@ -503,7 +503,7 @@ export function createLiveManager(deps) {
         let framing;
         const requestedFrameLayout = s.frameLayout || 'split';
         try { framing = await buildVerticalFilter(trimmed, 0, durationSec, requestedFrameLayout); }
-        catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'center fallback', complex: false }; }
+        catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false }; }
         const filename = `${clipId}.mp4`;
         const outputPath = path.join(exportsDir, filename);
         const args = ['-y', '-i', trimmed];
@@ -518,7 +518,7 @@ export function createLiveManager(deps) {
           if (framing.complex) args.push('-filter_complex', framing.graph, '-map', '[v0]', '-map', '0:a?');
           else args.push('-vf', framing.graph, '-map', '0:v?', '-map', '0:a?');
         }
-        args.push('-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
+        args.push('-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
         await execFileP('ffmpeg', args, 600000);
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;

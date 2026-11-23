@@ -24,11 +24,17 @@ function canUseNvenc() {
   return _nvencChecked;
 }
 
-function getH264EncoderArgs(bitrate = '6500k') {
+// Export bitrate. 1080×1920 at 30/60fps needs real headroom: 6.5 Mbps
+// (the old value) made upscaled crops and captions look soft and blocky in
+// motion, which Juned reported on 2026-11-23. 12 Mbps capped at 16 Mbps
+// keeps text crisp and motion clean; the reaction second pass re-encodes at
+// the same rate so it no longer compounds the loss.
+const EXPORT_BITRATE = '12000k';
+function getH264EncoderArgs(bitrate = EXPORT_BITRATE) {
   if (canUseNvenc()) {
-    return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '8500k', '-bufsize', '14000k', '-pix_fmt', 'yuv420p'];
+    return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '16000k', '-bufsize', '24000k', '-pix_fmt', 'yuv420p'];
   }
-  return ['-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-threads', '4', '-pix_fmt', 'yuv420p'];
+  return ['-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-threads', '4', '-pix_fmt', 'yuv420p'];
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1149,15 +1155,15 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
       boxX = Math.max(0, Math.min(width - evenW, boxX));
       boxY = Math.max(0, Math.min(height - evenH, boxY));
 
-      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:${topH}:force_original_aspect_ratio=increase,crop=1080:${topH},setpts=PTS-STARTPTS`;
+      topCrop = `crop=w=${evenW}:h=${evenH}:x=${boxX}:y=${boxY},scale=1080:${topH}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:${topH},setpts=PTS-STARTPTS`;
     } else {
       // Fallback streamer webcam: bottom-left corner webcam box (390x277 at x=0, y=440) scaled to 1080x768
-      topCrop = `crop=w=390:h=277:x=0:y=440,scale=1080:${topH}:force_original_aspect_ratio=increase,crop=1080:${topH},setpts=PTS-STARTPTS`;
+      topCrop = `crop=w=390:h=277:x=0:y=440,scale=1080:${topH}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:${topH},setpts=PTS-STARTPTS`;
     }
 
     // Bottom 60% half: actual gameplay centered (1080x1152)
     // Scale 1080p source gameplay to height 1152 (1920 -> 2048) and crop width to 1080
-    const bottomCrop = `scale=2048:${bottomH}:force_original_aspect_ratio=increase,crop=1080:${bottomH},setpts=PTS-STARTPTS`;
+    const bottomCrop = `scale=2048:${bottomH}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:${bottomH},setpts=PTS-STARTPTS`;
     const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=764:w=1080:h=8:color=black:t=fill[v0]`;
     return { graph, mode: 'split stacked 40/60', complex: true, isSplit: true, previewCenters: [40] };
   }
@@ -1175,7 +1181,7 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
     if (dims) {
       const cropWidth = Math.max(2, Math.floor((dims.height * 9 / 16) / 2) * 2);
       if (dims.width < dims.height * 0.60 || dims.width <= cropWidth) {
-        return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'portrait fill', complex: false };
+        return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'portrait fill', complex: false };
       }
       return { graph: `crop=w=${cropWidth}:h=${dims.height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center lock', complex: false, previewCenters: [50] };
     }
@@ -1184,11 +1190,11 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
   const width = Number(analysis.width), height = Number(analysis.height);
   if (!width || !height) throw new Error('Video dimensions could not be read for reframing.');
   if (width < height * 0.60) {
-    return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'portrait fill', complex: false };
+    return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'portrait fill', complex: false };
   }
   const cropWidth = Math.max(2, Math.floor((height * 9 / 16) / 2) * 2);
   if (width <= cropWidth) {
-    return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'portrait fill', complex: false };
+    return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'portrait fill', complex: false };
   }
   // Center Lock: a fixed centre crop, no tracking at all — the right choice
   // for screen recordings, gameplay and anything without a clear speaker.
@@ -1701,14 +1707,16 @@ function splitCaptionWords(text, start, end) {
 // actually spoken.
 //
 // History: an earlier build subtracted a flat 0.22s, which overshot and put
-// words on screen before the speaker, so it was reverted to 0. A smaller lead
-// removes the perceived lag without running ahead of the voice. Tune with
-// CLIPSTREAM_CAPTION_LEAD (seconds, 0–0.5); 0 restores the old exact behaviour.
+// words on screen before the speaker, so it was reverted to 0. A lead landed
+// at 0.15s (2026-11-23); Juned reported that still reading a touch late, so
+// the default is 0.20s — a nudge big enough to feel on time, still short of
+// the 0.22s that ran ahead. Tune with CLIPSTREAM_CAPTION_LEAD (seconds,
+// 0–0.5); 0 restores the old exact behaviour.
 const CAPTION_LEAD_SECONDS = (() => {
   const raw = process.env.CLIPSTREAM_CAPTION_LEAD;
-  if (raw === undefined || raw === '') return 0.15;
+  if (raw === undefined || raw === '') return 0.20;
   const value = Number(raw);
-  return Number.isFinite(value) ? Math.max(0, Math.min(0.5, value)) : 0.15;
+  return Number.isFinite(value) ? Math.max(0, Math.min(0.5, value)) : 0.20;
 })();
 
 async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
@@ -1895,7 +1903,7 @@ async function applyReaction(exportPath, reactionFile) {
   const tmpOut = exportPath.replace(/\.mp4$/, '-reac.mp4');
   const args = ['-y', '-i', exportPath, '-stream_loop', '-1', '-i', reactionFile, '-filter_complex', fc, '-map', '[v]', '-map', audioMap];
   if (outDur > 0) args.push('-t', String(outDur));
-  args.push(...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmpOut);
+  args.push(...getH264EncoderArgs(EXPORT_BITRATE), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmpOut);
   await new Promise((res, rej) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? rej(new Error('reaction composite ffmpeg failed')) : res()));
   fs.renameSync(tmpOut, exportPath);
 }
@@ -2758,7 +2766,7 @@ const server = http.createServer((req, res) => {
             framing = await buildVerticalFilter(inputVideo, startTime, duration, framingStyle);
           } catch (frameError) {
             console.warn('Face analysis unavailable; using a centered crop:', frameError.message);
-            framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', mode: 'center fallback', complex: false };
+            framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false };
           }
         }
         // Brand kit, templates and tightening (ScaleReach parity): the brand
@@ -2837,7 +2845,7 @@ const server = http.createServer((req, res) => {
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '[aout]');
         } else if (template === 'gameplay') {
-          let chain = `[0:v]scale=1080:1180:force_original_aspect_ratio=increase,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase,crop=1080:740[bot];[top][bot]vstack=inputs=2[vstk];[vstk]ass='${escapedAssPath}'[vpre]`;
+          let chain = `[0:v]scale=1080:1180:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:740[bot];[top][bot]vstack=inputs=2[vstk];[vstk]ass='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
@@ -2854,7 +2862,7 @@ const server = http.createServer((req, res) => {
         } else {
           ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         }
-        ffmpegArgs.push(...getH264EncoderArgs('6500k'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
+        ffmpegArgs.push(...getH264EncoderArgs(EXPORT_BITRATE), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
         execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, async (err) => {
