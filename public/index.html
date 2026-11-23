@@ -95,7 +95,7 @@
       </div>
 
       <!-- Navigation in Center of Page -->
-      <nav class="flex items-center gap-1 sm:gap-1.5 bg-black/60 border border-white/10 p-1 rounded-xl shrink-0 mx-auto md:mx-0">
+      <nav aria-label="Main navigation" class="flex flex-wrap items-center gap-1 sm:gap-1.5 bg-black/60 border border-white/10 p-1 rounded-xl max-w-full mx-auto md:mx-0">
         <button id="nav-vod" onclick="goToPage('vod')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition bg-brand text-brand-ink shadow-sm">
           <i data-lucide="video" class="w-3.5 h-3.5"></i>
           <span>Clip a VOD</span>
@@ -104,6 +104,10 @@
           <i data-lucide="radio" class="w-3.5 h-3.5 text-red-400"></i>
           <span>Live Clipping</span>
           <span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse hidden sm:inline-block"></span>
+        </button>
+        <button id="nav-podcast" onclick="goToPage('podcast')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
+          <i data-lucide="mic" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Podcast Clipping</span>
         </button>
         <button id="nav-clips" onclick="goToPage('clips')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
           <i data-lucide="folder-kanban" class="w-3.5 h-3.5 text-violet-400"></i>
@@ -337,6 +341,64 @@
     <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
   </div>
 
+</main>
+
+<main id="page-podcast" class="hidden flex-1 w-full space-y-6">
+  <div class="space-y-2">
+    <h1 class="text-2xl md:text-4xl font-extrabold text-white">Podcast Clipping</h1>
+    <p class="text-sm text-zinc-400">Clip an episode with the speaker on top, muted gameplay below, and captions at the split.</p>
+  </div>
+  <div class="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+    <form id="podcast-form" class="bg-brand-card border border-brand-border rounded-2xl p-5 sm:p-6">
+      <fieldset id="podcast-episode-controls" class="space-y-5 min-w-0">
+        <legend class="font-display text-lg font-bold text-white mb-4">Episode</legend>
+        <label class="block text-xs font-semibold text-zinc-300">Video link
+          <input id="podcast-url" type="url" placeholder="https://…" class="mt-2 w-full rounded-xl bg-brand-bg border border-brand-border px-3.5 py-2.5 text-sm text-white">
+        </label>
+        <label class="block text-xs font-semibold text-zinc-300">Or upload an episode
+          <input id="podcast-file" type="file" accept="video/*,.mkv,.mov,.webm" class="mt-2 block w-full text-xs text-zinc-400 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-zinc-200">
+        </label>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="text-xs font-semibold text-zinc-300">Caption language
+            <select id="podcast-lang" class="mt-2 w-full rounded-xl bg-brand-bg border border-brand-border px-3 py-2 text-sm">
+              <option value="hinglish">Roman Hinglish</option><option value="english">English</option>
+            </select>
+          </label>
+          <label class="text-xs font-semibold text-zinc-300">Caption style
+            <select id="podcast-style" class="mt-2 w-full rounded-xl bg-brand-bg border border-brand-border px-3 py-2 text-sm">
+              <option value="podcast">Podcast Bold</option><option value="hormozi">Hormozi Pop</option><option value="mrbeast">Beast Punch</option><option value="neon">Cyber Neon</option><option value="clean">Clean Minimal</option><option value="twowords">Two Words Pop</option><option value="whitecard">White Card</option>
+            </select>
+          </label>
+        </div>
+        <button type="submit" class="bg-brand hover:bg-brand-press text-white font-bold text-sm px-5 py-3 rounded-xl disabled:opacity-50">Find podcast clips</button>
+      </fieldset>
+      <p id="podcast-status" role="status" class="mt-3 text-sm text-zinc-300 empty:hidden"></p>
+    </form>
+    <section class="bg-brand-card border border-brand-border rounded-2xl p-5 sm:p-6 space-y-4">
+      <h2 class="text-lg font-bold text-white">Frame layout</h2>
+      <div class="flex gap-5 items-center">
+        <div aria-hidden="true" class="shrink-0 w-[82px] aspect-[9/16] grid grid-rows-2 overflow-hidden rounded-lg border border-white/20">
+          <div class="grid place-items-center bg-violet-950 text-violet-200"><i data-lucide="mic" class="w-6 h-6"></i></div>
+          <div class="grid place-items-center border-t border-white/40 bg-emerald-950 text-emerald-200"><i data-lucide="gamepad-2" class="w-6 h-6"></i></div>
+        </div>
+        <div class="space-y-2 text-sm text-zinc-300"><p><b class="text-violet-300">Top 50%</b> · Podcast speaker</p><p><b class="text-emerald-300">Bottom 50%</b> · Gameplay</p><p class="text-xs text-zinc-400">Fixed layout · 1080 × 1920</p></div>
+      </div>
+      <fieldset id="podcast-gameplay-controls" class="pt-4 border-t border-brand-border space-y-3 min-w-0">
+        <label class="block text-xs font-semibold text-zinc-300">Upload gameplay (MP4, up to 400 MB)
+          <input id="podcast-gameplay-file" type="file" accept=".mp4,video/mp4" class="mt-2 block w-full text-xs text-zinc-400 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-zinc-200">
+        </label>
+        <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+          <a id="podcast-gameplay-link" target="_blank" rel="noopener" class="hidden text-emerald-300 underline">View uploaded gameplay</a>
+          <button type="button" id="podcast-gameplay-reset" class="hidden rounded-lg border border-brand-border px-3 py-2 text-zinc-200 hover:bg-white/5">Use built-in loop</button>
+        </div>
+      </fieldset>
+      <p id="podcast-gameplay-status" role="status" class="text-xs text-zinc-400"></p>
+    </section>
+  </div>
+  <section id="podcast-results" class="hidden space-y-4" aria-labelledby="podcast-results-title">
+    <h2 id="podcast-results-title" class="text-lg font-bold text-white"></h2>
+    <div id="podcast-clips-grid" class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"></div>
+  </section>
 </main>
 
 <!-- PAGE 2: LIVE STREAM CLIPPER (CONSOLIDATED ALL-IN-ONE STREAM SECTION)        -->
@@ -1007,7 +1069,7 @@
 <!-- APP SCRIPT                                                                  -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <script>
-lucide.createIcons();
+window.lucide?.createIcons();
 loadRequests();
 loadWatch();
 loadCreators();
@@ -1029,10 +1091,12 @@ function goToPage(page) {
   currentPage = page;
   const pVod = document.getElementById('page-vod');
   const pLive = document.getElementById('page-live');
+  const pPodcast = document.getElementById('page-podcast');
   const pClips = document.getElementById('page-clips');
   const pStudio = document.getElementById('page-studio');
   if (pVod) pVod.classList.toggle('hidden', page !== 'vod');
   if (pLive) pLive.classList.toggle('hidden', page !== 'live');
+  pPodcast.classList.toggle('hidden', page !== 'podcast');
   if (pClips) pClips.classList.toggle('hidden', page !== 'clips');
   if (pStudio) pStudio.classList.toggle('hidden', page !== 'studio');
 
@@ -1043,17 +1107,20 @@ function goToPage(page) {
 
   const nVod = document.getElementById('nav-vod');
   const nLive = document.getElementById('nav-live');
+  const nPodcast = document.getElementById('nav-podcast');
   const nClips = document.getElementById('nav-clips');
   const nStudio = document.getElementById('nav-studio');
 
   if (nVod) nVod.className = base + (page === 'vod' ? on : off);
   if (nLive) nLive.className = base + (page === 'live' ? liveOn : off);
+  nPodcast.className = base + (page === 'podcast' ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/40' : off);
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
 
   if (page === 'clips') { renderCampaigns(); renderMyClips(); }
   if (page === 'studio') renderStudio();
-  lucide.createIcons();
+  if (page === 'podcast' && !podcastBusy) updatePodcastGameplay('GET');
+  window.lucide?.createIcons();
 }
 
 // ── Local Video Upload ───────────────────────────────────────────────────────
@@ -1185,17 +1252,9 @@ async function startClipping() {
 
   try {
     const framingChoice = document.getElementById('opt-framing')?.value || document.getElementById('vod-quick-layout')?.value || chosenFraming || 'face';
-    const res = pendingUploadFile
-      ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}&framingStyle=${encodeURIComponent(framingChoice)}`, {
-          method: 'POST',
-          headers: { 'x-file-name': pendingUploadFile.name },
-          body: pendingUploadFile
-        })
-      : await fetch('/api/process-video', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: urlInput, captionStyle: chosenStyle, captionLang: chosenLang, framingStyle: framingChoice })
-        });
+    const res = await requestEpisodeClips(pendingUploadFile, urlInput, {
+      captionLang: chosenLang, captionStyle: chosenStyle, framingStyle: framingChoice
+    });
     pendingUploadFile = null;
     const data = await res.json();
     clearInterval(interval);
@@ -1226,6 +1285,160 @@ async function startClipping() {
     clearInterval(interval);
     hideProgress();
     showError('Network error: ' + err.message);
+  }
+}
+
+function requestEpisodeClips(file, url, settings) {
+  if (file) {
+    // HTTP headers only accept a limited character set. Keep uploads usable
+    // when the local filename contains emoji or non-Latin characters.
+    const name = file.name.replace(/[^\x20-\x7E]/g, '_');
+    return fetch('/api/process-upload?' + new URLSearchParams(settings), {
+      method: 'POST', headers: { 'x-file-name': name }, body: file
+    });
+  }
+  return fetch('/api/process-video', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, ...settings })
+  });
+}
+
+// Podcast results and settings stay with their own page when switching tabs.
+let podcastBusy = false;
+let podcastGameplayURL;
+const podcastEpisode = document.getElementById('podcast-file');
+const podcastURL = document.getElementById('podcast-url');
+const podcastGrid = document.getElementById('podcast-clips-grid');
+const podcastStatus = document.getElementById('podcast-status');
+const gameplayFile = document.getElementById('podcast-gameplay-file');
+const gameplayStatus = document.getElementById('podcast-gameplay-status');
+
+function setPodcastBusy(busy) {
+  podcastBusy = busy;
+  document.getElementById('podcast-episode-controls').disabled = busy;
+  document.getElementById('podcast-gameplay-controls').disabled = busy;
+  podcastGrid.querySelectorAll('button').forEach(button => { button.disabled = busy; });
+}
+
+async function updatePodcastGameplay(method, file) {
+  if (podcastBusy) return;
+  if (file && file.size > 400 * 1024 * 1024) {
+    gameplayStatus.textContent = 'Choose a gameplay MP4 smaller than 400 MB.';
+    gameplayFile.value = '';
+    return;
+  }
+  setPodcastBusy(true);
+  gameplayStatus.textContent = method === 'POST' ? 'Uploading and checking gameplay…' : 'Checking gameplay source…';
+  try {
+    const response = await fetch('/api/podcast/gameplay', { method, body: file, cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || 'Could not read the gameplay source.');
+    const link = document.getElementById('podcast-gameplay-link');
+    link.classList.toggle('hidden', !data.custom);
+    if (data.custom) link.href = data.url;
+    else link.removeAttribute('href');
+    document.getElementById('podcast-gameplay-reset').classList.toggle('hidden', !data.custom);
+    gameplayStatus.textContent = data.custom ? 'Uploaded gameplay is active for podcast exports.' : 'The built-in animated loop is active.';
+    if (podcastGameplayURL !== undefined && podcastGameplayURL !== data.url && podcastGrid.childElementCount) {
+      podcastGrid.querySelectorAll('.podcast-preview').forEach(el => el.replaceChildren());
+      podcastGrid.querySelectorAll('.podcast-download').forEach(el => el.remove());
+      podcastGrid.querySelectorAll('.podcast-export-status').forEach(el => { el.textContent = ''; });
+      podcastStatus.textContent = 'Gameplay changed. Export a clip to see the updated layout.';
+    }
+    podcastGameplayURL = data.url;
+  } catch (error) {
+    gameplayStatus.textContent = error.message;
+  } finally {
+    gameplayFile.value = '';
+    setPodcastBusy(false);
+  }
+}
+
+gameplayFile.addEventListener('change', () => {
+  if (gameplayFile.files[0]) updatePodcastGameplay('POST', gameplayFile.files[0]);
+});
+document.getElementById('podcast-gameplay-reset').addEventListener('click', () => updatePodcastGameplay('DELETE'));
+podcastEpisode.addEventListener('change', () => { if (podcastEpisode.files[0]) podcastURL.value = ''; });
+podcastURL.addEventListener('input', () => { if (podcastURL.value) podcastEpisode.value = ''; });
+
+document.getElementById('podcast-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (podcastBusy) return;
+  const file = podcastEpisode.files[0];
+  const url = podcastURL.value.trim();
+  if (!file && !/^https:\/\//i.test(url)) {
+    podcastStatus.textContent = 'Enter a public HTTPS video link or choose an episode file.';
+    return;
+  }
+  if (file && file.size > 2 * 1024 ** 3) {
+    podcastStatus.textContent = 'Choose an episode file up to 2 GB.';
+    return;
+  }
+  setPodcastBusy(true);
+  podcastStatus.textContent = 'Preparing the episode and finding transcript highlights…';
+  try {
+    const res = await requestEpisodeClips(file, url, {
+      captionLang: document.getElementById('podcast-lang').value,
+      captionStyle: document.getElementById('podcast-style').value,
+      framingStyle: 'podcast'
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'Could not process the episode.');
+    podcastGrid.replaceChildren();
+    for (const clip of data.clips) renderPodcastCard(clip);
+    document.getElementById('podcast-results-title').textContent = data.videoTitle || 'Podcast clips';
+    document.getElementById('podcast-results').classList.toggle('hidden', !data.clips.length);
+    podcastStatus.textContent = data.clips.length ? `${data.clips.length} clip${data.clips.length === 1 ? '' : 's'} ready.` : 'No highlights with timed captions were found in this episode.';
+  } catch (error) {
+    podcastStatus.textContent = error.message;
+  } finally {
+    setPodcastBusy(false);
+  }
+});
+
+function renderPodcastCard(clip) {
+  const card = document.createElement('article');
+  card.className = 'flex flex-col gap-3 bg-brand-card border border-brand-border rounded-2xl p-4';
+  card.innerHTML = `
+    <div class="podcast-preview">${clip.thumbnailUrl ? `<img class="max-h-80 max-w-full mx-auto rounded-lg" src="${escapeAttribute(clip.thumbnailUrl)}" alt="Speaker and gameplay preview" loading="lazy">` : ''}</div>
+    <div><h3 class="font-bold text-white">${escapeHtml(clip.title)}</h3>
+    <p class="mt-1 text-xs text-zinc-400">${fmtClock(clip.startTime)} – ${fmtClock(clip.endTime)}</p></div>
+    <p class="text-sm text-zinc-300">${escapeHtml(clip.captionText)}</p>
+    <button type="button" class="mt-auto bg-brand hover:bg-brand-press rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Export 1080 × 1920</button>
+    <p role="status" class="podcast-export-status text-xs text-zinc-400 empty:hidden"></p>`;
+  card.querySelector('button').addEventListener('click', () => exportPodcastClip(clip, card));
+  podcastGrid.append(card);
+}
+
+async function exportPodcastClip(clip, card) {
+  if (podcastBusy) return;
+  setPodcastBusy(true);
+  const status = card.querySelector('.podcast-export-status');
+  status.textContent = 'Rendering speaker, gameplay and captions…';
+  try {
+    const data = await requestClipExport({
+      startTime: clip.startTime, duration: clip.duration, videoUrl: clip.videoUrl,
+      timedCaptions: clip.timedCaptions, captionStyle: clip.captionStyle || 'podcast',
+      hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast'
+    });
+    const preview = document.createElement('video');
+    preview.className = 'max-h-80 max-w-full mx-auto rounded-lg';
+    preview.src = data.downloadUrl;
+    preview.controls = true;
+    preview.playsInline = true;
+    preview.preload = 'metadata';
+    card.querySelector('.podcast-preview').replaceChildren(preview);
+    const link = card.querySelector('.podcast-download') || document.createElement('a');
+    link.className = 'podcast-download text-sm font-semibold text-emerald-300 underline';
+    link.href = data.downloadUrl;
+    link.download = data.filename;
+    link.textContent = 'Download MP4';
+    card.append(link);
+    status.textContent = 'Export ready.';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    setPodcastBusy(false);
   }
 }
 
@@ -1704,6 +1917,16 @@ function closeReactionRecorder() {
   document.getElementById('reaction-modal').classList.add('hidden');
 }
 
+async function requestClipExport(settings) {
+  const response = await fetch('/api/export-high-res', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings)
+  });
+  const data = await response.json();
+  if (!response.ok || data.error || !data.downloadUrl) throw new Error(data.error || 'The server could not render this clip.');
+  return data;
+}
+
 async function exportClip(idx) {
   const clip = generatedClips[idx];
   if (!clip) return;
@@ -1720,29 +1943,22 @@ async function exportClip(idx) {
   showExportModal(`Exporting Clip ${idx+1}…`, 'Burning captions · 1080×1920 HD');
 
   try {
-    const res = await fetch('/api/export-high-res', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        startTime: clip.startTime,
-        duration:  clip.duration,
-        videoUrl:  clip.videoUrl,
-        captionText: clip.captionText,
-        captionStyle: clip.captionStyle || chosenStyle,
-        hookTitle: chosenTemplate === 'minimal' ? '' : (clip.title || ''),
-        removeSilence: !!document.getElementById('opt-silence')?.checked,
-        template: document.getElementById('opt-template')?.value || 'full',
-        timedCaptions: clip.timedCaptions || [],
-        sticker: buildStickerPayload(idx),
-        reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null,
-        framingStyle: clip.framingStyle || 'face',
-        music: (clipExtras[idx] && clipExtras[idx].music) || null
-      })
+    const data = await requestClipExport({
+      startTime: clip.startTime,
+      duration: clip.duration,
+      videoUrl: clip.videoUrl,
+      captionText: clip.captionText,
+      captionStyle: clip.captionStyle || chosenStyle,
+      hookTitle: chosenTemplate === 'minimal' ? '' : (clip.title || ''),
+      removeSilence: !!document.getElementById('opt-silence')?.checked,
+      template: document.getElementById('opt-template')?.value || 'full',
+      timedCaptions: clip.timedCaptions || [],
+      sticker: buildStickerPayload(idx),
+      reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null,
+      framingStyle: clip.framingStyle || 'face',
+      music: (clipExtras[idx] && clipExtras[idx].music) || null
     });
-    const data = await res.json();
     hideExportModal();
-
-    if (data.error) { alert('Export error: ' + data.error); return; }
 
     if (data.reactionApplied) {
       const s = document.getElementById('drive-status');

@@ -30,9 +30,9 @@ function canUseNvenc() {
 // keeps text crisp and motion clean; the reaction second pass re-encodes at
 // the same rate so it no longer compounds the loss.
 const EXPORT_BITRATE = '12000k';
-function getH264EncoderArgs(bitrate = EXPORT_BITRATE) {
+function getH264EncoderArgs(bitrate = EXPORT_BITRATE, constantBitrate = false) {
   if (canUseNvenc()) {
-    return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '16000k', '-bufsize', '24000k', '-pix_fmt', 'yuv420p'];
+    return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', ...(constantBitrate ? ['-rc', 'cbr'] : []), '-b:v', bitrate, '-maxrate', '16000k', '-bufsize', '24000k', '-pix_fmt', 'yuv420p'];
   }
   return ['-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-threads', '4', '-pix_fmt', 'yuv420p'];
 }
@@ -383,17 +383,71 @@ function planSilenceRemoval(inputVideo, startTime, duration, captions) {
 }
 // Filler loop for the split-screen (gameplay) template: the user's own
 // public/assets/gameplay.mp4 wins; otherwise a generated animated loop.
-async function ensureFillerLoop() {
-  const userFile = path.join(PUBLIC_DIR, 'assets', 'gameplay.mp4');
-  if (fs.existsSync(userFile)) return userFile;
-  const generated = path.join(DATA_DIR, 'filler-loop.mp4');
+const GAMEPLAY_FILE = path.join(PUBLIC_DIR, 'assets', 'gameplay.mp4');
+const pendingFillerLoops = new Map();
+async function ensureFillerLoop(size = '1080x740') {
+  if (fs.existsSync(GAMEPLAY_FILE)) return GAMEPLAY_FILE;
+  const podcast = size === '1080x960';
+  const generated = path.join(DATA_DIR, podcast ? 'podcast-loop.mp4' : 'filler-loop.mp4');
   if (fs.existsSync(generated)) return generated;
+  if (pendingFillerLoops.has(generated)) return pendingFillerLoops.get(generated);
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  await new Promise((resolve, reject) => {
-    execFile('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'gradients=s=1080x740:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008', '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', generated],
+  // An eight-second periodic wave continues across the last-to-first frame.
+  const source = podcast
+    ? "nullsrc=s=270x240:r=25,geq=lum='88+32*sin(2*PI*(X/W+Y/H+T/8))':cb='156+30*sin(2*PI*(X/W+T/8))':cr='156+30*cos(2*PI*(Y/H+T/8))',scale=1080:960:flags=lanczos"
+    : 'gradients=s=1080x740:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008';
+  const temp = path.join(DATA_DIR, `filler-${randomBytes(8).toString('hex')}.mp4`);
+  const render = new Promise((resolve, reject) => {
+    execFile('ffmpeg', ['-y', '-f', 'lavfi', '-i', source, '-t', podcast ? '8' : '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', temp],
       { timeout: 120000, windowsHide: true }, err => err ? reject(err) : resolve());
+  }).then(() => {
+    fs.renameSync(temp, generated);
+    return generated;
+  }).finally(() => {
+    pendingFillerLoops.delete(generated);
+    fs.rmSync(temp, { force: true });
   });
-  return generated;
+  pendingFillerLoops.set(generated, render);
+  return render;
+}
+
+function gameplayStatus() {
+  const stat = fs.statSync(GAMEPLAY_FILE, { throwIfNoEntry: false });
+  return { custom: !!stat, url: stat ? `/assets/gameplay.mp4?v=${stat.mtimeMs}` : null };
+}
+
+async function savePodcastGameplay(req) {
+  const limit = 400 * 1024 * 1024;
+  const tooLarge = () => Object.assign(new Error('Gameplay exceeds the 400 MB limit.'), { status: 413 });
+  if (Number(req.headers['content-length']) > limit) { req.resume(); throw tooLarge(); }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const temp = path.join(DATA_DIR, `gameplay-upload-${randomBytes(12).toString('hex')}.mp4`);
+  const file = await fs.promises.open(temp, 'wx');
+  try {
+    let size = 0;
+    try {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        size += chunk.length;
+        if (size > limit) { req.resume(); throw tooLarge(); }
+        await file.writeFile(chunk);
+      }
+    } finally { await file.close(); }
+    // Only accept a local MP4-family container with a real video stream.
+    const duration = await new Promise((resolve, reject) => {
+      execFile('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-select_streams', 'V:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', temp],
+        { timeout: 30000, windowsHide: true }, (err, stdout) => {
+          let info;
+          try { info = JSON.parse(stdout); } catch {}
+          const seconds = Number(info?.format?.duration);
+          if (err || !info?.streams?.[0]?.width || !info.streams[0].height || !Number.isFinite(seconds) || seconds <= 0) {
+            reject(Object.assign(new Error('Choose an MP4 with a readable video track and duration.'), { status: 422 }));
+          } else resolve(seconds);
+        });
+    });
+    fs.mkdirSync(path.dirname(GAMEPLAY_FILE), { recursive: true });
+    fs.renameSync(temp, GAMEPLAY_FILE);
+    return { ...gameplayStatus(), duration };
+  } finally { fs.rmSync(temp, { force: true }); }
 }
 
 const MIME_TYPES = {
@@ -980,7 +1034,7 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
   const isMiddleHeading = contextFit || captionPlacement === 'middle';
   // For 40/60 layout: seam is at y=768 from top. MarginV from bottom = 1920 - 820 = 1100.
   // This positions the captions right below the 40% divider seam, perfectly in between webcam and gameplay.
-  const marginV = isMiddleHeading ? 1100 : 300;
+  const marginV = captionPlacement === 'podcast-heading' ? 860 : isMiddleHeading ? 1100 : 300;
   const fontName = isMiddleHeading ? 'Impact' : 'Arial Black';
   const fontSize = isMiddleHeading ? 76 : st.size;
   const capPrimary = st.primary || '&H00FFFFFF&';
@@ -1049,7 +1103,9 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
       offset += group.length;
       return line;
     });
-    events.push(`Dialogue: 0,${formatAssTime(cue.start)},${formatAssTime(cue.end)},Cap,,0,0,0,,${fsOverride}${rendered.join('\\N')}`);
+    // Bottom alignment would make a second line rise into the speaker panel.
+    const anchor = captionPlacement === 'podcast-heading' && groups.length > 1 ? '{\\an8\\pos(540,978)}' : '';
+    events.push(`Dialogue: 0,${formatAssTime(cue.start)},${formatAssTime(cue.end)},Cap,,0,0,0,,${anchor}${fsOverride}${rendered.join('\\N')}`);
   }
   return header + events.join('\n') + '\n';
 }
@@ -1085,7 +1141,46 @@ function cropPathExpression(points, cropWidth, sourceWidth, duration) {
 // result instead of analysing a second time. Key: path|start|duration.
 const framingCache = new Map();
 
+// Podcast framing crops the original speaker shot to the shape of one panel.
+// Count each face location once per sample and share the crop between hosts
+// when the second face is persistent and appeared alongside the first.
+async function podcastFraming(videoPath, start, duration) {
+  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 120000).catch(() => null);
+  const tracks = [];
+  for (const sample of analysis?.samples || []) {
+    for (const face of sample.faces || []) {
+      let track = tracks.find(t => Math.hypot(t.x - face.cx, t.y - face.cy) <= Math.max(face.w * 0.8, analysis.width * 0.035));
+      if (!track) {
+        track = { x: face.cx, y: face.cy, size: face.w, times: new Set() };
+        tracks.push(track);
+      }
+      if (track.times.has(sample.t)) continue;
+      track.times.add(sample.t);
+      track.x += (face.cx - track.x) / track.times.size;
+      track.y += (face.cy - track.y) / track.times.size;
+    }
+  }
+  tracks.sort((a, b) => b.times.size - a.times.size || b.size - a.size);
+  const host = tracks[0];
+  const guest = host && tracks.slice(1).find(t => t.times.size >= Math.max(2, host.times.size / 2) && [...t.times].some(time => host.times.has(time)));
+  const x = guest ? (host.x + guest.x) / 2 : host?.x;
+  const center = host ? Math.max(0, Math.min(1, x / analysis.width)) : 0.5;
+  // CSS object-position is measured against the excess width, not the frame.
+  const excess = (analysis?.width || 0) - (analysis?.height || 0) * 1080 / 960;
+  const position = excess > 0 ? Math.max(0, Math.min(1, 0.5 + (center - 0.5) * analysis.width / excess)) : 0.5;
+  const graph = `scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960:x='(iw-ow)*${position.toFixed(5)}':y=(ih-oh)/2`;
+  const fps = Number(analysis?.fps);
+  return { graph, mode: 'podcast 50/50', complex: false, podcastHalf: true, isSplit: true, previewCenters: [position * 100], fps: fps >= 1 && fps <= 120 ? Number(fps.toFixed(3)) : 30 };
+}
+
+function podcastStack(framing) {
+  const bottom = 'scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960';
+  const timing = `fps=${framing.fps},setpts=PTS-STARTPTS`;
+  return `[0:v]${framing.graph},${timing}[top];[1:v]${bottom},${timing}[bot];[top][bot]vstack=inputs=2:shortest=1`;
+}
+
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
+  if (framingStyle === 'podcast') return podcastFraming(videoPath, start, duration);
   // Speed 40/60 Layout (Top: 40% Streamer Facecam 1080x768, Middle: Captions in Between, Bottom: 60% Gameplay 1080x1152)
   // ONLY for live streams / gameplay clipping when explicitly requested as speed / split / stacked
   if (framingStyle === 'speed' || framingStyle === 'split' || framingStyle === 'stacked') {
@@ -1413,6 +1508,13 @@ async function makeClipThumbnail(videoPath, framing, seekTime, titleText, outPat
     const safeText = String(titleText).toUpperCase().replace(/[':\\%]/g, '').slice(0, 42);
     const escapedFont = font.replace(/\\/g, '/').replace(/:/g, '\\:');
     titleFilter = `,drawtext=fontfile='${escapedFont}':text='${safeText}':fontcolor=white:fontsize=26:borderw=2:bordercolor=black:x=(w-text_w)/2:y=h-64`;
+  }
+  if (framing?.podcastHalf) {
+    const filler = await ensureFillerLoop('1080x960');
+    const output = `scale=${toSize}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${toSize}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+    const args = ['-y', '-ss', String(seekTime), '-i', videoPath, '-i', filler];
+    const write = title => runThumb([...args, '-filter_complex', `${podcastStack(framing)},${output}${title}[poster]`, '-map', '[poster]', '-frames:v', '1', '-q:v', '3', outPath]);
+    return (await write(titleFilter)) || (!!titleFilter && await write(''));
   }
   // Best frame, not a random one: scan ~5s around the seek point and let
   // ffmpeg's thumbnail filter pick the sharpest, most detailed frame. The
@@ -2033,6 +2135,9 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
   // score and the thumbnail run side by side once framing is known. Framing
   // still runs once per clip during processing (v3) and is cached so the
   // export reuses the identical crop.
+  // A later run of the same episode can use different gameplay. Keep its
+  // posters distinct from the originals and from cached VOD posters.
+  const posterSuffix = framingStyle === 'podcast' ? `-podcast-${randomBytes(6).toString('hex')}` : '';
   await mapLimit(enrichJobs, 2, async (job) => {
     const { clip, index, sTime, clipDur, cuesInSegment, primaryLine } = job;
     let framing = null;
@@ -2062,16 +2167,17 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
       })(),
       (async () => {
         try {
-          const thumbName = `thumb-${videoInfo.id}-${index + 1}.jpg`;
+          const thumbBase = `thumb-${videoInfo.id}-${index + 1}${posterSuffix}`;
+          const thumbName = `${thumbBase}.jpg`;
           const thumbPath = path.join(EXPORTS_DIR, thumbName);
           const hookTitle = (moments[index].title || primaryLine || 'CLIP').slice(0, 42);
           if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, thumbPath)) {
             clip.thumbnailUrl = `/exports/${thumbName}`;
             // Per-platform formats (ScaleReach parity): vertical for Shorts/
             // Reels, wide for YouTube, square for feeds.
-            const wideName = `thumb-${videoInfo.id}-${index + 1}-wide.jpg`;
+            const wideName = `${thumbBase}-wide.jpg`;
             if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, path.join(EXPORTS_DIR, wideName), '1280:720')) clip.thumbWideUrl = `/exports/${wideName}`;
-            const sqName = `thumb-${videoInfo.id}-${index + 1}-square.jpg`;
+            const sqName = `${thumbBase}-square.jpg`;
             if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, path.join(EXPORTS_DIR, sqName), '1080:1080')) clip.thumbSquareUrl = `/exports/${sqName}`;
           }
         } catch (thumbError) {
@@ -2561,6 +2667,20 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (url.pathname === '/api/podcast/gameplay') {
+    if (req.method === 'POST') {
+      savePodcastGameplay(req).then(status => sendJson(res, 200, status))
+        .catch(err => sendJson(res, err.status || 500, { error: err.message }));
+    } else if (req.method === 'GET' || req.method === 'DELETE') {
+      try {
+        if (req.method === 'DELETE') fs.rmSync(GAMEPLAY_FILE, { force: true });
+        sendJson(res, 200, gameplayStatus());
+      } catch (err) { sendJson(res, 500, { error: err.message }); }
+    } else {
+      sendJson(res, 405, { error: 'Use GET, POST or DELETE for podcast gameplay.' });
+    }
+    return;
+  }
   // Process Video (VOD)
   if (url.pathname === '/api/process-video' && req.method === 'POST') {
     let body = '';
@@ -2571,7 +2691,7 @@ const server = http.createServer((req, res) => {
         const inputUrl = (payload.url || '').trim();
         const captionLang = payload.captionLang === 'english' ? 'english' : 'hinglish';
         const captionStyle = payload.captionStyle || 'hormozi';
-        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
+        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
 
         if (!inputUrl) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -2619,7 +2739,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/process-upload' && req.method === 'POST') {
     const captionLang = url.searchParams.get('captionLang') === 'english' ? 'english' : 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
-    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
+    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
     const uploadId = `upload-${Date.now()}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
@@ -2759,8 +2879,10 @@ const server = http.createServer((req, res) => {
         const escapedAssPath = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
         // Reuse the framing analysed during processing when available, so
         // the export crop is exactly the crop the preview showed.
-        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(p.framingStyle) ? p.framingStyle : 'face';
-        let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`) || framingCache.get(`${inputVideo}|${startTime}|${duration}`);
+        const template = ['gameplay', 'podcast'].includes(p.template) ? p.template : 'full';
+        const framingStyle = template === 'podcast' ? 'podcast'
+          : ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(p.framingStyle) ? p.framingStyle : 'face';
+        let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`);
         if (!framing) {
           try {
             framing = await buildVerticalFilter(inputVideo, startTime, duration, framingStyle);
@@ -2777,7 +2899,6 @@ const server = http.createServer((req, res) => {
         const brand = loadBrand();
         const hookColor = hexToAssColor(brand.color);
         const logoPath = brand.logo && fs.existsSync(BRAND_LOGO_PATH) ? BRAND_LOGO_PATH : null;
-        const template = p.template === 'gameplay' ? 'gameplay' : 'full';
         // Sticker (reel-style editor extra): the browser renders the chosen
         // emoji to a PNG with its own colour emoji font and sends it as a
         // data URL — that guarantees the exact colour emoji on any OS,
@@ -2811,14 +2932,16 @@ const server = http.createServer((req, res) => {
         }
         const captionsForAss = silencePlan ? silencePlan.captions : timedCaptions;
         // Put context-fit captions over the lower edge of the full-frame panel.
-        fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template !== 'full', p.captionStyle || 'hormozi', p.hookTitle || '', hookColor), 'utf8');
-        const ffmpegArgs = ['-y', '-accurate_seek', '-ss', String(startTime), '-i', inputVideo, '-t', String(duration)];
+        const captionPlacement = template === 'podcast' ? 'podcast-heading' : 'bottom';
+        fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), p.hookTitle || '', hookColor, captionPlacement), 'utf8');
+        const ffmpegArgs = ['-y', '-accurate_seek', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo];
         // The filler loops forever, so bound it on input AND output: unbound,
         // the vstack framesync kept generating frames past the clip window
         // (a 16s test rendered 17+ minutes before the timeout killed it).
-        if (template === 'gameplay') ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop());
+        const hasFiller = template === 'gameplay' || template === 'podcast';
+        if (hasFiller) ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop(template === 'podcast' ? '1080x960' : '1080x740'));
         if (logoPath) ffmpegArgs.push('-i', logoPath);
-        const logoIdx = template === 'gameplay' ? 2 : 1;
+        const logoIdx = hasFiller ? 2 : 1;
         if (stickerPath) ffmpegArgs.push('-i', stickerPath);
         const stickerIdx = logoIdx + (logoPath ? 1 : 0);
         const stickerXY = { tl: '40:40', tr: 'W-w-40:40', bl: '40:H-h-40', br: 'W-w-40:H-h-40', tc: '(W-w)/2:40', bc: '(W-w)/2:H-h-40' }[stickerPos];
@@ -2844,11 +2967,13 @@ const server = http.createServer((req, res) => {
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '[aout]');
-        } else if (template === 'gameplay') {
-          let chain = `[0:v]scale=1080:1180:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:740[bot];[top][bot]vstack=inputs=2[vstk];[vstk]ass='${escapedAssPath}'[vpre]`;
+        } else if (hasFiller) {
+          const stack = template === 'podcast' ? podcastStack(framing)
+            : '[0:v]scale=1080:1180:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:740[bot];[top][bot]vstack=inputs=2';
+          let chain = `${stack},ass='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
-          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11', '-t', String(duration));
+          ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         } else if (framing.complex) {
           let chain = `${framing.graph};[v0]ass=filename='${escapedAssPath}'[vpre]`;
           chain += stickerStep;
@@ -2862,7 +2987,7 @@ const server = http.createServer((req, res) => {
         } else {
           ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         }
-        ffmpegArgs.push(...getH264EncoderArgs(EXPORT_BITRATE), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
+        ffmpegArgs.push('-t', String(duration), ...getH264EncoderArgs(EXPORT_BITRATE, template === 'podcast'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
         execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, async (err) => {
