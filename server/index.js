@@ -1689,11 +1689,27 @@ function splitCaptionWords(text, start, end) {
   });
 }
 
-// Whisper word timestamps mark the moment a word starts, and downloaded
-// captions are timed to the video — both are already on the lips. An earlier
-// version shifted every cue 0.22s earlier on the assumption captions lagged,
-// which put words on screen BEFORE they were spoken. No lead shift.
-const CAPTION_LEAD_SECONDS = 0;
+// Caption lead (seconds a word appears BEFORE its timestamp).
+//
+// The export renderer itself is exact: a synthetic 1 kHz-click test through the
+// real filter chain (2026-11-23) burned every cue on its timestamp frame and
+// landed the audio click on the same frame, in both the full-frame and 40/60
+// graphs. So the pipeline adds no delay, while Juned still reported captions
+// reading late against the voice on real exports — the offset comes from the
+// transcript: local Whisper's word onsets (and faster-whisper's VAD path in
+// particular, see SYSTRAN/faster-whisper #125/#230) sit after the word is
+// actually spoken.
+//
+// History: an earlier build subtracted a flat 0.22s, which overshot and put
+// words on screen before the speaker, so it was reverted to 0. A smaller lead
+// removes the perceived lag without running ahead of the voice. Tune with
+// CLIPSTREAM_CAPTION_LEAD (seconds, 0–0.5); 0 restores the old exact behaviour.
+const CAPTION_LEAD_SECONDS = (() => {
+  const raw = process.env.CLIPSTREAM_CAPTION_LEAD;
+  if (raw === undefined || raw === '') return 0.15;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.max(0, Math.min(0.5, value)) : 0.15;
+})();
 
 async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
   const words = [];
