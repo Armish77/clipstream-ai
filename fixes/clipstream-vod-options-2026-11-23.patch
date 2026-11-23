@@ -1,0 +1,213 @@
+diff --git a/public/index.html b/public/index.html
+index d611da5..f98d35a 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -164,9 +164,9 @@
+     <div class="flex flex-col sm:flex-row items-stretch gap-3">
+       <div class="flex-1 flex items-center bg-black/50 border border-white/10 rounded-xl px-4 py-3 focus-within:border-violet-500 transition">
+         <i data-lucide="link" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
+-        <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')startClipping()" placeholder="Paste a video link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-white focus:outline-none flex-1 font-mono placeholder:font-sans placeholder:text-zinc-500">
++        <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a video link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-white focus:outline-none flex-1 font-mono placeholder:font-sans placeholder:text-zinc-500">
+       </div>
+-      <button id="start-btn" onclick="startClipping()" class="bg-gradient-to-r from-violet-600 via-purple-600 to-violet-700 hover:from-violet-500 hover:to-purple-500 text-white font-extrabold text-sm px-8 py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-purple-950/40 shrink-0 transition active:scale-[0.98]">
++      <button id="start-btn" onclick="openCaptionModal()" class="bg-gradient-to-r from-violet-600 via-purple-600 to-violet-700 hover:from-violet-500 hover:to-purple-500 text-white font-extrabold text-sm px-8 py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-purple-950/40 shrink-0 transition active:scale-[0.98]">
+         <i data-lucide="scissors" class="w-4 h-4"></i>
+         <span>Start Clipping</span>
+       </button>
+@@ -196,9 +196,22 @@
+           <span class="text-[10px] uppercase font-bold text-zinc-400">Style:</span>
+           <select id="vod-quick-style" onchange="chosenStyle=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
+             <option value="hormozi" selected>Hormozi Pop</option>
+-            <option value="beast">Beast Punch</option>
++            <option value="mrbeast">Beast Punch</option>
+             <option value="clean">Clean Minimal</option>
+             <option value="neon">Cyber Neon</option>
++            <option value="twowords">Two Words Pop</option>
++            <option value="whitecard">White Card</option>
++            <option value="podcast">Podcast Bold</option>
++          </select>
++        </div>
++        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10">
++          <span class="text-[10px] uppercase font-bold text-zinc-400">Layout:</span>
++          <select id="vod-quick-layout" onchange="chosenFraming=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
++            <option value="face" selected>Full frame 9:16 — speaker follows</option>
++            <option value="smooth">Smooth follow — gentle crop</option>
++            <option value="center">Center lock — fixed crop</option>
++            <option value="speed">Speed 40/60 — cam top, gameplay 60%</option>
++            <option value="split">Split screen — speaker top, gameplay below</option>
+           </select>
+         </div>
+       </div>
+@@ -902,7 +915,7 @@
+           <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full" selected>Full frame 9:16 (speaker)</option><option value="gameplay">Split screen — gameplay below</option><option value="speed">Speed 40/60 (Facecam top 40%, Gameplay 60%)</option></select>
+         </label>
+         <label class="flex items-center gap-2 cursor-pointer">Framing
+-          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face" selected>Face Follow — crop tracks the speaker (9:16)</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option><option value="speed">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option></select>
++          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face" selected>Face Follow — crop tracks the speaker (9:16)</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option><option value="speed">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option><option value="split">Split screen — speaker top, gameplay below</option></select>
+         </label>
+       </div>
+     </div>
+@@ -943,13 +956,6 @@
+     </div>
+ 
+     <!-- Options -->
+-    <div class="space-y-2 pt-2 border-t border-brand-border text-xs">
+-      <label class="flex items-center space-x-2 text-zinc-300 cursor-pointer">
+-        <input id="opt-emojis" type="checkbox" checked class="accent-purple-500">
+-        <span>Auto-insert emojis in captions</span>
+-      </label>
+-    </div>
+-
+     <!-- Actions -->
+     <div class="flex items-center justify-end space-x-3 pt-2 border-t border-brand-border">
+       <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-brand-border bg-brand-bg hover:bg-brand-cardH text-zinc-300 text-xs font-semibold transition">Cancel</button>
+@@ -1012,6 +1018,7 @@ setInterval(loadCreators, 30000);
+ let currentPage   = 'vod';
+ let chosenStyle   = 'hormozi';
+ let chosenLang    = 'english';
++let chosenFraming = 'face';
+ let activeVideoUrl = '';    // always set from API response — never hard-coded
+ let generatedClips = [];
+ let isLive = false;
+@@ -1055,21 +1062,46 @@ function handleUpload(e) {
+ }
+ 
+ // ── Caption Style Modal ───────────────────────────────────────────────────────
++function paintLangBoxes() {
++  const on = 'flex items-center gap-3 p-3 rounded-xl border-2 border-violet-600 bg-violet-500/10 cursor-pointer transition';
++  const off = 'flex items-center gap-3 p-3 rounded-xl border-2 border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition';
++  const en = document.getElementById('lang-en-box');
++  const hi = document.getElementById('lang-hi-box');
++  if (en) en.className = chosenLang === 'english' ? on : off;
++  if (hi) hi.className = chosenLang === 'hinglish' ? on : off;
++}
+ function openCaptionModal() {
+-  document.getElementById('caption-modal').classList.remove('hidden');
+-  // Sync lang radio UI
++  const modal = document.getElementById('caption-modal');
++  if (!modal) return;
++  // The quick bar is where clipping starts, so it wins when the picker opens;
++  // from then on the picker is authoritative and writes back to the quick bar.
++  const qLang = document.getElementById('vod-quick-lang')?.value;
++  if (qLang) chosenLang = qLang;
++  const qStyle = document.getElementById('vod-quick-style')?.value;
++  if (qStyle) chosenStyle = qStyle;
++  const qLayout = document.getElementById('vod-quick-layout')?.value;
++  const frame = document.getElementById('opt-framing');
++  if (qLayout && frame) frame.value = qLayout;
+   document.querySelectorAll('input[name="cap-lang"]').forEach(r => {
+-    r.addEventListener('change', () => {
++    r.checked = r.value === chosenLang;
++    r.onchange = () => {
+       chosenLang = r.value;
+-      document.getElementById('lang-en-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='english'?'border-violet-600 bg-violet-500/10':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+-      document.getElementById('lang-hi-box').className = `flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${chosenLang==='hinglish'?'border-violet-600 bg-violet-500/10':'border-brand-border bg-brand-bg hover:border-purple-500'}`;
+-    });
++      const ql = document.getElementById('vod-quick-lang');
++      if (ql) ql.value = r.value;
++      paintLangBoxes();
++    };
+   });
++  paintLangBoxes();
++  pickStyle(chosenStyle, true);
++  paintTemplateCards();
++  modal.classList.remove('hidden');
+ }
+ function closeModal() { document.getElementById('caption-modal').classList.add('hidden'); }
+ 
+ function pickStyle(s, fromTemplate = false) {
+   chosenStyle = s;
++  const quickStyle = document.getElementById('vod-quick-style');
++  if (quickStyle) quickStyle.value = s;
+   ['hormozi','mrbeast','neon','clean','twowords','whitecard','podcast'].forEach(id => {
+     const el = document.getElementById(`s-${id}`);
+     if (el) el.className = `p-3.5 rounded-2xl cursor-pointer transition border-2 ${id===s?'border-violet-600 bg-violet-500/10':'border border-brand-border bg-brand-bg hover:border-purple-500'}`;
+@@ -1124,9 +1156,8 @@ async function startClipping() {
+   closeModal();
+   const qLang = document.getElementById('vod-quick-lang')?.value;
+   const qStyle = document.getElementById('vod-quick-style')?.value;
+-  if (qLang) chosenLang = qLang;
+-  else chosenLang = document.querySelector('input[name="cap-lang"]:checked')?.value || chosenLang || 'hinglish';
+-  if (qStyle) chosenStyle = qStyle;
++  chosenLang = qLang || document.querySelector('input[name="cap-lang"]:checked')?.value || chosenLang || 'hinglish';
++  chosenStyle = qStyle || chosenStyle || 'hormozi';
+ 
+   const urlInput = document.getElementById('vod-url').value.trim();
+   if (!pendingUploadFile && (!urlInput || !/^https:\/\//i.test(urlInput))) {
+@@ -1153,7 +1184,7 @@ async function startClipping() {
+   }, 200);
+ 
+   try {
+-    const framingChoice = document.getElementById('opt-framing')?.value || 'face';
++    const framingChoice = document.getElementById('opt-framing')?.value || document.getElementById('vod-quick-layout')?.value || chosenFraming || 'face';
+     const res = pendingUploadFile
+       ? await fetch(`/api/process-upload?captionLang=${encodeURIComponent(chosenLang)}&captionStyle=${encodeURIComponent(chosenStyle)}&framingStyle=${encodeURIComponent(framingChoice)}`, {
+           method: 'POST',
+diff --git a/server/index.js b/server/index.js
+index 9049d38..c07fe84 100644
+--- a/server/index.js
++++ b/server/index.js
+@@ -1436,13 +1436,28 @@ async function analyzeWithAI(duration, cues, localPath) {
+   const transcript = cues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n');
+   const chunks = [];
+   // Keep every part of a long video's transcript in scope; ask one candidate per time block.
+-  const maxChars = 24000;
++  // Enough chunks to fill the clip count: with a single 24k-character chunk a
++  // 10-minute video produced exactly one AI request and therefore at most one
++  // clip. Capped so a multi-hour VOD does not fan out into dozens of calls.
++  const maxChars = Math.max(6000, Math.min(24000, Math.ceil(transcript.length / Math.max(1, targetClipCount(duration) + 2))));
+   for (let i = 0; i < transcript.length; i += maxChars) chunks.push(transcript.slice(i, i + maxChars));
+   let output = [];
+   try {
+   const perChunk = await mapLimit(chunks, 3, async (chunkText, i) => {
+     const found = [];
+-    const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
++    const prompt = `You are editing short-form vertical clips (Reels, Shorts, TikTok) from a long video. From the transcript section below, choose up to 3 moments a stranger would watch to the end.
++
++What earns a place:
++- It opens on a hook: a question, a bold claim, a number, a stake, a problem, or the first line of a story. Not a greeting, not "so anyway", not the middle of a sentence.
++- It carries its own context: someone who never saw the video understands who, what and why within the first 10 seconds.
++- It pays off: a reveal, a turn, a punchline, a concrete tip, a result, an emotional beat.
++- It is one idea, 20-60 seconds, ending on the payoff instead of trailing off.
++
++Avoid: intros, outros, subscribe asks, housekeeping, ad reads, sponsor segments, reactions or laughter with no setup, and anything that only makes sense if the viewer saw the two minutes around it.
++
++Use the exact transcript timestamps and never cut a sentence in half at the edge. Return them strongest first with a "score" 0-100 for how likely a stranger is to watch to the end. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short hook-style title","reason":"why this holds attention","score":number}]}. Video duration: ${duration}s.
++TRANSCRIPT PART ${i + 1}/${chunks.length}:
++${chunks[i]}`;
+     let responseText;
+     if (astraKey) {
+       const model = process.env.ASTRA_MODEL || 'gpt-6.1-sol';
+@@ -1478,20 +1493,28 @@ async function analyzeWithAI(duration, cues, localPath) {
+     }
+     const cleanJson = (responseText || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+     const parsed = JSON.parse(cleanJson || '{}');
+-    for (const clip of (parsed.clips || []).slice(0, 1)) {
++    for (const clip of (parsed.clips || []).slice(0, 3)) {
+       const start = Math.max(0, Number(clip.start));
+       const end = Math.min(duration, Number(clip.end));
+       if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 15 || end - start > 60) continue;
+       const clipCues = cues.filter(c => c.end > start && c.start < end);
+-      if (clipCues.length) found.push({ start, end, cues: clipCues, score: 0, title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
++      if (clipCues.length) found.push({ start, end, cues: clipCues, score: Math.max(0, Math.min(100, Number(clip.score) || 0)), title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
+     }
+     return found;
+   });
+   output = perChunk.flat();
+-  const unique = output.sort((a, b) => a.start - b.start).filter((x, i, a) => i === 0 || x.start - a[i - 1].end > 8);
++  const ranked = output.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
++  const chosen = [];
++  const wanted = targetClipCount(duration);
++  for (const cand of ranked) {
++    if (chosen.length >= wanted) break;
++    const clashes = chosen.some(x => Math.min(x.end, cand.end) - Math.max(x.start, cand.start) > (cand.end - cand.start) * 0.25);
++    if (!clashes) chosen.push(cand);
++  }
++  const unique = chosen.sort((a, b) => a.start - b.start);
+   if (unique.length) {
+     globalThis.lastClipSelectionEngine = activeSelectionEngine;
+-    return unique.slice(0, targetClipCount(duration));
++    return unique;
+   }
+   } catch (err) { console.warn('AI clip selection failed; using transcript scorer:', err.message); }
+   globalThis.lastClipSelectionEngine = output.length
