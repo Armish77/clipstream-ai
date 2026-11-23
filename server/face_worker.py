@@ -36,6 +36,65 @@ def read_frames_ffmpeg(video_path, start_s, duration, step=2.0, limit=5):
     return width, height, 30.0, frames
 
 
+def webcam_panel(frames, width, height):
+    """Find a persistent left/right inset using its three visible borders."""
+    if not frames:
+        return None
+    w = min(width, 640)
+    h = round(height * w / width)
+    stack = np.stack([cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+                      for _, frame in frames]).astype(np.int16)
+    model = os.path.join(os.path.dirname(__file__), "models", "face_detection_yunet_2023mar.onnx")
+    detector = cv2.FaceDetectorYN.create(model, "", (w, h), 0.65)
+    faces = []
+    for frame in stack.astype(np.uint8):
+        _, found = detector.detect(frame)
+        faces.append([] if found is None else [(x + fw / 2, y + fh / 2) for x, y, fw, fh in found[:, :4]])
+    if not any(faces):
+        return None
+    # Score only edges that survive changes in the game behind the webcam.
+    dx = np.median(np.abs(np.diff(stack, axis=2)).mean(axis=3), axis=0)
+    dy = np.median(np.abs(np.diff(stack, axis=1)).mean(axis=3), axis=0)
+    horizontal = np.pad(dy.cumsum(axis=1), ((0, 0), (1, 0)))
+    vertical = np.pad(dx.cumsum(axis=0), ((1, 0), (0, 0)))
+    best = None
+    for right in (False, True):
+        for bw in range(max(24, w // 9), w // 3):
+            x = w - bw if right else 0
+            edge = x - 1 if right else bw - 1
+            rows = (horizontal[:, x + bw - 2] - horizontal[:, x + 2]) / (bw - 4)
+            votes = np.zeros((len(faces), h + 1), np.int32)
+            for i, detected in enumerate(faces):
+                for cx, cy in detected:
+                    if x < cx < x + bw:
+                        votes[i, min(h, int(cy) + 1)] += 1
+            votes = votes.cumsum(axis=1)
+            # Strong horizontal transitions and the outer frame bounds.
+            peaks = np.argsort(rows)[-16:] + 1
+            bounds = np.unique(np.r_[0, peaks, h])
+            for top in bounds[:-1]:
+                bottoms = bounds[(bounds > top + bw / 2.15) & (bounds < top + bw / 1.12)]
+                if not len(bottoms):
+                    continue
+                side = (vertical[bottoms - 2, edge] - vertical[top + 2, edge]) / (bottoms - top - 4)
+                lower = rows[np.minimum(bottoms - 1, h - 2)]
+                upper = rows[max(0, top - 1)]
+                # At an image boundary only the other two borders are visible.
+                lower = np.where(bottoms == h, side, lower)
+                upper = side if top == 0 else upper
+                scores = np.cbrt(side * upper * lower) * np.minimum(1, np.minimum(side, np.minimum(upper, lower)) / 8)
+                support = ((votes[:, bottoms] - votes[:, top, None]) > 0).sum(axis=0)
+                scores = np.where(support >= min(2, len(frames)), scores * support / len(frames), 0)
+                j = int(np.argmax(scores))
+                if best is None or scores[j] > best[0]:
+                    best = (scores[j], x, int(top), bw, int(bottoms[j] - top))
+    if best is None or best[0] < 12:
+        return None
+    _, x, y, bw, bh = best
+    return dict(x=round(x * width / w), y=round(y * height / h),
+                w=round(bw * width / w), h=round(bh * height / h))
+
+
 def main():
     video_path, start_s, duration = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
     front = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
@@ -45,8 +104,9 @@ def main():
     upper = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_upperbody.xml")
 
     vod = len(sys.argv) > 4 and sys.argv[4] == "vod"
-    sample_limit = 40 if vod else 6
-    step = max(0.35, duration / (sample_limit - 1)) if vod else 2.0
+    webcam = len(sys.argv) > 4 and sys.argv[4] == "webcam"
+    sample_limit = 40 if vod else 9 if webcam else 6
+    step = max(0.35, duration / (sample_limit - 1)) if vod or webcam else 2.0
     raw_frames = []
     width, height, fps = 1920, 1080, 30.0
 
@@ -62,7 +122,7 @@ def main():
             ok, frame = cap.read()
             if not ok or frame is None:
                 break
-            if vod:
+            if vod or webcam:
                 small_w = min(width, 640)
                 frame = cv2.resize(frame, (small_w, round(height * small_w / width)), interpolation=cv2.INTER_AREA)
             raw_frames.append((round(t, 2), frame))
@@ -74,6 +134,11 @@ def main():
 
     if not raw_frames:
         width, height, fps, raw_frames = read_frames_ffmpeg(video_path, start_s, duration, step, sample_limit)
+
+    if webcam:
+        panel = webcam_panel(raw_frames, width, height)
+        print(json.dumps({"width": width, "height": height, "panel": panel}))
+        return
 
     samples = []
     previous = None

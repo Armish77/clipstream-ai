@@ -374,6 +374,7 @@ export function createLiveManager(deps) {
       creatorId: s.creatorId || null, creatorName: s.creatorName || null, autoMode: !!s.autoMode,
       startedAt: s.startedAt, endedAt: s.endedAt || null,
       captionLang: s.captionLang, captionStyle: s.captionStyle,
+      frameLayout: s.frameLayout, captionLayout: s.captionLayout,
       sensitivity: s.sensitivity, clipSeconds: s.clipSeconds,
       clipsPerHour: s.clipsPerHour ?? 4, minGapMin: s.minGapMin ?? 2,
       bufferMin: s.bufferMin ?? DEFAULT_BUFFER_MIN,
@@ -492,7 +493,7 @@ export function createLiveManager(deps) {
         let asr = { segments: [] };
         try { asr = await runPythonJson(asrWorkerPath, [trimmed, s.captionLang || 'hinglish'], 5 * 60 * 1000); } catch (err) { console.warn('[Live ASR Error]:', err.message); }
         let cues = [];
-        try { cues = await makeKaraokeCues(asr?.segments || [], 0, durationSec, s.captionLang || 'hinglish'); } catch (err) { console.warn('[Live Cues Error]:', err.message); }
+        try { cues = await makeKaraokeCues(asr?.segments || [], 0, durationSec, s.captionLang || 'hinglish', { spokenOnly: true, leadSeconds: 0 }); } catch (err) { console.warn('[Live Cues Error]:', err.message); }
         if (sponsor) {
           const line = `Clip requested by ${sponsor}`.slice(0, 64);
           const words = line.split(' ');
@@ -506,7 +507,7 @@ export function createLiveManager(deps) {
         catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false }; }
         const filename = `${clipId}.mp4`;
         const outputPath = path.join(exportsDir, filename);
-        const args = ['-y', '-i', trimmed];
+        const args = ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled];
         if (cues.length > 0) {
           const assPath = path.join(workDir, 'captions.ass');
           const isMiddleHeading = (s.captionLayout === 'middle' || requestedFrameLayout === 'split' || framing.isSplit);
@@ -958,7 +959,7 @@ export function createLiveManager(deps) {
   }
 
   async function resolveMediaInputs(url) {
-    const urls = (await runYtDlp(['-g', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
+    const urls = (await runYtDlp(['-g', '-S', 'res:1080,fps,br', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
     if (!urls.length) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
     const kinds = await probeMediaInputs(urls);
     if (!kinds.hasVideo) throw new Error('yt-dlp resolved that stream without a video track, so there is nothing to clip. Try the stream link again in a moment.');
