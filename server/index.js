@@ -604,8 +604,9 @@ function devWordToHinglish(word) {
       if (!(v === 'a' && isFinal)) {
         // Roman Hinglish writes a word-final long aa as a single a
         // (लड़का → ladka, खाना → khana), and shortens aa before a
-        // vowel-only syllable (जाओ → jao, but आओ stays aao).
-        if (v === 'aa' && isFinal) v = 'a';
+        // vowel-only syllable (जाओ → jao, but आओ stays aao). A lone
+        // vowel word (आ → aa, "aa sakte") keeps its length.
+        if (v === 'aa' && isFinal && !(s.cons.length === 0 && syllables.length === 1)) v = 'a';
         else if (v === 'aa' && s.cons.length && syllables[idx + 1] && !syllables[idx + 1].cons.length && syllables[idx + 1].vowel) v = 'a';
         out += v;
       }
@@ -657,10 +658,27 @@ const ENGLISH_LOANWORDS = {
   PULIS: 'POLICE', AARMEE: 'ARMY', TIKAT: 'TICKET', VEEJA: 'VISA', TOOR: 'TOUR',
   PAARK: 'PARK', GAARDAN: 'GARDEN', BILDING: 'BUILDING', KICHAN: 'KITCHEN',
   LANCH: 'LUNCH', DINAR: 'DINNER', BRED: 'BREAD', BATAR: 'BUTTER',
-  CHEEJ: 'CHEESE', CHIKAN: 'CHICKEN', MATAN: 'MUTTON', TEEVEE: 'TV'
+  CHEEJ: 'CHEESE', CHIKAN: 'CHICKEN', MATAN: 'MUTTON', TEEVEE: 'TV',
+  // Spelling variants produced when Whisper still writes an English loanword
+  // in Devanagari (before hotwords, "हेंडलिंग" romanized to "HENDLING").
+  HENDLING: 'HANDLING', HANDELING: 'HANDLING', PERFOMANCE: 'PERFORMANCE',
+  PERFOMRANCE: 'PERFORMANCE', PERFORMANS: 'PERFORMANCE', MAKET: 'MARKET',
+  INTIRIYAR: 'INTERIOR', EKSTIRIYAR: 'EXTERIOR', GAIRAJ: 'GARAGE',
+  INJAN: 'ENGINE', MULTIPLEYAR: 'MULTIPLAYER'
 };
 function restoreEnglishLoanwords(romanText) {
   return String(romanText || '').replace(/[A-Za-z]+/g, (w) => ENGLISH_LOANWORDS[w.toUpperCase()] || w);
+}
+
+// Syllable-engine spellings that every Hinglish creator writes differently.
+// Only applied to roman Hinglish output, never to the source transcript.
+const HINGLISH_WORD_FIXES = {
+  BHAEE: 'BHAI', NAHEEN: 'NAHIN', HANN: 'HAAN', HAN: 'HAAN',
+  UPR: 'UPAR', OOPR: 'OOPAR', BHEE: 'BHI', SAHEE: 'SAHI',
+  RAHEE: 'RAHI', ABHEE: 'ABHI', PAANEE: 'PAANI'
+};
+function normalizeHinglishSpellings(text) {
+  return String(text || '').replace(/[A-Za-z]+/g, (w) => HINGLISH_WORD_FIXES[w.toUpperCase()] || w);
 }
 
 async function aiToHinglish(text) {
@@ -668,7 +686,7 @@ async function aiToHinglish(text) {
   if (astraKey) {
     try {
       const endpoint = (process.env.ASTRA_API_BASE || 'https://api.xingchiapi.com/v1').replace(/\/+$/, '') + '/responses';
-      const prompt = `Convert this Hindi or Urdu transcript into natural Roman Hinglish (Hindi written in English alphabet, e.g. "bhai kya ho raha hai", "scene mein kitne characters"). Reply with ONLY the Roman Hinglish text, no quotes, no explanation:\n\n${text}`;
+      const prompt = `Convert this Hindi or Urdu transcript into natural Roman Hinglish (Hindi written in English alphabet, e.g. "bhai kya ho raha hai", "scene mein kitne characters"). Keep the same words in the same order — do not add, remove or translate words. Reply with ONLY the Roman Hinglish text, no quotes, no explanation:\n\n${text}`;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -688,7 +706,12 @@ async function aiToHinglish(text) {
         const txt = msg?.content?.[0]?.text;
         if (txt) {
           const cleaned = txt.replace(/^["'\s]+|["'\s]+$/g, '').split('\n')[0].trim();
-          if (cleaned && !/[\u0900-\u097F\u0600-\u06FF]/.test(cleaned)) {
+          const srcWords = text.split(/\s+/).filter(Boolean).length;
+          const outWords = cleaned.split(/\s+/).filter(Boolean).length;
+          // A conversion that adds or drops many words can no longer be mapped
+          // back onto the word-level timings; reject it so the caller can try
+          // the next fallback instead of shipping a desynced karaoke line.
+          if (cleaned && !/[\u0900-\u097F\u0600-\u06FF]/.test(cleaned) && outWords >= srcWords * 0.5 && outWords <= srcWords * 1.8) {
             return cleaned.toUpperCase();
           }
         }
@@ -735,13 +758,19 @@ function urduToArabicToRoman(str) {
 }
 
 // ─── Google Roman Hinglish Transliteration (&dt=rm) ──────────────────────────
-function googleRomanHinglish(text) {
-  return new Promise((resolve) => {
-    text = cleanCaptionText(text);
-    if (!text) return resolve('');
-    const encoded = encodeURIComponent(text);
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=hi&tl=en&dt=t&dt=rm&q=${encoded}`;
-    https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+// Two hosts: the Chrome-extension client (clients5) answers real romanization
+// and is not burst-throttled like the free gtx endpoint, which started
+// returning 429 and silently pushed every line onto the syllable engine.
+// Each host gets a hard timeout; a stalled socket must never hang a caption
+// conversion.
+function googleRomanHinglishOnce(text) {
+  const encoded = encodeURIComponent(text);
+  const urls = [
+    `https://clients5.google.com/translate_a/single?client=dict-chrome-ex&sl=hi&tl=en&dt=t&dt=rm&q=${encoded}`,
+    `https://translate.googleapis.com/translate_a/single?client=gtx&sl=hi&tl=en&dt=t&dt=rm&q=${encoded}`,
+  ];
+  const request = (url) => new Promise((resolve) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
       let data = '';
       res.on('data', chunk => data += chunk);
       res.on('end', () => {
@@ -758,8 +787,53 @@ function googleRomanHinglish(text) {
           resolve(null);
         }
       });
-    }).on('error', () => resolve(null));
+    });
+    req.setTimeout(8000, () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
   });
+  return (async () => {
+    for (const url of urls) {
+      const roman = await request(url);
+      if (roman) return roman;
+    }
+    return null;
+  })();
+}
+
+// Serialized queue with a minimum gap and 429 cooldown. A 45s clip fires
+// ~15-20 transliteration requests; the old per-request retry loop burst them
+// and one throttled minute dumped every remaining line onto the crude
+// syllable engine ("BHAEE", "NAHEEN", "INTR"), which is what the viewer sees
+// as inaccurate captions. Requests now go out one at a time, and after three
+// consecutive failures the remaining lines skip straight to AI/offline for
+// two minutes instead of stalling the export on doomed retries.
+let googleRomanQueue = Promise.resolve();
+let googleRomanLastStart = 0;
+let googleRomanFailures = 0;
+let googleRomanCooldownUntil = 0;
+const GOOGLE_ROMAN_MIN_GAP_MS = 700;
+const GOOGLE_ROMAN_COOLDOWN_MS = 120000;
+
+async function googleRomanHinglish(text) {
+  text = cleanCaptionText(text);
+  if (!text) return '';
+  if (Date.now() < googleRomanCooldownUntil) return null;
+  const run = async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const gap = GOOGLE_ROMAN_MIN_GAP_MS - (Date.now() - googleRomanLastStart);
+      if (gap > 0) await new Promise(resolve => setTimeout(resolve, gap));
+      googleRomanLastStart = Date.now();
+      const roman = await googleRomanHinglishOnce(text);
+      if (roman) { googleRomanFailures = 0; return roman; }
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
+    googleRomanFailures += 1;
+    if (googleRomanFailures >= 3) googleRomanCooldownUntil = Date.now() + GOOGLE_ROMAN_COOLDOWN_MS;
+    return null;
+  };
+  const result = googleRomanQueue.then(run, run);
+  googleRomanQueue = result.then(() => {}, () => {});
+  return result;
 }
 
 // ─── Translate Hindi/Urdu to English (Google API with offline Roman fallback) ─────
@@ -826,18 +900,18 @@ async function convertSubtitleUncached(text, targetLang) {
   if (!hasDevanagari && !hasArabic) return cleaned.toUpperCase();
 
   const googleHinglish = await googleRomanHinglish(cleaned);
-  if (googleHinglish) return googleHinglish;
+  if (googleHinglish) return normalizeHinglishSpellings(restoreEnglishLoanwords(googleHinglish));
 
   const ai = await aiToHinglish(cleaned);
-  if (ai && !/[\u0900-\u097F\u0600-\u06FF]/.test(ai)) return ai;
+  if (ai && !/[\u0900-\u097F\u0600-\u06FF]/.test(ai)) return normalizeHinglishSpellings(ai);
 
   if (hasArabic) {
     const translated = await translateToEnglish(cleaned);
-    if (translated && !/[\u0900-\u097F\u0600-\u06FF]/.test(translated)) return translated;
+    if (translated && !/[\u0900-\u097F\u0600-\u06FF]/.test(translated)) return normalizeHinglishSpellings(translated);
     return urduToArabicToRoman(cleaned);
   }
 
-  return restoreEnglishLoanwords(devanagariToHinglish(cleaned));
+  return normalizeHinglishSpellings(restoreEnglishLoanwords(devanagariToHinglish(cleaned)));
 }
 
 // ─── Word Wrap for Subtitles (Never cut off screen) ───────────────────────────
@@ -1353,7 +1427,12 @@ async function analyzeWithAI(duration, cues, localPath) {
     globalThis.lastClipSelectionEngine = 'local transcript scorer';
     return rerankLocalMoments(duration, cues, localPath);
   }
-  globalThis.lastClipSelectionEngine = astraKey ? 'Astra Cloud AI (GPT-6.1)' : 'Cloud AI Scorer';
+  const activeSelectionEngine = astraKey
+    ? `Astra Cloud AI (${process.env.ASTRA_MODEL || 'gpt-6.1-sol'})`
+    : geminiKey
+      ? `Gemini ${process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash'}`
+      : `OpenAI-compatible ${process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini'}`;
+  globalThis.lastClipSelectionEngine = activeSelectionEngine;
   const transcript = cues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n');
   const chunks = [];
   // Keep every part of a long video's transcript in scope; ask one candidate per time block.
@@ -1411,11 +1490,13 @@ async function analyzeWithAI(duration, cues, localPath) {
   output = perChunk.flat();
   const unique = output.sort((a, b) => a.start - b.start).filter((x, i, a) => i === 0 || x.start - a[i - 1].end > 8);
   if (unique.length) {
-    globalThis.lastClipSelectionEngine = process.env.GEMINI_API_KEY ? `Gemini ${process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash'}` : `OpenAI-compatible ${process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini'}`;
+    globalThis.lastClipSelectionEngine = activeSelectionEngine;
     return unique.slice(0, targetClipCount(duration));
   }
   } catch (err) { console.warn('AI clip selection failed; using transcript scorer:', err.message); }
-  globalThis.lastClipSelectionEngine = 'local transcript scorer (AI unavailable)';
+  globalThis.lastClipSelectionEngine = output.length
+    ? `local transcript scorer (${activeSelectionEngine} returned no usable clip)`
+    : 'local transcript scorer (AI unavailable)';
   return rerankLocalMoments(duration, cues, localPath);
 }
 
@@ -1506,7 +1587,20 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     if (enFile) rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, enFile), 'utf8'));
   } else {
     const preferredFile = subtitleFiles.find(n => n.includes('.hi.')) || subtitleFiles.find(n => n.includes('.en.'));
-    if (preferredFile) rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, preferredFile), 'utf8'));
+    if (preferredFile) {
+      const cues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, preferredFile), 'utf8'));
+      // A "hi" track with zero Devanagari is not a Hindi transcript: YouTube
+      // serves its machine-translated English there (seen on a Hindi story
+      // VOD whose hi track read "He's like, Where are you going?"), and
+      // burning that is exactly what inaccurate Hinglish captions look like.
+      // Transcribe the real audio with Whisper instead.
+      const isHindiTrack = /[\u0900-\u097F]/.test(cues.map(c => c.text || '').join(' '));
+      if (preferredFile.includes('.hi.') && !isHindiTrack) {
+        console.log(`Ignoring ${preferredFile}: no Devanagari text, so it is machine-translated English, not a Hindi transcript.`);
+      } else {
+        rawCues = cues;
+      }
+    }
   }
   if (!fs.existsSync(finalVideo) || fs.statSync(finalVideo).size < 100000) {
     console.log(`Downloading source video ${actualId}...`);

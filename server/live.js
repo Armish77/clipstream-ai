@@ -123,9 +123,10 @@ async function pythonBin() {
 //      encryption defeats this on some PCs, hence the other routes)
 //   3. alternate YouTube player clients (android_vr, then ios) — these often
 //      dodge the wall with no sign-in at all
-//   4. edge / firefox cookies
-// CLIPSTREAM_YT_COOKIES forces one browser, or 'none' to disable borrowing.
-let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies-from-browser', 'chrome']
+//   4. (removed) browser-cookie borrowing — banned on this PC: Chrome/Edge
+//      cookies fail under App-Bound Encryption and only tighten the wall.
+// data/cookies.txt (CLIPSTREAM_COOKIES_FILE) is the only cookie route.
+let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies', 'data/cookies.txt']
 function ytWorkaroundCandidates() {
   const list = [];
   const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.join(PROJECT_DATA_DIR, 'cookies.txt');
@@ -139,17 +140,14 @@ function ytWorkaroundCandidates() {
   list.push(['--extractor-args', 'youtube:player_client=tv,android_vr']);
   list.push(['--extractor-args', 'youtube:player_client=ios,android']);
   list.push(['--extractor-args', 'youtube:player_client=web_safari']);
-  const forced = process.env.CLIPSTREAM_YT_COOKIES;
-  if (forced && forced !== 'none') list.push(['--cookies-from-browser', forced]);
-  list.push(['--cookies-from-browser', 'firefox']);
-  list.push(['--cookies-from-browser', 'chrome']);
-  list.push(['--cookies-from-browser', 'edge']);
+  // Never borrow Chrome/Edge cookies: App-Bound Encryption (DPAPI) makes
+  // --cookies-from-browser fail permanently on the owner's PC, and each failed
+  // attempt makes YouTube stricter. cookies.txt + PO tokens only.
   return list;
 }
 function describeWorkaround(prefix) {
   if (!prefix) return 'plain';
   if (prefix[0] === '--cookies') return 'cookies.txt file';
-  if (prefix[0] === '--cookies-from-browser') return `${prefix[1]} cookies`;
   const m = /player_client=([\w,]+)/.exec(prefix[1] || '');
   return m ? `${m[1]} player` : prefix.join(' ');
 }
