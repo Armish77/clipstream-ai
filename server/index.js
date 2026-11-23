@@ -1436,13 +1436,28 @@ async function analyzeWithAI(duration, cues, localPath) {
   const transcript = cues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n');
   const chunks = [];
   // Keep every part of a long video's transcript in scope; ask one candidate per time block.
-  const maxChars = 24000;
+  // Enough chunks to fill the clip count: with a single 24k-character chunk a
+  // 10-minute video produced exactly one AI request and therefore at most one
+  // clip. Capped so a multi-hour VOD does not fan out into dozens of calls.
+  const maxChars = Math.max(6000, Math.min(24000, Math.ceil(transcript.length / Math.max(1, targetClipCount(duration) + 2))));
   for (let i = 0; i < transcript.length; i += maxChars) chunks.push(transcript.slice(i, i + maxChars));
   let output = [];
   try {
   const perChunk = await mapLimit(chunks, 3, async (chunkText, i) => {
     const found = [];
-    const prompt = `Read this section of a video transcript and choose at most one complete 20-60 second clip that makes sense to a new viewer. Prefer a sharp opening hook, enough context, then a reveal, payoff, useful insight, or emotional turn. Do not use volume, keyword count, or speech density alone. Use the exact transcript timestamps. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short accurate title","reason":"why this moment works"}]}. Duration: ${duration}s.\nTRANSCRIPT PART ${i + 1}/${chunks.length}:\n${chunks[i]}`;
+    const prompt = `You are editing short-form vertical clips (Reels, Shorts, TikTok) from a long video. From the transcript section below, choose up to 3 moments a stranger would watch to the end.
+
+What earns a place:
+- It opens on a hook: a question, a bold claim, a number, a stake, a problem, or the first line of a story. Not a greeting, not "so anyway", not the middle of a sentence.
+- It carries its own context: someone who never saw the video understands who, what and why within the first 10 seconds.
+- It pays off: a reveal, a turn, a punchline, a concrete tip, a result, an emotional beat.
+- It is one idea, 20-60 seconds, ending on the payoff instead of trailing off.
+
+Avoid: intros, outros, subscribe asks, housekeeping, ad reads, sponsor segments, reactions or laughter with no setup, and anything that only makes sense if the viewer saw the two minutes around it.
+
+Use the exact transcript timestamps and never cut a sentence in half at the edge. Return them strongest first with a "score" 0-100 for how likely a stranger is to watch to the end. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short hook-style title","reason":"why this holds attention","score":number}]}. Video duration: ${duration}s.
+TRANSCRIPT PART ${i + 1}/${chunks.length}:
+${chunks[i]}`;
     let responseText;
     if (astraKey) {
       const model = process.env.ASTRA_MODEL || 'gpt-6.1-sol';
@@ -1478,20 +1493,28 @@ async function analyzeWithAI(duration, cues, localPath) {
     }
     const cleanJson = (responseText || '').replace(/```json/gi, '').replace(/```/g, '').trim();
     const parsed = JSON.parse(cleanJson || '{}');
-    for (const clip of (parsed.clips || []).slice(0, 1)) {
+    for (const clip of (parsed.clips || []).slice(0, 3)) {
       const start = Math.max(0, Number(clip.start));
       const end = Math.min(duration, Number(clip.end));
       if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 15 || end - start > 60) continue;
       const clipCues = cues.filter(c => c.end > start && c.start < end);
-      if (clipCues.length) found.push({ start, end, cues: clipCues, score: 0, title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
+      if (clipCues.length) found.push({ start, end, cues: clipCues, score: Math.max(0, Math.min(100, Number(clip.score) || 0)), title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
     }
     return found;
   });
   output = perChunk.flat();
-  const unique = output.sort((a, b) => a.start - b.start).filter((x, i, a) => i === 0 || x.start - a[i - 1].end > 8);
+  const ranked = output.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+  const chosen = [];
+  const wanted = targetClipCount(duration);
+  for (const cand of ranked) {
+    if (chosen.length >= wanted) break;
+    const clashes = chosen.some(x => Math.min(x.end, cand.end) - Math.max(x.start, cand.start) > (cand.end - cand.start) * 0.25);
+    if (!clashes) chosen.push(cand);
+  }
+  const unique = chosen.sort((a, b) => a.start - b.start);
   if (unique.length) {
     globalThis.lastClipSelectionEngine = activeSelectionEngine;
-    return unique.slice(0, targetClipCount(duration));
+    return unique;
   }
   } catch (err) { console.warn('AI clip selection failed; using transcript scorer:', err.message); }
   globalThis.lastClipSelectionEngine = output.length
