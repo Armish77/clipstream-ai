@@ -1,0 +1,93 @@
+--- a/server/live.js
++++ b/server/live.js
+@@ -123,9 +123,10 @@
+ //      encryption defeats this on some PCs, hence the other routes)
+ //   3. alternate YouTube player clients (android_vr, then ios) — these often
+ //      dodge the wall with no sign-in at all
+-//   4. edge / firefox cookies
+-// CLIPSTREAM_YT_COOKIES forces one browser, or 'none' to disable borrowing.
+-let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies-from-browser', 'chrome']
++//   4. (removed) browser-cookie borrowing — banned on this PC: Chrome/Edge
++//      cookies fail under App-Bound Encryption and only tighten the wall.
++// data/cookies.txt (CLIPSTREAM_COOKIES_FILE) is the only cookie route.
++let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies', 'data/cookies.txt']
+ function ytWorkaroundCandidates() {
+   const list = [];
+   const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.join(PROJECT_DATA_DIR, 'cookies.txt');
+@@ -139,17 +140,14 @@
+   list.push(['--extractor-args', 'youtube:player_client=tv,android_vr']);
+   list.push(['--extractor-args', 'youtube:player_client=ios,android']);
+   list.push(['--extractor-args', 'youtube:player_client=web_safari']);
+-  const forced = process.env.CLIPSTREAM_YT_COOKIES;
+-  if (forced && forced !== 'none') list.push(['--cookies-from-browser', forced]);
+-  list.push(['--cookies-from-browser', 'firefox']);
+-  list.push(['--cookies-from-browser', 'chrome']);
+-  list.push(['--cookies-from-browser', 'edge']);
++  // Never borrow Chrome/Edge cookies: App-Bound Encryption (DPAPI) makes
++  // --cookies-from-browser fail permanently on the owner's PC, and each failed
++  // attempt makes YouTube stricter. cookies.txt + PO tokens only.
+   return list;
+ }
+ function describeWorkaround(prefix) {
+   if (!prefix) return 'plain';
+   if (prefix[0] === '--cookies') return 'cookies.txt file';
+-  if (prefix[0] === '--cookies-from-browser') return `${prefix[1]} cookies`;
+   const m = /player_client=([\w,]+)/.exec(prefix[1] || '');
+   return m ? `${m[1]} player` : prefix.join(' ');
+ }
+--- a/server/index.js
++++ b/server/index.js
+@@ -1353,7 +1353,12 @@
+     globalThis.lastClipSelectionEngine = 'local transcript scorer';
+     return rerankLocalMoments(duration, cues, localPath);
+   }
+-  globalThis.lastClipSelectionEngine = astraKey ? 'Astra Cloud AI (GPT-6.1)' : 'Cloud AI Scorer';
++  const activeSelectionEngine = astraKey
++    ? `Astra Cloud AI (${process.env.ASTRA_MODEL || 'gpt-6.1-sol'})`
++    : geminiKey
++      ? `Gemini ${process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash'}`
++      : `OpenAI-compatible ${process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini'}`;
++  globalThis.lastClipSelectionEngine = activeSelectionEngine;
+   const transcript = cues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n');
+   const chunks = [];
+   // Keep every part of a long video's transcript in scope; ask one candidate per time block.
+@@ -1411,11 +1416,13 @@
+   output = perChunk.flat();
+   const unique = output.sort((a, b) => a.start - b.start).filter((x, i, a) => i === 0 || x.start - a[i - 1].end > 8);
+   if (unique.length) {
+-    globalThis.lastClipSelectionEngine = process.env.GEMINI_API_KEY ? `Gemini ${process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash'}` : `OpenAI-compatible ${process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini'}`;
++    globalThis.lastClipSelectionEngine = activeSelectionEngine;
+     return unique.slice(0, targetClipCount(duration));
+   }
+   } catch (err) { console.warn('AI clip selection failed; using transcript scorer:', err.message); }
+-  globalThis.lastClipSelectionEngine = 'local transcript scorer (AI unavailable)';
++  globalThis.lastClipSelectionEngine = output.length
++    ? `local transcript scorer (${activeSelectionEngine} returned no usable clip)`
++    : 'local transcript scorer (AI unavailable)';
+   return rerankLocalMoments(duration, cues, localPath);
+ }
+ 
+--- a/public/index.html
++++ b/public/index.html
+@@ -2719,8 +2719,8 @@
+ 
+         <!-- Action Row -->
+         <div class="space-y-2 pt-2 border-t border-white/5">
+-          <a href="${escapeAttribute(videoUrl)}" download class="w-full bg-gradient-to-r from-[#FF8B33] to-[#FF9A4C] hover:brightness-110 text-black font-extrabold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-orange-950/30 active:scale-[0.98]">
+-            <i data-lucide="download" class="w-4 h-4 fill-black"></i>
++          <a href="${escapeAttribute(videoUrl)}" download class="w-full bg-gradient-to-r from-[#7C3AED] to-[#8B5CF6] hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-violet-950/30 active:scale-[0.98]">
++            <i data-lucide="download" class="w-4 h-4 fill-white"></i>
+             <span>Download 1080×1920 MP4</span>
+           </a>
+ 
+@@ -3614,8 +3614,8 @@
+             <span>Open</span>
+             <i data-lucide="external-link" class="w-3 h-3"></i>
+           </a>
+-          <button onclick="clipCampaignCreator('${escapeAttribute(c.creatorUrl)}', '${escapeAttribute(c.bannerTitle)}', '${escapeAttribute(c.title)}', '${escapeAttribute(c.rate)}')" class="flex-1 bg-gradient-to-r from-[#FF8B33] to-[#FF9A4C] hover:brightness-110 text-black font-extrabold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-orange-950/20 active:scale-[0.98]">
+-            <i data-lucide="scissors" class="w-3.5 h-3.5 fill-black"></i>
++          <button onclick="clipCampaignCreator('${escapeAttribute(c.creatorUrl)}', '${escapeAttribute(c.bannerTitle)}', '${escapeAttribute(c.title)}', '${escapeAttribute(c.rate)}')" class="flex-1 bg-gradient-to-r from-[#7C3AED] to-[#8B5CF6] hover:brightness-110 text-white font-extrabold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-violet-950/20 active:scale-[0.98]">
++            <i data-lucide="scissors" class="w-3.5 h-3.5 fill-white"></i>
+             <span>+ Clip Creator</span>
+           </button>
+         </div>
