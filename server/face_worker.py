@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 
-def read_frames_ffmpeg(video_path, start_s, duration, step=2.0):
+def read_frames_ffmpeg(video_path, start_s, duration, step=2.0, limit=5):
     """Fallback frame reader using ffmpeg pipe when cv2.VideoCapture cannot open container."""
     frames = []
     # Probe dimensions
@@ -21,7 +21,7 @@ def read_frames_ffmpeg(video_path, start_s, duration, step=2.0):
         width, height = 1920, 1080
 
     t = start_s
-    while t <= start_s + duration + 0.1 and len(frames) < 5:
+    while t <= start_s + duration + 0.1 and len(frames) < limit:
         cmd = ["ffmpeg", "-y", "-ss", str(max(0, t)), "-i", video_path, "-vframes", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
         try:
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
@@ -44,6 +44,9 @@ def main():
     profile = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
     upper = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_upperbody.xml")
 
+    vod = len(sys.argv) > 4 and sys.argv[4] == "vod"
+    sample_limit = 40 if vod else 6
+    step = max(0.35, duration / (sample_limit - 1)) if vod else 2.0
     raw_frames = []
     width, height, fps = 1920, 1080, 30.0
 
@@ -52,14 +55,16 @@ def main():
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1920
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        step = 2.0
         frame_gap = max(1, int(round(step * fps)))
         cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
         t = 0.0
-        while t <= duration + 0.001 and len(raw_frames) < 6:
+        while t <= duration + 0.001 and len(raw_frames) < sample_limit:
             ok, frame = cap.read()
             if not ok or frame is None:
                 break
+            if vod:
+                small_w = min(width, 640)
+                frame = cv2.resize(frame, (small_w, round(height * small_w / width)), interpolation=cv2.INTER_AREA)
             raw_frames.append((round(t, 2), frame))
             for _ in range(frame_gap - 1):
                 if not cap.grab():
@@ -68,12 +73,17 @@ def main():
         cap.release()
 
     if not raw_frames:
-        width, height, fps, raw_frames = read_frames_ffmpeg(video_path, start_s, duration)
+        width, height, fps, raw_frames = read_frames_ffmpeg(video_path, start_s, duration, step, sample_limit)
 
     samples = []
+    previous = None
     for cur_t, frame in raw_frames:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         
+        scale = width / gray.shape[1]
+        shot = cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA)
+        cut = previous is not None and cv2.mean(cv2.absdiff(shot, previous))[0] > 30
+        previous = shot
         # Run alt2 first (best for glasses/beards/headbands), then alt, then front
         found = []
         if not alt2.empty():
@@ -99,6 +109,7 @@ def main():
 
         faces = []
         for x, y, w, h in found:
+            x, y, w, h = (v * scale for v in (x, y, w, h))
             fx = x + w / 2.0
             fy = y + h / 2.0
             fw = float(w)
@@ -108,13 +119,15 @@ def main():
             # Streamer faces are close to camera (w >= 65px), in-game pedestrians are small
             is_streamer_size = (fw >= 65.0 and fw <= 220.0)
             score = (fw * fh) * (30.0 if (is_edge and is_streamer_size) else (5.0 if is_edge else 0.5))
+            if vod:
+                score = fw * fh
             faces.append({"cx": round(fx, 1), "cy": round(fy, 1), "w": round(fw, 1), "h": round(fh, 1), "score": float(score)})
         
         if faces:
             faces.sort(key=lambda f: f["score"], reverse=True)
             
-        samples.append({"t": cur_t, "faces": faces[:4]})
-        if len([s for s in samples if s["faces"]]) >= 4:
+        samples.append({"t": cur_t, "faces": faces[:4], "cut": cut})
+        if not vod and len([s for s in samples if s["faces"]]) >= 4:
             break
 
     print(json.dumps({"width": width, "height": height, "fps": fps, "samples": samples}))

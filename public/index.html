@@ -1597,7 +1597,7 @@ function renderClips(clips, title, heatMap) {
     const timeHash = videoSrc ? `${videoSrc}#t=${clip.startTime},${clip.endTime}` : '';
     const captionClass = { hormozi: '', mrbeast: ' mrbeast', neon: ' neon', clean: ' clean', twowords: ' twowords', whitecard: ' whitecard', podcast: ' podcast' }[clip.captionStyle || chosenStyle] || '';
     const capText = clip.timedCaptions?.[0] ? renderCaptionCue(clip.timedCaptions[0]) : escapeHtml(clip.captionText || '');
-    const centers = (clip.previewCenters || []).map(x => Math.max(0, Math.min(100, Number(x) || 50)));
+    const centers = (clip.previewCenters || []).map(x => Math.max(0, Math.min(100, Number.isFinite(Number(x)) ? Number(x) : 50)));
     const contextPreview = false;
     const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${timeHash}" loop playsinline preload="metadata"></video>`;
 
@@ -1733,7 +1733,19 @@ function renderClips(clips, title, heatMap) {
     // Per-frame caption sync (v3): 'timeupdate' only fires ~4 times a second,
     // which made preview captions visibly trail the speaker's lips even with
     // correct timings. Poll on animation frames while the clip is playing.
+    let lastCropTime;
     const syncCaptionFrame = () => {
+      if (!vid.isConnected) return;
+      if (clip.previewPath?.length && vid.currentTime !== lastCropTime) {
+        lastCropTime = vid.currentTime;
+        const t = vid.currentTime - clip.startTime;
+        const points = clip.previewPath;
+        const i = points.findIndex(p => p.t > t);
+        const a = i < 0 ? points.at(-1) : points[Math.max(0, i - 1)];
+        const b = i < 0 ? a : points[i];
+        const progress = b.cut || b.t <= a.t ? 0 : Math.max(0, (t - a.t) / (b.t - a.t));
+        vid.style.objectPosition = `${a.percent + progress * (b.percent - a.percent)}% center`;
+      }
       if (capSpan && clip.timedCaptions && clip.timedCaptions.length && !vid.paused && !vid.ended) {
         const offset = vid.currentTime - clip.startTime;
         const currentCue = clip.timedCaptions.find(c => offset >= c.start && offset <= c.end);

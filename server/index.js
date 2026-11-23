@@ -1110,27 +1110,12 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
   return header + events.join('\n') + '\n';
 }
 
-function cropPathExpression(points, cropWidth, sourceWidth, duration) {
-  const maximum = Math.max(0, sourceWidth - cropWidth);
-  let values = points.filter(p => Number.isFinite(p.t) && Number.isFinite(p.cx)).sort((a, b) => a.t - b.t);
-  if (!values.length) return String(Math.floor(maximum / 2));
-  // Smooth small detector jitter before forming the moving crop.
-  values = values.map((p, i, all) => {
-    const near = all.slice(Math.max(0, i - 2), Math.min(all.length, i + 3));
-    const center = near.map(x => x.cx).sort((a, b) => a - b)[Math.floor(near.length / 2)];
-    return { t: p.t, x: Math.max(0, Math.min(maximum, center - cropWidth / 2)) };
-  });
-  if (values.length > 56) {
-    const step = values.length / 56;
-    values = Array.from({ length: 56 }, (_, i) => values[Math.floor(i * step)]);
-  }
-  if (values[0].t > 0) values.unshift({ t: 0, x: values[0].x });
-  if (values.at(-1).t < duration) values.push({ t: duration, x: values.at(-1).x });
+function cropPathExpression(values, cropWidth) {
   let expr = values.at(-1).x.toFixed(1);
   for (let i = values.length - 2; i >= 0; i--) {
     const a = values[i], b = values[i + 1];
     const span = Math.max(0.02, b.t - a.t);
-    const lerp = `(${a.x.toFixed(1)}+(${(b.x - a.x).toFixed(1)})*(t-${a.t.toFixed(2)})/${span.toFixed(2)})`;
+    const lerp = b.cut ? a.x.toFixed(1) : `(${a.x.toFixed(1)}+(${(b.x - a.x).toFixed(1)})*(t-${a.t.toFixed(2)})/${span.toFixed(2)})`;
     expr = `if(lt(t\\,${b.t.toFixed(2)})\\,${lerp}\\,${expr})`;
   }
   return `max(0\\,min(iw-${cropWidth}\\,${expr}))`;
@@ -1281,7 +1266,7 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
       return { graph: `crop=w=${cropWidth}:h=${dims.height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center lock', complex: false, previewCenters: [50] };
     }
   }
-  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 180000);
+  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration, 'vod'], 180000);
   const width = Number(analysis.width), height = Number(analysis.height);
   if (!width || !height) throw new Error('Video dimensions could not be read for reframing.');
   if (width < height * 0.60) {
@@ -1303,35 +1288,39 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
   const singlePoints = [];
   for (const sample of samples) {
     const faces = sample.faces || [];
-    if (faces.length) {
-      const groupFits = faces.length > 1 && (faces.at(-1).cx - faces[0].cx) <= cropWidth * 0.68;
-      const cx = groupFits ? (faces[0].cx + faces.at(-1).cx) / 2 : faces.reduce((best, face) => face.w * face.h > best.w * best.h ? face : best).cx;
-      singlePoints.push({ t: sample.t, cx });
+    const subjects = faces.slice().sort((a, b) => b.w * b.h - a.w * a.h);
+    const primary = subjects[0];
+    const peer = subjects[1];
+    let cx = primary?.cx ?? (sample.cut ? width / 2 : singlePoints.at(-1)?.cx ?? width / 2);
+    if (peer && peer.w >= primary.w * 0.8) {
+      const left = Math.min(primary.cx - primary.w / 2, peer.cx - peer.w / 2);
+      const right = Math.max(primary.cx + primary.w / 2, peer.cx + peer.w / 2);
+      if (right - left <= cropWidth * 0.9) cx = (left + right) / 2;
     }
+    singlePoints.push({ t: sample.t, cx, cut: sample.cut });
   }
   // Smooth Follow: average the face path over a 5-sample window and cap how
   // far the crop may travel between samples, so the frame glides instead of
   // stepping with every head movement.
   if (framingStyle === 'smooth' && singlePoints.length >= 2) {
-    const averaged = singlePoints.map((p, i, all) => {
-      const win = all.slice(Math.max(0, i - 2), Math.min(all.length, i + 3));
-      return { t: p.t, cx: win.reduce((s, x) => s + x.cx, 0) / win.length };
-    });
-    const maxStep = width * 0.03;
+    const averaged = singlePoints.map(p => ({ ...p }));
     for (let i = 1; i < averaged.length; i++) {
-      const d = averaged[i].cx - averaged[i - 1].cx;
-      if (Math.abs(d) > maxStep) averaged[i].cx = averaged[i - 1].cx + Math.sign(d) * maxStep;
+      const p = averaged[i], prev = averaged[i - 1];
+      if (p.cut) continue;
+      const maxStep = width * 0.12 * (p.t - prev.t);
+      const delta = p.cx - prev.cx;
+      p.cx = prev.cx + Math.sign(delta) * Math.min(Math.abs(delta), maxStep);
+      // Keep the measured face inside the crop even during a fast pan.
+      p.cx = Math.max(singlePoints[i].cx - cropWidth * 0.20, Math.min(singlePoints[i].cx + cropWidth * 0.20, p.cx));
     }
     singlePoints.splice(0, singlePoints.length, ...averaged);
   }
   if (singlePoints.length >= 1) {
-    if (singlePoints.length === 1) {
-      singlePoints.unshift({ t: 0, cx: singlePoints[0].cx });
-      singlePoints.push({ t: duration, cx: singlePoints[0].cx });
-    }
-    const expr = cropPathExpression(singlePoints, cropWidth, width, duration);
-    const centers = singlePoints.map(p => p.cx).sort((a, b) => a - b);
-    return { graph: `crop=w=${cropWidth}:h=${height}:x='${expr}':y=0,scale=1080:1920:flags=lanczos`, mode: framingStyle === 'smooth' ? 'smooth follow' : 'face tracking', complex: false, previewCenters: [centers[Math.floor(centers.length / 2)] / width * 100] };
+    const travel = width - cropWidth;
+    const path = singlePoints.map(p => ({ t: p.t, x: Math.max(0, Math.min(travel, p.cx - cropWidth / 2)), cut: p.cut }));
+    const expr = cropPathExpression(path, cropWidth);
+    const previewPath = path.map(p => ({ t: p.t, percent: 100 * p.x / travel, cut: p.cut }));
+    return { graph: `crop=w=${cropWidth}:h=${height}:x='${expr}':y=0,scale=1080:1920:flags=lanczos`, mode: framingStyle === 'smooth' ? 'smooth follow' : 'face tracking', complex: false, previewCenters: [previewPath[0].percent], previewPath };
   }
   return { graph: `crop=w=${cropWidth}:h=${height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center fallback', complex: false };
 }
@@ -1701,7 +1690,8 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       throw new Error(`YouTube's bot wall blocked this video URL (tried: ${tried.join(', ')}). To clip this video without restrictions, click "Upload Video File" below to process the MP4 file directly — Whisper transcription and Speed 50/50 layout run 100% locally on your RTX GPU with zero rate limits! Or export full Google session cookies including .google.com (SID, SSID) into data\\cookies.txt. Last error: ${String(lastErr.message).slice(-220)}`);
     }
   };
-  const info = await run(['--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', inputUrl], 90000);
+  const formatArgs = ['-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
+  const info = await run([...formatArgs, '--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
   const lines = info.split(/\r?\n/);
   const actualId = (lines[0] || fallbackId).replace(/[^\w-]/g, '').slice(0, 120) || fallbackId;
   const title = lines[1] || 'Video';
@@ -1733,9 +1723,24 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       }
     }
   }
-  if (!fs.existsSync(finalVideo) || fs.statSync(finalVideo).size < 100000) {
-    console.log(`Downloading source video ${actualId}...`);
-    await run(['-f', 'bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/bv*[vcodec^=avc1][height<=1080]+ba/bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'vcodec:h264,acodec:m4a', '--merge-output-format', 'mp4', '--no-playlist', '--force-overwrites', '-o', finalVideo, inputUrl], 600000);
+  const cached = fs.existsSync(finalVideo) && fs.statSync(finalVideo).size >= 100000;
+  let upgrade = false;
+  if (cached && Number(lines[3]) > 0) {
+    const height = await new Promise(resolve => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=height', '-of', 'csv=p=0', finalVideo],
+      { timeout: 15000, windowsHide: true }, (err, out) => resolve(err ? 0 : Number(out))));
+    upgrade = height > 0 && height < Number(lines[3]);
+  }
+  if (!cached || upgrade) {
+    const pending = path.join(DOWNLOADS_DIR, `source-${randomBytes(8).toString('hex')}.mp4`);
+    try {
+      await run([...formatArgs, '--merge-output-format', 'mp4', '--no-playlist', '-o', pending, inputUrl], 600000);
+      fs.renameSync(pending, finalVideo);
+    } catch (err) {
+      if (!cached) throw err;
+      console.warn('Higher-resolution download unavailable; using the cached source.');
+    } finally {
+      fs.rmSync(pending, { force: true });
+    }
   }
   if (!fs.existsSync(finalVideo)) throw new Error('yt-dlp did not produce an MP4 file. Check that FFmpeg is installed and the URL is publicly accessible.');
 
@@ -1744,20 +1749,19 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     const vcodec = await new Promise((res) => {
       execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=noprint_wrappers=1:nokey=1', finalVideo], { timeout: 30000, windowsHide: true }, (e, o) => res(String(o || '').trim().toLowerCase()));
     });
-    if (vcodec === 'av01' || vcodec === 'vp9') {
+    if (vcodec === 'av1' || vcodec === 'av01' || vcodec === 'vp9') {
       console.log(`Transcoding ${actualId}.mp4 from ${vcodec} to H.264 for instant browser preview playback...`);
-      const tempH264 = path.join(DOWNLOADS_DIR, `${actualId}-h264.mp4`);
+      const tempH264 = path.join(DOWNLOADS_DIR, `${actualId}-h264-${randomBytes(6).toString('hex')}.mp4`);
       await new Promise((res, rej) => {
-        execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'h264_nvenc', '-preset', 'p4', '-b:v', '4500k', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e) => {
+        execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-rc', 'vbr', '-cq', '17', '-b:v', '0', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e) => {
           if (e) {
-            execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e2) => e2 ? rej(e2) : res());
+            execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'libx264', '-preset', 'fast', '-crf', '17', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e2) => e2 ? rej(e2) : res());
           } else {
             res();
           }
         });
       });
       if (fs.existsSync(tempH264) && fs.statSync(tempH264).size > 100000) {
-        fs.unlinkSync(finalVideo);
         fs.renameSync(tempH264, finalVideo);
       }
     }
@@ -2147,6 +2151,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
       clip.framingStyle = framingStyle;
       clip.previewMode = framing.mode;
       clip.previewCenters = framing.previewCenters || [];
+      clip.previewPath = framing.previewPath;
     } catch (frameError) {
       console.warn('Framing analysis failed for one clip; preview uses centre crop:', frameError.message);
     }
