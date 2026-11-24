@@ -912,7 +912,7 @@ export function createLiveManager(deps) {
   }
 
   async function resolveMediaInputs(url) {
-    const urls = (await runYtDlp(['-g', '-S', 'res:1080,fps,br', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
+    const urls = (await runYtDlp(['-g', '-f', 'best[height>=720][height<=1080][vcodec!=none][acodec!=none]/bestvideo[height<=1080]+bestaudio/best', '-S', 'res:1080,fps,br', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
     if (!urls.length) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
     const kinds = await probeMediaInputs(urls);
     if (!kinds.hasVideo) throw new Error('yt-dlp resolved that stream without a video track, so there is nothing to clip. Try the stream link again in a moment.');

@@ -1080,7 +1080,8 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
   };
   const MAX_LINE_W = 920; // 1080 frame minus 60px margins each side, with slack
   for (const cue of cues) {
-    const words = String(cue.text || '').split(/\s+/).filter(Boolean);
+    const stableLine = captionPlacement === 'podcast-heading' && cue.layoutText;
+    const words = String(stableLine || cue.text || '').split(/\s+/).filter(Boolean);
     if (!words.length || !(cue.end > cue.start)) continue;
     const active = Math.max(0, Math.min(words.length - 1, Number(cue.activeIndex) || 0));
     // Windowed styles (Two Words): show only the group of words around the
@@ -1106,6 +1107,7 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
     const rendered = groups.map(group => {
       const line = group.map((word, index) => {
         const text = isMiddleHeading ? escape(word).toUpperCase() : escape(word);
+        if (stableLine && offset + index > shownActive) return `{\\alpha&HFF&}${text}{\\alpha&H00&}`;
         return (offset + index) === shownActive
           ? `{\\c${capActive}}${text}{\\c${capPrimary}}`
           : text;
@@ -1119,7 +1121,7 @@ function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookTe
       return line;
     });
     // Bottom alignment would make a second line rise into the speaker panel.
-    const anchor = captionPlacement === 'podcast-heading' && groups.length > 1 ? '{\\an8\\pos(540,978)}' : '';
+    const anchor = captionPlacement === 'podcast-heading' ? '{\\an8\\pos(540,978)}' : '';
     events.push(`Dialogue: 0,${formatAssTime(cue.start)},${formatAssTime(cue.end)},Cap,,0,0,0,,${anchor}${fsOverride}${rendered.join('\\N')}`);
   }
   return header + events.join('\n') + '\n';
@@ -1165,7 +1167,7 @@ async function podcastFraming(videoPath, start, duration) {
 function podcastStack(framing) {
   const bottom = 'scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960';
   const timing = `fps=${framing.fps},setpts=PTS-STARTPTS`;
-  return `[0:v]${framing.graph},${timing}[top];[1:v]${bottom},${timing}[bot];[top][bot]vstack=inputs=2:shortest=1`;
+  return `[0:v]${framing.graph},${timing}[top];[1:v]${bottom},${timing}[bot];[top][bot]vstack=inputs=2:shortest=1,drawbox=x=0:y=ih/2-ih/960:w=iw:h=max(1\\,ih/480):color=black@0.55:t=fill`;
 }
 
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
@@ -1178,8 +1180,8 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
     // Fit the complete camera inset. A center crop here can remove the
     // speaker's forehead or chin even when the correct inset was detected.
     const crop = panel ? `crop=${panel.w}:${panel.h}:${panel.x}:${panel.y},` : '';
-    const topCrop = `${crop}scale=1080:768:force_original_aspect_ratio=decrease:flags=lanczos,pad=1080:768:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS`;
-    const bottomCrop = 'scale=1080:1152:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1152,setsar=1,setpts=PTS-STARTPTS';
+    const topCrop = `${crop}scale=1080:768:force_original_aspect_ratio=decrease:flags=lanczos,pad=1080:768:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+    const bottomCrop = 'scale=1080:1152:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1152,setsar=1';
     const graph = `[0:v]${topCrop}[top];[0:v]${bottomCrop}[bottom];[top][bottom]vstack=inputs=2[vstacked];[vstacked]drawbox=x=0:y=764:w=1080:h=8:color=black:t=fill[v0]`;
     return { graph, mode: panel ? 'split stacked 40/60' : 'split 40/60 with full source above', complex: true, isSplit: true, previewCenters: [40] };
   }
@@ -1840,7 +1842,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOn
       const end = Math.max(word.start + 0.08, Math.min(word.end + 0.18, nextStart ?? word.end + 0.18, clipEnd));
       const shiftedStart = Math.max(0, word.start - leadSeconds - clipStart);
       const shiftedEnd = Math.max(shiftedStart + 0.08, end - leadSeconds - clipStart);
-      output.push({ start: shiftedStart, end: shiftedEnd, text: spokenOnly ? group.slice(0, j + 1).map(w => w.text).join(' ') : line, activeIndex: j });
+      output.push({ start: shiftedStart, end: shiftedEnd, text: spokenOnly ? group.slice(0, j + 1).map(w => w.text).join(' ') : line, activeIndex: j, ...(spokenOnly ? {layoutText: line} : {}) });
     }
     i += group.length;
   }
@@ -1849,7 +1851,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOn
   // overlap the next group and draw two caption lines at once.
   for (let i = 0; i + 1 < output.length; i++) {
     const cap = output[i + 1].start;
-    if (output[i].end > cap) output[i].end = Math.max(output[i].start + 0.08, cap);
+    if (output[i].end > cap) output[i].end = cap;
   }
   return output;
 }
