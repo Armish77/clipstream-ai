@@ -961,6 +961,19 @@ async function convertSubtitleUncached(text, targetLang) {
   // Target is Hinglish (Roman Hinglish)
   if (!hasDevanagari && !hasArabic) return cleaned.toUpperCase();
 
+  // Keep code-switched English out of transliteration and spelling repair.
+  // Whisper often writes the English honorific as सर. Preserve सिर (head).
+  const mixed = cleaned.replace(/(?<![\p{L}\p{M}])सर(?![\p{L}\p{M}])/gu, 'sir');
+  const parts = mixed.split(/([A-Za-z][A-Za-z0-9]*(?:['’-][A-Za-z0-9]+)*)/);
+  if (parts.length > 1) {
+    const converted = [];
+    for (const part of parts) {
+      if (!/[\u0900-\u097F\u0600-\u06FF]/.test(part)) converted.push(part.toUpperCase());
+      else converted.push(part.replace(part.trim(), await convertSubtitle(part.trim(), targetLang)));
+    }
+    return converted.join('');
+  }
+
   const googleHinglish = await googleRomanHinglish(cleaned);
   if (googleHinglish) return normalizeHinglishSpellings(restoreEnglishLoanwords(googleHinglish));
 
@@ -1593,7 +1606,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const pythonExecutable = fs.existsSync(defaultVenvPython) ? defaultVenvPython : (process.env.CLIPSTREAM_PYTHON || 'python');
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
   const run = async (args, timeout) => {
-    try { return await runOnce(['--ignore-config', ...args], timeout); }
+    try { return await runOnce(['--ignore-config', '--no-plugin-dirs', ...args], timeout); }
     catch (err) {
       if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
         throw new Error('YouTube requires sign-in for this download. Choose the video file or paste a direct media link.');
