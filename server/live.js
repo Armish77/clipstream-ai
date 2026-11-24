@@ -756,7 +756,7 @@ export function createLiveManager(deps) {
     let newCues = [];
     try {
       writeWavFile(wavPath, pcm);
-      const asr = await runPythonJson(asrWorkerPath, [wavPath, s.captionLang], 20 * 60 * 1000);
+      const asr = await runPythonJson(asrWorkerPath, [wavPath, s.captionLang, 'live-analysis'], 20 * 60 * 1000);
       newCues = (asr.segments || []).map(c => ({ start: baseSec + Number(c.start || 0), end: baseSec + Number(c.end || 0), text: String(c.text || '') })).filter(c => c.text.trim());
     } catch (err) {
       if (!s.asrWarned) { s.asrWarned = true; addVerdict(s, baseSec, 'Live transcription unavailable; peaks use loudness only'); }
@@ -795,7 +795,7 @@ export function createLiveManager(deps) {
     // 2) Live transcription of this segment (fallback path: only used when
     // the source gave ffmpeg no audio pipe — see poll()).
     try {
-      const asr = await runPythonJson(asrWorkerPath, [seg.filePath, s.captionLang], 20 * 60 * 1000);
+      const asr = await runPythonJson(asrWorkerPath, [seg.filePath, s.captionLang, 'live-analysis'], 20 * 60 * 1000);
       const newCues = (asr.segments || []).map(c => ({ start: atSec + Number(c.start || 0), end: atSec + Number(c.end || 0), text: String(c.text || '') })).filter(c => c.text.trim());
       if (newCues.length) {
         s.transcript.push(...newCues);

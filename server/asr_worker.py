@@ -60,6 +60,10 @@ def av_offset_seconds(video_path):
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
     model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
+    if sys.argv[3:4] == ["live-analysis"]:
+        # Background peak detection competes with the final clip transcription.
+        # Use a lighter model here while retaining the export model for captions.
+        model_name = os.environ.get("CLIPSTREAM_LIVE_ANALYSIS_MODEL") or "small"
     try:
         from faster_whisper import WhisperModel
     except Exception as exc:
