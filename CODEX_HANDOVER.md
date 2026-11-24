@@ -109,3 +109,10 @@ This project is co-developed with **Muse** (Meta's assistant), who works on it f
 - `GEMINI_API_KEY` in his `.env`: obtained by him but the setup step was never confirmed. If it's absent, moment selection uses the local scorer and Hinglish uses the rules engine — both work, AI is just better.
 - Big test planned: Thursday 19 Nov 2026, a 24-hour GTA VI livestream on YouTube's channel — prep is adding `youtube.com/youtube` to Auto-Watch and setting Peak Sensitivity to 40–50.
 - Known limits: very noisy audio (crowd + music) still produces some wrong words even with large-v3; the app runs only on his PC (no remote access to it — all changes go through git); Google Drive for Desktop on his PC had a paused sync with 77 errors (unrelated to the app's own Drive upload, which works).
+
+
+### Podcast gameplay and VOD timing (2026-11-24)
+
+Podcast posters and exports choose the same silent gameplay recording using the source filename and clip start time. The optional custom upload takes priority. The local library lives in `public/assets/gameplay/`. The supported MP4 basenames are minecraft, subway-surfers, gta-v, cs2-surf, going-balls, trackmania and roblox. Only installed games participate. A new checkout uses the bundled sky parkour until recordings are installed.
+
+For VODs, the first word preceding an inline YouTube VTT timestamp begins at the cue start. Segment-only subtitles trigger local speech transcription when available. Hinglish conversions preserve measured word times when the converted phrase changes length. Shot Cut rejects smaller image changes and very short successive cut detections.

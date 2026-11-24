@@ -390,7 +390,7 @@
         </label>
         <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
           <a id="podcast-gameplay-link" target="_blank" rel="noopener" class="hidden text-emerald-300 underline">View uploaded gameplay</a>
-          <button type="button" id="podcast-gameplay-reset" class="hidden rounded-lg border border-brand-border px-3 py-2 text-zinc-200 hover:bg-white/5">Use Sky Parkour</button>
+          <button type="button" id="podcast-gameplay-reset" class="hidden rounded-lg border border-brand-border px-3 py-2 text-zinc-200 hover:bg-white/5">Use gameplay rotation</button>
         </div>
       </fieldset>
       <p id="podcast-gameplay-status" role="status" class="text-xs text-zinc-400"></p>
@@ -1335,11 +1335,11 @@ async function updatePodcastGameplay(method, file) {
     const data = await response.json();
     if (!response.ok || data.error) throw new Error(data.error || 'Could not read the gameplay source.');
     const link = document.getElementById('podcast-gameplay-link');
-    link.classList.remove('hidden');
+    link.classList.toggle('hidden', !data.custom);
     link.href = data.custom ? data.url : '/assets/sky-parkour.mp4';
     link.textContent = data.custom ? 'View uploaded gameplay' : 'Preview Sky Parkour';
     document.getElementById('podcast-gameplay-reset').classList.toggle('hidden', !data.custom);
-    gameplayStatus.textContent = data.custom ? 'Uploaded gameplay is active for podcast exports.' : 'Sky Parkour is active for podcast exports.';
+    gameplayStatus.textContent = data.custom ? 'Uploaded gameplay is active for podcast exports.' : 'Gameplay is selected per podcast clip.';
     if (podcastGameplayURL !== undefined && podcastGameplayURL !== data.url && podcastGrid.childElementCount) {
       podcastGrid.querySelectorAll('.podcast-preview').forEach(el => el.replaceChildren());
       podcastGrid.querySelectorAll('.podcast-download').forEach(el => el.remove());

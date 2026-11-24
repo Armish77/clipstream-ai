@@ -385,9 +385,14 @@ function planSilenceRemoval(inputVideo, startTime, duration, captions) {
 // public/assets/gameplay.mp4 wins; otherwise a generated animated loop.
 const GAMEPLAY_FILE = path.join(PUBLIC_DIR, 'assets', 'gameplay.mp4');
 const pendingFillerLoops = new Map();
-async function ensureFillerLoop(size = '1080x740') {
+const podcastGames = ['minecraft', 'subway-surfers', 'gta-v', 'cs2-surf', 'going-balls', 'trackmania', 'roblox'];
+async function ensureFillerLoop(size = '1080x740', clipKey = '') {
   if (fs.existsSync(GAMEPLAY_FILE)) return GAMEPLAY_FILE;
-  if (size === '1080x960') return path.join(PUBLIC_DIR, 'assets', 'sky-parkour.mp4');
+  if (size === '1080x960') {
+    const library = podcastGames.map(game => path.join(PUBLIC_DIR, 'assets', 'gameplay', game + '.mp4')).filter(file => fs.existsSync(file));
+    const seed = createHash('sha256').update(clipKey).digest().readUInt32BE();
+    return library.length ? library[seed % library.length] : path.join(PUBLIC_DIR, 'assets', 'sky-parkour.mp4');
+  }
   const generated = path.join(DATA_DIR, 'filler-loop.mp4');
   if (fs.existsSync(generated)) return generated;
   if (pendingFillerLoops.has(generated)) return pendingFillerLoops.get(generated);
@@ -541,7 +546,7 @@ function parseVTT(content) {
           // Only text before the first tag is untimed; later "before" text is
           // the previous tag's chunk, already captured below.
           const before = noCTags.slice(0, tagMatch.index).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
-          if (before) currentCue.text += (currentCue.text ? ' ' : '') + before;
+          if (before) currentCue.timedChunks.push({ start: currentCue.start, text: before });
         }
         const chunkText = (noCTags.slice(tagMatch.index + tagMatch[0].length).split('<')[0] || '').replace(/&nbsp;/g, ' ').trim();
         if (chunkText) currentCue.timedChunks.push({ start: stampToSeconds(tagMatch[1]), text: chunkText });
@@ -1152,7 +1157,7 @@ async function podcastFraming(videoPath, start, duration) {
   const position = excess > 0 ? Math.max(0, Math.min(1, 0.5 + (center - 0.5) * analysis.width / excess)) : 0.5;
   const graph = `scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960:x='(iw-ow)*${position.toFixed(5)}':y=(ih-oh)/2`;
   const fps = Number(analysis?.fps);
-  return { graph, mode: 'podcast 50/50', complex: false, podcastHalf: true, isSplit: true, previewCenters: [position * 100], fps: fps >= 1 && fps <= 120 ? Number(fps.toFixed(3)) : 30 };
+  return { graph, mode: 'podcast 50/50', complex: false, podcastHalf: true, gameplayKey: path.basename(videoPath) + '|' + start, isSplit: true, previewCenters: [position * 100], fps: fps >= 1 && fps <= 120 ? Number(fps.toFixed(3)) : 30 };
 }
 
 function podcastStack(framing) {
@@ -1445,7 +1450,7 @@ async function makeClipThumbnail(videoPath, framing, seekTime, titleText, outPat
     titleFilter = `,drawtext=fontfile='${escapedFont}':text='${safeText}':fontcolor=white:fontsize=26:borderw=2:bordercolor=black:x=(w-text_w)/2:y=h-64`;
   }
   if (framing?.podcastHalf) {
-    const filler = await ensureFillerLoop('1080x960');
+    const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
     const output = `scale=${toSize}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${toSize}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
     const args = ['-y', '-ss', String(seekTime), '-i', videoPath, '-i', filler];
     const write = title => runThumb([...args, '-filter_complex', `${podcastStack(framing)},${output}${title}[poster]`, '-map', '[poster]', '-frames:v', '1', '-q:v', '3', outPath]);
@@ -1720,11 +1725,16 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     console.warn('Video codec verification warning:', probeErr.message);
   }
   let transcriptSource = 'downloaded captions';
-  if (!rawCues.length) {
-    console.log(`No public caption track for ${actualId}; transcribing locally with faster-whisper...`);
-    const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [finalVideo, captionLang], 60 * 60 * 1000);
-    rawCues = asr.segments || [];
-    transcriptSource = `local Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto-detected'})`;
+  if (!rawCues.some(c => c.words?.length)) {
+    try {
+      const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [finalVideo, captionLang], 60 * 60 * 1000);
+      if (asr.segments?.length) {
+        rawCues = asr.segments;
+        transcriptSource = 'local Whisper word timestamps';
+      }
+    } catch (error) {
+      if (!rawCues.length) throw error;
+    }
     if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
   }
   // Sync the source to Drive in the background. Awaiting a full-video upload
@@ -1793,13 +1803,13 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOn
       const phraseWords = phrase.split(/\s+/).filter(Boolean);
       if (rawWords.length && phraseWords.length === rawWords.length) {
         timedWords = rawWords.map((w, i) => ({ text: phraseWords[i], start: Number(w.start), end: Number(w.end) }));
-      } else if (spokenOnly && rawWords.length) {
+      } else if (rawWords.length) {
         for (const w of rawWords) {
           const text = await convertSubtitle(w.text, captionLang);
           if (text) timedWords.push({ text, start: Number(w.start), end: Number(w.end) });
         }
       } else {
-        timedWords = splitCaptionWords(phrase, cueStart, cueEnd);
+        timedWords = splitCaptionWords(phrase, Number(cue.start), Number(cue.end));
       }
     } else if (rawWords.length) {
       for (const w of rawWords) {
@@ -1808,7 +1818,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOn
       }
     } else {
       const phrase = await convertSubtitle(cue.text, captionLang);
-      timedWords = splitCaptionWords(phrase, cueStart, cueEnd);
+      timedWords = splitCaptionWords(phrase, Number(cue.start), Number(cue.end));
     }
     words.push(...timedWords.filter(w => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > clipStart && w.start < clipEnd));
   }
@@ -2900,7 +2910,7 @@ const server = http.createServer((req, res) => {
         // the vstack framesync kept generating frames past the clip window
         // (a 16s test rendered 17+ minutes before the timeout killed it).
         const hasFiller = template === 'gameplay' || template === 'podcast';
-        if (hasFiller) ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop(template === 'podcast' ? '1080x960' : '1080x740'));
+        if (hasFiller) ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop(template === 'podcast' ? '1080x960' : '1080x740', framing.gameplayKey));
         if (logoPath) ffmpegArgs.push('-i', logoPath);
         const logoIdx = hasFiller ? 2 : 1;
         if (stickerPath) ffmpegArgs.push('-i', stickerPath);

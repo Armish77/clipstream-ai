@@ -142,7 +142,7 @@ def shot_framing(video_path, start, duration):
                 break
             thumb = cv2.resize(frame, (80, 45), interpolation=cv2.INTER_AREA)
             diff = cv2.absdiff(previous, thumb).mean() if previous is not None else 0
-            if diff > max(17, last_diff * 2.2) and t > shot_start:
+            if diff > max(24, last_diff * 2.5) and t - shot_start >= 0.24:
                 finish_shot()
                 subjects.clear()
                 shot_start = next_sample = t
