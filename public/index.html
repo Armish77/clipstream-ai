@@ -1422,7 +1422,7 @@ document.getElementById('podcast-form').addEventListener('submit', async event =
     document.getElementById('podcast-results').classList.toggle('hidden', !data.clips.length);
     podcastStatus.textContent = data.clips.length ? `${data.clips.length} clip${data.clips.length === 1 ? '' : 's'} ready.` : 'No highlights with timed captions were found in this episode.';
   } catch (error) {
-    podcastStatus.textContent = sourceErrorMessage(error.message);
+    renderSourceError(podcastStatus, error.message, 'podcast');
   } finally {
     setPodcastBusy(false);
   }
@@ -2550,13 +2550,24 @@ function setProgressText(title, desc) {
   document.getElementById('prog-title').textContent = title;
   document.getElementById('prog-desc').textContent = desc;
 }
-function sourceErrorMessage(msg) {
-  return /bot.wall|cookies\.txt/i.test(msg) ? 'YouTube requires sign-in for this download. Choose the video file or paste a direct media link.' : msg;
+function renderSourceError(el, msg, mode) {
+  el.textContent = msg;
+  if (!/bot.wall|cookies\.txt|YouTube requires sign-in|sign in to confirm/i.test(msg)) return;
+  let url;
+  try { url = new URL(document.getElementById(mode + '-url').value); } catch { return; }
+  if (url.protocol !== 'https:' || !/^(?:youtu\.be|(?:[a-z0-9-]+\.)*youtube\.com)$/i.test(url.hostname)) return;
+  const link = document.createElement('a');
+  link.href = url.href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.className = 'underline font-bold';
+  link.textContent = 'Open this video on YouTube';
+  el.replaceChildren('YouTube requires sign-in to play this source. ', link,
+    ', start playback, then return here and select Record playing tab with tab audio enabled.');
 }
 function showError(msg) {
-  msg = sourceErrorMessage(msg);
   const el = document.getElementById('error-card');
-  el.textContent = '⚠️ ' + msg;
+  renderSourceError(el, msg, 'vod');
   el.classList.remove('hidden');
 }
 
@@ -2615,8 +2626,7 @@ function showLiveError(msg) {
   }
 
   if (el) el.className = 'p-4 rounded-xl bg-red-950/40 border border-red-500/30 text-red-200 text-xs space-y-2';
-  if (txt) txt.textContent = /bot.wall|cookies\.txt/i.test(msg) ? 'YouTube requires sign-in. Use the broadcaster’s Twitch or Kick stream, or clip a recording in the VOD section.' : msg;
-  else if (el) el.textContent = msg;
+  if (txt || el) renderSourceError(txt || el, msg, 'live');
   if (tip) tip.classList.add('hidden');
 }
 function hideLiveError() {
