@@ -1615,6 +1615,17 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   };
   const formatArgs = ['-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
   const cachedPath = path.join(DOWNLOADS_DIR, fallbackId + '.mp4');
+  // Library sources are explicitly kept by video ID, outside the temporary download cache.
+  const libraryPath = path.join(DATA_DIR, 'source-library', fallbackId + '.mp4');
+  if (!fs.existsSync(cachedPath) && fs.existsSync(libraryPath)) {
+    const staging = cachedPath + '.' + randomBytes(8).toString('hex') + '.tmp';
+    try {
+      await fs.promises.copyFile(libraryPath, staging);
+      if (!fs.existsSync(cachedPath)) fs.renameSync(staging, cachedPath);
+    } finally {
+      fs.rmSync(staging, { force: true });
+    }
+  }
   const cachedDuration = fs.existsSync(cachedPath) ? await probeDurationSeconds(cachedPath).catch(() => 0) : 0;
   const info = cachedDuration ? [fallbackId, fallbackId, cachedDuration].join('\n') : await run([...formatArgs, '--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
   const lines = info.split(/\r?\n/);
