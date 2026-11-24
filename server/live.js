@@ -474,9 +474,12 @@ export function createLiveManager(deps) {
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;
         clip.filename = filename;
-        try { clip.driveFile = await driveUpload(outputPath); } catch (e) { clip.driveError = e.message; }
         clip.status = 'ready';
+        persist();
         broadcast('clip_ready', { sessionId: s.id, clip });
+        driveUpload(outputPath).then(file => { clip.driveFile = file; })
+          .catch(error => { clip.driveError = error.message; })
+          .finally(() => { persist(); broadcast('clip_status', { sessionId: s.id, clip }); });
       } finally { chosen.forEach(seg => s.inUse.delete(seg.name)); }
     } catch (err) {
       clip.status = 'failed';

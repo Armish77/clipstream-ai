@@ -1787,7 +1787,13 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOn
     if (cueEnd <= cueStart) continue;
     let timedWords = [];
     const rawWords = (Array.isArray(cue.words) ? cue.words : []).filter(w => cleanCaptionText(w.text));
-    if (captionLang === 'hinglish' || /[\u0900-\u097F]/.test(cue.text || '')) {
+    if (spokenOnly && captionLang === 'hinglish' && !/[\u0600-\u06ff]/.test(cue.text || '')) {
+      // Live and podcast word timing already comes from the transcript. Romanize
+      // its words locally so a queued translation service cannot delay a clip.
+      const source = rawWords.length ? rawWords : splitCaptionWords(cue.text || '', Number(cue.start), Number(cue.end));
+      timedWords = source.map(w => ({ ...w, text: cleanCaptionText(w.text).replace(/[\u0900-\u097F]+/g, token =>
+        token === 'सर' ? 'SIR' : normalizeHinglishSpellings(restoreEnglishLoanwords(devanagariToHinglish(token)))).toUpperCase() }));
+    } else if (captionLang === 'hinglish' || /[\u0900-\u097F]/.test(cue.text || '')) {
       // Segment-level conversion: converting word-by-word loses context and
       // mangles spellings, so convert the whole line once, then put the
       // timing back — 1:1 when the word count survived conversion,
@@ -2018,7 +2024,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
   // 20 seconds before the spike, because chat reacts after the moment.
   // Best-effort: no readable chat replay, no change to the clips.
   let chatInfo = null;
-  if (videoInfo.sourceUrl) {
+  if (videoInfo.sourceUrl && framingStyle !== 'podcast') {
     try { chatInfo = await getChatCandidates(videoInfo.sourceUrl, duration, DOWNLOADS_DIR); }
     catch (err) { console.warn('Chat spike analysis failed:', err.message); }
   }
@@ -2042,7 +2048,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
   // Heat map over the whole video (loudness + chat + speech). Best-effort:
   // the results page draws it when present, and each clip gets a heat score.
   let heatMap = null;
-  try { heatMap = await computeHeatMap(videoInfo, chatInfo); }
+  try { if (framingStyle !== 'podcast') heatMap = await computeHeatMap(videoInfo, chatInfo); }
   catch (err) { console.warn('Heat map failed:', err.message); }
   globalThis.lastHeatMap = heatMap;
   const heatAt = (start, end) => {
