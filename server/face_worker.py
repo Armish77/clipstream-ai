@@ -99,8 +99,73 @@ def webcam_panel(frames, width, height):
                 w=round(bw * width / w), h=round(bh * height / h))
 
 
+def shot_framing(video_path, start, duration):
+    """Choose one composition per source shot, in clip-relative seconds."""
+    cap = cv2.VideoCapture(video_path)
+    try:
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        if not width or not height:
+            raise ValueError("Cannot decode VOD for shot composition")
+        w = min(width, 640)
+        h = round(height * w / width)
+        model = os.path.join(os.path.dirname(__file__), "models", "face_detection_yunet_2023mar.onnx")
+        detector = cv2.FaceDetectorYN.create(model, "", (w, h), 0.65)
+        crop = h * 9 / 16
+        shots = []
+        subjects = []
+
+        def finish_shot():
+            # Prefer a window that consistently contains whole faces. Where two
+            # nearby people both fit, the shared composition wins.
+            center = w / 2
+            if subjects:
+                def score(candidate):
+                    return sum(size * size * max(0, 1 - abs(candidate - x) / crop * 0.35)
+                               for x, size in subjects
+                               if abs(candidate - x) + min(size, crop * 0.9) / 2 <= crop / 2)
+                center = max(range(w), key=score)
+            shots.append({"t": round(shot_start, 5), "cx": round(center * width / w, 1)})
+
+        cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30
+        shot_start = next_sample = last_diff = 0
+        previous = None
+        index = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            pts = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            t = max(0, pts - start) if pts > 0 else index / fps
+            if t >= duration:
+                break
+            thumb = cv2.resize(frame, (80, 45), interpolation=cv2.INTER_AREA)
+            diff = cv2.absdiff(previous, thumb).mean() if previous is not None else 0
+            if diff > max(17, last_diff * 2.2) and t > shot_start:
+                finish_shot()
+                subjects.clear()
+                shot_start = next_sample = t
+            if t >= next_sample:
+                _, faces = detector.detect(cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA))
+                if faces is not None:
+                    subjects.extend((float(x + fw / 2), float(fw)) for x, _, fw, _ in faces[:, :4])
+                next_sample = t + 0.35
+            previous, last_diff = thumb, diff
+            index += 1
+        if not index:
+            raise ValueError("No frames in requested VOD segment")
+        finish_shot()
+        return {"width": width, "height": height, "shots": shots}
+    finally:
+        cap.release()
+
+
 def main():
     video_path, start_s, duration = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+    if sys.argv[4:5] == ["shot"]:
+        print(json.dumps(shot_framing(video_path, start_s, duration)))
+        return
     front = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     alt2 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml")
     alt = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_alt.xml")

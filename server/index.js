@@ -1195,7 +1195,7 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
       return { graph: `crop=w=${cropWidth}:h=${dims.height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center lock', complex: false, previewCenters: [50] };
     }
   }
-  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration, 'vod'], 180000);
+  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration, framingStyle === 'shot' ? 'shot' : 'vod'], 180000);
   const width = Number(analysis.width), height = Number(analysis.height);
   if (!width || !height) throw new Error('Video dimensions could not be read for reframing.');
   if (width < height * 0.60) {
@@ -1204,6 +1204,23 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
   const cropWidth = Math.max(2, Math.floor((height * 9 / 16) / 2) * 2);
   if (width <= cropWidth) {
     return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'portrait fill', complex: false };
+  }
+  if (analysis.shots?.length) {
+    const travel = width - cropWidth;
+    const shots = analysis.shots.map(({ t, cx }) => ({
+      t: Math.max(0, t - 0.0001),
+      x: Math.max(0, Math.min(travel, Math.round((cx - cropWidth / 2) / 2) * 2))
+    }));
+    // A balanced expression also handles fast-cut montages without exhausting
+    // FFmpeg's expression nesting limit.
+    function shotX(first, last) {
+      if (first === last) return String(shots[first].x);
+      const mid = Math.ceil((first + last) / 2);
+      return `if(lt(t,${shots[mid].t.toFixed(5)}),${shotX(first, mid - 1)},${shotX(mid, last)})`;
+    }
+    const previewPath = shots.map(p => ({ t: p.t, percent: 100 * p.x / travel, cut: true }));
+    return { graph: `crop=w=${cropWidth}:h=${height}:x='${shotX(0, shots.length - 1)}':y=0,scale=1080:1920:flags=lanczos,setsar=1`,
+      mode: 'shot cut', complex: false, clipStart: start, previewPath, previewCenters: [previewPath[0].percent] };
   }
   // Center Lock: a fixed centre crop, no tracking at all — the right choice
   // for screen recordings, gameplay and anything without a clear speaker.
@@ -1432,6 +1449,11 @@ async function makeClipThumbnail(videoPath, framing, seekTime, titleText, outPat
     const output = `scale=${toSize}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${toSize}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
     const args = ['-y', '-ss', String(seekTime), '-i', videoPath, '-i', filler];
     const write = title => runThumb([...args, '-filter_complex', `${podcastStack(framing)},${output}${title}[poster]`, '-map', '[poster]', '-frames:v', '1', '-q:v', '3', outPath]);
+    return (await write(titleFilter)) || (!!titleFilter && await write(''));
+  }
+  if (framing?.mode === 'shot cut') {
+    const graph = `setpts=PTS-STARTPTS+${(seekTime - framing.clipStart).toFixed(5)}/TB,${baseGraph}`;
+    const write = title => runThumb(['-y', '-ss', String(seekTime), '-i', videoPath, '-frames:v', '1', '-vf', graph + title, '-q:v', '3', outPath]);
     return (await write(titleFilter)) || (!!titleFilter && await write(''));
   }
   // Best frame, not a random one: scan ~5s around the seek point and let
@@ -2080,7 +2102,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
     const { clip, index, sTime, clipDur, cuesInSegment, primaryLine } = job;
     let framing = null;
     try {
-      framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, framingStyle);
+      framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, framingStyle === 'face' ? 'shot' : framingStyle);
       framingCache.set(`${videoInfo.localPath}|${sTime}|${clipDur}|${framingStyle}`, framing);
       clip.framingStyle = framingStyle;
       clip.previewMode = framing.mode;
@@ -2824,7 +2846,7 @@ const server = http.createServer((req, res) => {
         let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`);
         if (!framing) {
           try {
-            framing = await buildVerticalFilter(inputVideo, startTime, duration, framingStyle);
+            framing = await buildVerticalFilter(inputVideo, startTime, duration, framingStyle === 'face' ? 'shot' : framingStyle);
           } catch (frameError) {
             console.warn('Face analysis unavailable; using a centered crop:', frameError.message);
             framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false };
@@ -2902,7 +2924,7 @@ const server = http.createServer((req, res) => {
           const removedExpr = silencePlan.removed.length
             ? silencePlan.removed.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
             : '0';
-          let chain = `[0:v]fps=${srcFps},select='not(${removedExpr})',setpts=N/${srcFps}/TB,${framing.graph},ass='${escapedAssPath}'[vpre];[0:a]aselect='not(${removedExpr})',asetpts=N/SR/TB,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`;
+          let chain = `[0:v]${framing.graph},fps=${srcFps},select='not(${removedExpr})',setpts=N/${srcFps}/TB,ass='${escapedAssPath}'[vpre];[0:a]aselect='not(${removedExpr})',asetpts=N/SR/TB,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '[aout]');

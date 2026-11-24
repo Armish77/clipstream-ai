@@ -212,7 +212,7 @@
         <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10">
           <span class="text-[10px] uppercase font-bold text-zinc-400">Layout:</span>
           <select id="vod-quick-layout" onchange="chosenFraming=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
-            <option value="face" selected>Full frame 9:16 — speaker follows</option>
+            <option value="face" selected>Shot Cut — fixed portrait crop per shot</option>
             <option value="smooth">Smooth follow — gentle crop</option>
             <option value="center">Center lock — fixed crop</option>
             <option value="speed">Speed 40/60 — cam top, gameplay 60%</option>
@@ -978,7 +978,7 @@
           <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full" selected>Full frame 9:16 (speaker)</option><option value="gameplay">Split screen — gameplay below</option><option value="speed">Speed 40/60 (Facecam top 40%, Gameplay 60%)</option></select>
         </label>
         <label class="flex items-center gap-2 cursor-pointer">Framing
-          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face" selected>Face Follow — crop tracks the speaker (9:16)</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option><option value="speed">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option><option value="split">Split screen — speaker top, gameplay below</option></select>
+          <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face" selected>Shot Cut — frame the subject once per shot (9:16)</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option><option value="speed">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option><option value="split">Split screen — speaker top, gameplay below</option></select>
         </label>
       </div>
     </div>
