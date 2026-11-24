@@ -122,10 +122,7 @@
 
       <!-- Drive Connection & Status on Right -->
       <div class="flex items-center gap-2 shrink-0">
-        <label class="cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 transition shadow-sm">
-          <span>🍪 Upload cookies.txt</span>
-          <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
-        </label>
+
         <div class="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs">
           <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
           <span id="drive-status" class="text-zinc-300 text-[11px]">Drive Connected</span>
@@ -415,10 +412,7 @@
         <span class="text-xs text-zinc-500 hidden sm:inline">· AI speaker tracking, dual-judge scoring, and live karaoke clips</span>
       </div>
       <div class="flex items-center gap-2">
-        <label class="cursor-pointer inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition shrink-0">
-          <span>🍪 Upload YouTube cookies.txt</span>
-          <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
-        </label>
+
         <span id="live-pill" class="px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700/60 shrink-0">Standby</span>
       </div>
     </div>
@@ -439,20 +433,6 @@
       </button>
     </div>
 
-    <!-- YouTube Cookie Bypass Helper Bar -->
-    <div class="flex flex-wrap items-center justify-between text-[11px] text-zinc-400 px-1 pt-0.5">
-      <div class="flex items-center gap-2">
-        <span class="text-zinc-500">YouTube Bot-Wall Bypass:</span>
-        <label class="cursor-pointer text-amber-400 hover:text-amber-300 font-semibold underline flex items-center gap-1">
-          <span>📁 Upload exported cookies.txt</span>
-          <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
-        </label>
-      </div>
-      <div class="text-zinc-500">
-        Twitch & Kick streams have 0 bot-walls.
-      </div>
-    </div>
-
     <!-- Live resolution error banner (dismissable with tips) -->
     <div id="live-error" class="hidden bg-[#241315] border border-red-500/40 rounded-xl p-3.5 text-xs text-red-200 font-medium shadow-lg space-y-2">
       <div class="flex items-start justify-between gap-2">
@@ -465,7 +445,7 @@
       <p id="live-error-text" class="text-zinc-300 leading-relaxed"></p>
       <div id="live-error-tip" class="hidden p-2.5 bg-black/40 border border-white/5 rounded-lg text-[11px] text-[#A99A91] space-y-1">
         <div class="font-semibold text-white flex items-center gap-1.5"><i data-lucide="lightbulb" class="w-3.5 h-3.5 text-amber-400"></i>Tip:</div>
-        <p>Twitch (<span class="font-mono text-zinc-300">twitch.tv/eslcs</span>) and Kick streams record instantly with zero bot-wall checks. For YouTube live streams, ensure <span class="font-mono text-zinc-300">data/cookies.txt</span> is active.</p>
+        <p>Use a public stream link from the broadcaster.</p>
       </div>
     </div>
   </div>
@@ -1391,7 +1371,7 @@ document.getElementById('podcast-form').addEventListener('submit', async event =
     document.getElementById('podcast-results').classList.toggle('hidden', !data.clips.length);
     podcastStatus.textContent = data.clips.length ? `${data.clips.length} clip${data.clips.length === 1 ? '' : 's'} ready.` : 'No highlights with timed captions were found in this episode.';
   } catch (error) {
-    podcastStatus.textContent = error.message;
+    podcastStatus.textContent = sourceErrorMessage(error.message);
   } finally {
     setPodcastBusy(false);
   }
@@ -2519,7 +2499,11 @@ function setProgressText(title, desc) {
   document.getElementById('prog-title').textContent = title;
   document.getElementById('prog-desc').textContent = desc;
 }
+function sourceErrorMessage(msg) {
+  return /bot.wall|cookies\.txt/i.test(msg) ? 'YouTube requires sign-in for this download. Choose the video file or paste a direct media link.' : msg;
+}
 function showError(msg) {
+  msg = sourceErrorMessage(msg);
   const el = document.getElementById('error-card');
   el.textContent = '⚠️ ' + msg;
   el.classList.remove('hidden');
@@ -2580,59 +2564,13 @@ function showLiveError(msg) {
   }
 
   if (el) el.className = 'p-4 rounded-xl bg-red-950/40 border border-red-500/30 text-red-200 text-xs space-y-2';
-  if (/bot wall|Sign in to confirm/i.test(msg)) {
-    if (txt) txt.innerHTML = `
-      <div class="space-y-2">
-        <div class="flex items-center gap-2">
-          <span class="font-bold text-red-300">YouTube Bot-Wall Active:</span>
-          <span>YouTube requires your logged-in Chrome session cookies for this stream.</span>
-        </div>
-        <div class="flex items-center gap-3 pt-1">
-          <label class="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-lg cursor-pointer flex items-center gap-1.5 transition text-xs shadow">
-            <span>📁 Upload cookies.txt</span>
-            <input type="file" accept=".txt" class="hidden" onchange="uploadCookiesFile(this)">
-          </label>
-          <span class="text-neutral-400 text-[11px]">Export from Chrome with "Get cookies.txt LOCALLY" extension while signed in to YouTube.</span>
-        </div>
-      </div>
-    `;
-    if (tip) tip.classList.remove('hidden');
-  } else {
-    if (txt) txt.textContent = msg;
-    else if (el) el.textContent = msg;
-    if (tip) tip.classList.add('hidden');
-  }
+  if (txt) txt.textContent = /bot.wall|cookies\.txt/i.test(msg) ? 'YouTube requires sign-in. Use the broadcaster’s Twitch or Kick stream, or clip a recording in the VOD section.' : msg;
+  else if (el) el.textContent = msg;
+  if (tip) tip.classList.add('hidden');
 }
 function hideLiveError() {
   document.getElementById('live-error')?.classList.add('hidden');
 }
-async function uploadCookiesFile(input) {
-  const file = input.files?.[0];
-  if (!file) return;
-  const content = await file.text();
-  try {
-    const res = await fetch('/api/cookies/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: content
-    });
-    const data = await res.json();
-    if (data.success) {
-      alert('✅ YouTube session cookies updated! Starting stream clipping now...');
-      hideLiveError();
-      if (typeof startLive === 'function') startLive();
-      else {
-        const startBtn = document.getElementById('live-start-btn');
-        if (startBtn) startBtn.click();
-      }
-    } else {
-      alert('Error updating cookies: ' + (data.error || 'Unknown error'));
-    }
-  } catch (err) {
-    alert('Failed to upload cookies: ' + err.message);
-  }
-}
-
 // ── Automatic clipping: one link, smart defaults, zero choices ─────────────
 function setAutoStatus(text, tone) {
   const el = document.getElementById('auto-status');
@@ -2952,7 +2890,7 @@ function clipCardHtml(c) {
       <!-- 9:16 Vertical Video Container with Player -->
       <div class="relative w-full aspect-[9/16] bg-black overflow-hidden flex items-center justify-center">
         <video src="${escapeAttribute(videoUrl)}" class="live-export-player w-full h-full object-contain" controls preload="metadata" playsinline></video>
-        
+
         <!-- Top Overlay Badges -->
         <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none z-10">
           <span class="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-red-600 text-white shadow-md flex items-center gap-1">
@@ -3812,7 +3750,7 @@ function renderCampaignsList(list) {
       <div class="relative w-full aspect-[16/10] bg-gradient-to-br ${c.bgGradient} p-4 flex flex-col justify-between overflow-hidden border-b border-white/5">
         <!-- Background decorative ambient circles -->
         <div class="absolute -right-6 -bottom-6 w-32 h-32 rounded-full blur-2xl opacity-40 pointer-events-none" style="background-color: ${c.accentColor}"></div>
-        
+
         <!-- Top Tag & Avatar -->
         <div class="relative z-10 flex items-center justify-between">
           <span class="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${c.tagColor} shadow-md">

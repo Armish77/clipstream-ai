@@ -115,64 +115,14 @@ async function pythonBin() {
   throw new Error('Python is not available on this machine, so yt-dlp cannot run.');
 }
 
-// YouTube intermittently bot-walls yt-dlp ("Sign in to confirm you're not a
-// bot") — it can work at 14:26 and block at 15:41 from the same PC. Defences,
-// tried in order until one works, then remembered for every later call:
-//   1. a cookies.txt in the app's data folder (or CLIPSTREAM_COOKIES_FILE)
-//   2. borrowed browser sign-in cookies (chrome — newest Chrome's app-bound
-//      encryption defeats this on some PCs, hence the other routes)
-//   3. alternate YouTube player clients (android_vr, then ios) — these often
-//      dodge the wall with no sign-in at all
-//   4. (removed) browser-cookie borrowing — banned on this PC: Chrome/Edge
-//      cookies fail under App-Bound Encryption and only tighten the wall.
-// data/cookies.txt (CLIPSTREAM_COOKIES_FILE) is the only cookie route.
-let ytWorkaround = null; // winning arg prefix, e.g. ['--cookies', 'data/cookies.txt']
-function ytWorkaroundCandidates() {
-  const list = [];
-  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.join(PROJECT_DATA_DIR, 'cookies.txt');
-  const hasCookie = fs.existsSync(cookieFile);
-  if (hasCookie) {
-    list.push(['--cookies', cookieFile]);
-    list.push(['--cookies', cookieFile, '--extractor-args', 'youtube:player_client=tv,android_vr']);
-    list.push(['--cookies', cookieFile, '--extractor-args', 'youtube:player_client=ios,web_safari']);
-  }
-  // Alternate TV & VR clients that bypass web botguard without cookies
-  list.push(['--extractor-args', 'youtube:player_client=tv,android_vr']);
-  list.push(['--extractor-args', 'youtube:player_client=ios,android']);
-  list.push(['--extractor-args', 'youtube:player_client=web_safari']);
-  // Never borrow Chrome/Edge cookies: App-Bound Encryption (DPAPI) makes
-  // --cookies-from-browser fail permanently on the owner's PC, and each failed
-  // attempt makes YouTube stricter. cookies.txt + PO tokens only.
-  return list;
-}
-function describeWorkaround(prefix) {
-  if (!prefix) return 'plain';
-  if (prefix[0] === '--cookies') return 'cookies.txt file';
-  const m = /player_client=([\w,]+)/.exec(prefix[1] || '');
-  return m ? `${m[1]} player` : prefix.join(' ');
-}
 async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
-  const nodeBin = process.execPath || 'node';
-  const baseArgs = ['--js-runtimes', `node:${nodeBin}`, '--remote-components', 'ejs:github'];
-  const attempt = async prefix => (await execFileP(bin, ['-m', 'yt_dlp', ...baseArgs, ...(prefix || []), ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   try {
-    return await attempt(ytWorkaround);
+    return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   } catch (err) {
-    if (/No module named yt_dlp/i.test(err.message)) {
-      throw new Error('yt-dlp is not installed for this Python. Install it (pip install yt-dlp) and restart the server.');
-    }
-    if (!/not a bot|Sign in to confirm/i.test(err.message) || process.env.CLIPSTREAM_YT_COOKIES === 'none') throw err;
-    const tried = ['plain'];
-    let lastErr = err;
-    for (const prefix of ytWorkaroundCandidates()) {
-      if (ytWorkaround && prefix.join(' ') === ytWorkaround.join(' ')) continue;
-      tried.push(describeWorkaround(prefix));
-      try { const out = await attempt(prefix); ytWorkaround = prefix; return out; }
-      catch (e) { lastErr = e; /* that route is walled too — try the next one */ }
-    }
-    console.warn(`yt-dlp bot wall: all routes failed (${tried.join(', ')}). Last error: ${String(lastErr.message).slice(-300)}`);
-    throw new Error(`YouTube's bot wall blocked every route (tried: ${tried.join(', ')}). The reliable fix is a cookies.txt in the app's data folder — export it from Chrome with the "Get cookies.txt LOCALLY" extension while signed in to YouTube, save it as data\\cookies.txt, then try again. Last error: ${String(lastErr.message).slice(-220)}`);
+    if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
+      throw new Error('YouTube requires sign-in for this stream. Use the broadcaster’s Twitch or Kick stream, or clip a recording in the VOD section.');
+    throw err;
   }
 }
 

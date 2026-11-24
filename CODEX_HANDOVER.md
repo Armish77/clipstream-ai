@@ -116,3 +116,5 @@ This project is co-developed with **Muse** (Meta's assistant), who works on it f
 Podcast posters and exports choose the same silent gameplay recording using the source filename and clip start time. The optional custom upload takes priority. The local library lives in `public/assets/gameplay/`. The supported MP4 basenames are minecraft, subway-surfers, gta-v, cs2-surf, going-balls, trackmania and roblox. Only installed games participate. A new checkout uses the bundled sky parkour until recordings are installed.
 
 For VODs, the first word preceding an inline YouTube VTT timestamp begins at the cue start. Segment-only subtitles trigger local speech transcription when available. Hinglish conversions preserve measured word times when the converted phrase changes length. Shot Cut rejects smaller image changes and very short successive cut detections.
+
+VOD, podcast and live sources now resolve anonymously. Cookie upload and challenge retries were removed. YouTube VODs with a usable cached MP4 reuse that file before network lookup. New restricted sources require an accessible media source.

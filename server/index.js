@@ -1577,45 +1577,6 @@ ${chunks[i]}`;
 }
 
 // ─── Fetch Real Video & Captions via yt-dlp ───────────────────────────────────
-// Same YouTube bot-wall defence as live.js: on a "Sign in to confirm you're
-// not a bot" error, walk the workaround list (cookies.txt → browser cookies
-// → alternate player clients → other browsers) and remember what worked.
-const POT_SERVER_HOME = 'C:\\Users\\armis\\bgutil-ytdlp-pot-provider\\server';
-const HAS_POT = fs.existsSync(path.join(POT_SERVER_HOME, 'build', 'generate_once.js'));
-const POT_ARGS = HAS_POT ? ['--extractor-args', `youtubepot-bgutilscript:server_home=${POT_SERVER_HOME}`] : [];
-
-let ytWorkaroundVod = null;
-function ytWorkaroundCandidatesVod() {
-  const list = [];
-  const cookieFile = process.env.CLIPSTREAM_COOKIES_FILE || path.join(DATA_DIR, 'cookies.txt');
-  const hasCookies = fs.existsSync(cookieFile) && fs.statSync(cookieFile).size > 100;
-
-  if (hasCookies && HAS_POT) {
-    list.push(['--cookies', cookieFile, ...POT_ARGS]);
-  }
-  if (hasCookies) {
-    list.push(['--cookies', cookieFile]);
-  }
-  if (HAS_POT) {
-    list.push([...POT_ARGS]);
-    list.push([...POT_ARGS, '--extractor-args', 'youtube:player-client=mweb,tv,web_safari']);
-  }
-  list.push(['--extractor-args', 'youtube:player_client=android_vr']);
-  list.push(['--extractor-args', 'youtube:player_client=ios']);
-  list.push(['--extractor-args', 'youtube:player_client=tv']);
-  list.push(['--extractor-args', 'youtube:player_client=web_safari']);
-  list.push(['--extractor-args', 'youtube:player_client=android']);
-  return list;
-}
-function describeWorkaroundVod(prefix) {
-  if (!prefix) return 'plain';
-  const str = prefix.join(' ');
-  if (str.includes('--cookies') && str.includes('youtubepot')) return 'cookies.txt + BotGuard PO Token';
-  if (str.includes('--cookies')) return 'cookies.txt file';
-  if (str.includes('youtubepot')) return 'BotGuard PO Token';
-  const m = /player_client=([\w,]+)/.exec(str);
-  return m ? `${m[1]} player` : str;
-}
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
   const host = parsed.hostname.toLowerCase();
@@ -1627,27 +1588,22 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   if (parsed.protocol !== 'https:' || privateHost) {
     throw new Error('Use a public HTTPS video link (YouTube, Twitch, Kick, Drive, Dropbox, Loom, Rumble or a direct video file).');
   }
-  const fallbackId = extractYouTubeId(inputUrl) || `vid_${createHash('md5').update(inputUrl).digest('hex').slice(0, 8)}`;
+  const fallbackId = ((host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) && extractYouTubeId(inputUrl)) || `vid_${createHash('md5').update(inputUrl).digest('hex').slice(0, 8)}`;
   const defaultVenvPython = 'C:\\clipper\\.venv\\Scripts\\python.exe';
   const pythonExecutable = fs.existsSync(defaultVenvPython) ? defaultVenvPython : (process.env.CLIPSTREAM_PYTHON || 'python');
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
-  const run = async (args, timeout = 300000) => {
-    const attempt = prefix => runOnce([...(prefix || []), ...args], timeout);
-    try { return await attempt(ytWorkaroundVod); }
+  const run = async (args, timeout) => {
+    try { return await runOnce(['--ignore-config', ...args], timeout); }
     catch (err) {
-      if (!/not a bot|Sign in to confirm/i.test(err.message) || process.env.CLIPSTREAM_YT_COOKIES === 'none') throw err;
-      const tried = ['plain'];
-      let lastErr = err;
-      for (const prefix of ytWorkaroundCandidatesVod()) {
-        if (ytWorkaroundVod && prefix.join(' ') === ytWorkaroundVod.join(' ')) continue;
-        tried.push(describeWorkaroundVod(prefix));
-        try { const out = await attempt(prefix); ytWorkaroundVod = prefix; return out; } catch (e) { lastErr = e; /* try the next workaround */ }
-      }
-      throw new Error(`YouTube's bot wall blocked this video URL (tried: ${tried.join(', ')}). To clip this video without restrictions, click "Upload Video File" below to process the MP4 file directly — Whisper transcription and Speed 50/50 layout run 100% locally on your RTX GPU with zero rate limits! Or export full Google session cookies including .google.com (SID, SSID) into data\\cookies.txt. Last error: ${String(lastErr.message).slice(-220)}`);
+      if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
+        throw new Error('YouTube requires sign-in for this download. Choose the video file or paste a direct media link.');
+      throw err;
     }
   };
   const formatArgs = ['-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
-  const info = await run([...formatArgs, '--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
+  const cachedPath = path.join(DOWNLOADS_DIR, fallbackId + '.mp4');
+  const cachedDuration = fs.existsSync(cachedPath) ? await probeDurationSeconds(cachedPath).catch(() => 0) : 0;
+  const info = cachedDuration ? [fallbackId, fallbackId, cachedDuration].join('\n') : await run([...formatArgs, '--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
   const lines = info.split(/\r?\n/);
   const actualId = (lines[0] || fallbackId).replace(/[^\w-]/g, '').slice(0, 120) || fallbackId;
   const title = lines[1] || 'Video';
@@ -1655,7 +1611,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const finalVideo = path.join(DOWNLOADS_DIR, `${actualId}.mp4`);
   const subtitlePrefix = path.join(DOWNLOADS_DIR, actualId);
   try {
-    await run(['--extractor-args', 'youtube:player_client=android,web', '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-warnings', '-o', `${subtitlePrefix}.%(ext)s`, inputUrl], 120000);
+    if (!cachedDuration) await run(['--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-warnings', '-o', `${subtitlePrefix}.%(ext)s`, inputUrl], 120000);
   } catch (err) { console.warn('No downloadable captions:', err.message); }
   let rawCues = [];
   const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt'));
@@ -2280,29 +2236,7 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, { stats: storageStats(), settings: loadCleanupSettings() });
     return;
   }
-  if (url.pathname === '/api/cookies/upload' && req.method === 'POST') {
-    let body = '';
-    req.on('data', c => body += c);
-    req.on('end', () => {
-      try {
-        const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        fs.writeFileSync(cookiesPath, body, 'utf8');
-        ytWorkaroundVod = HAS_POT ? ['--cookies', cookiesPath, ...POT_ARGS] : ['--cookies', cookiesPath];
-        console.log('✅ Updated data/cookies.txt with new browser session cookies + BotGuard PO Token!');
-        const hasGoogle = body.includes('.google.com') || body.includes('SID');
-        sendJson(res, 200, {
-          success: true,
-          message: hasGoogle
-            ? 'Cookies updated! Full Google authentication active with BotGuard PO Token.'
-            : 'Cookies uploaded! Note: If YouTube blocks again, export with .google.com cookies included or upload the video file directly.'
-        });
-      } catch (err) {
-        sendJson(res, 500, { error: err.message });
-      }
-    });
-    return;
-  }
+
 
   if (url.pathname === '/api/storage/settings' && req.method === 'POST') {
     let body = '';
