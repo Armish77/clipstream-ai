@@ -387,18 +387,15 @@ const GAMEPLAY_FILE = path.join(PUBLIC_DIR, 'assets', 'gameplay.mp4');
 const pendingFillerLoops = new Map();
 async function ensureFillerLoop(size = '1080x740') {
   if (fs.existsSync(GAMEPLAY_FILE)) return GAMEPLAY_FILE;
-  const podcast = size === '1080x960';
-  const generated = path.join(DATA_DIR, podcast ? 'podcast-loop.mp4' : 'filler-loop.mp4');
+  if (size === '1080x960') return path.join(PUBLIC_DIR, 'assets', 'sky-parkour.mp4');
+  const generated = path.join(DATA_DIR, 'filler-loop.mp4');
   if (fs.existsSync(generated)) return generated;
   if (pendingFillerLoops.has(generated)) return pendingFillerLoops.get(generated);
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  // An eight-second periodic wave continues across the last-to-first frame.
-  const source = podcast
-    ? "nullsrc=s=270x240:r=25,geq=lum='88+32*sin(2*PI*(X/W+Y/H+T/8))':cb='156+30*sin(2*PI*(X/W+T/8))':cr='156+30*cos(2*PI*(Y/H+T/8))',scale=1080:960:flags=lanczos"
-    : 'gradients=s=1080x740:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008';
+  const source = 'gradients=s=1080x740:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008';
   const temp = path.join(DATA_DIR, `filler-${randomBytes(8).toString('hex')}.mp4`);
   const render = new Promise((resolve, reject) => {
-    execFile('ffmpeg', ['-y', '-f', 'lavfi', '-i', source, '-t', podcast ? '8' : '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', temp],
+    execFile('ffmpeg', ['-y', '-f', 'lavfi', '-i', source, '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', temp],
       { timeout: 120000, windowsHide: true }, err => err ? reject(err) : resolve());
   }).then(() => {
     fs.renameSync(temp, generated);

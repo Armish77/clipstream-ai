@@ -59,7 +59,7 @@ Each 1080×1920 frame has two 1080×960 panels. The upper panel crops around a p
 
 The page uses the VOD processing endpoints with `framingStyle: 'podcast'` and sends `template: 'podcast'` to the export endpoint. The template sets its own framing even when another layout was previously cached for that clip.
 
-`/api/podcast/gameplay` accepts a raw MP4 upload up to 400 MiB. A successful upload replaces `public/assets/gameplay.mp4` after FFprobe finds a video track and a positive duration. GET reports the selected source. DELETE restores the built-in animated gradient. The custom file is shared with the existing gameplay template. Source audio from that file is muted in the podcast export.
+`/api/podcast/gameplay` accepts a raw MP4 upload up to 400 MiB. A successful upload replaces `public/assets/gameplay.mp4` after FFprobe finds a video track and a positive duration. GET reports the selected source. DELETE restores Sky Parkour, the bundled 24-second silent first-person block-jumping course in `public/assets/sky-parkour.mp4`. Podcast posters and exports use it automatically when no custom gameplay is selected. The custom file is shared with the existing gameplay template. Source audio from that file is muted in the podcast export.
 
 On the RTX 3050, Chrome processed a 34-second upload with local Whisper large-v3 and played the resulting 22.64-second export. FFprobe measured 1080×1920 H.264 video at 11.89 Mbps. Podcast NVENC uses constant bitrate with a 12 Mbps target. CPU encoding uses the existing x264 CRF 17 fallback. Wrapped captions grow down from the seam so both lines stay over the gameplay panel.
 
