@@ -1145,30 +1145,19 @@ const framingCache = new Map();
 // Count each face location once per sample and share the crop between hosts
 // when the second face is persistent and appeared alongside the first.
 async function podcastFraming(videoPath, start, duration) {
-  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration], 120000).catch(() => null);
-  const tracks = [];
-  for (const sample of analysis?.samples || []) {
-    for (const face of sample.faces || []) {
-      let track = tracks.find(t => Math.hypot(t.x - face.cx, t.y - face.cy) <= Math.max(face.w * 0.8, analysis.width * 0.035));
-      if (!track) {
-        track = { x: face.cx, y: face.cy, size: face.w, times: new Set() };
-        tracks.push(track);
-      }
-      if (track.times.has(sample.t)) continue;
-      track.times.add(sample.t);
-      track.x += (face.cx - track.x) / track.times.size;
-      track.y += (face.cy - track.y) / track.times.size;
-    }
+  const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration, 'shot'], 180000).catch(() => null);
+  const travel = Math.max(0, (analysis?.width || 0) - (analysis?.height || 0) * 1080 / 960);
+  const shots = (analysis?.shots || []).map(({t, cx}) => ({
+    t, position: travel ? Math.max(0, Math.min(1, (cx - analysis.height * 1080 / 1920) / travel)) : 0.5
+  }));
+  if (!shots.length) shots.push({ t: 0, position: 0.5 });
+  function positionAt(first, last) {
+    if (first === last) return shots[first].position.toFixed(5);
+    const mid = Math.ceil((first + last) / 2);
+    return `if(lt(t,${Math.max(0, shots[mid].t - 0.0001)}),${positionAt(first, mid - 1)},${positionAt(mid, last)})`;
   }
-  tracks.sort((a, b) => b.times.size - a.times.size || b.size - a.size);
-  const host = tracks[0];
-  const guest = host && tracks.slice(1).find(t => t.times.size >= Math.max(2, host.times.size / 2) && [...t.times].some(time => host.times.has(time)));
-  const x = guest ? (host.x + guest.x) / 2 : host?.x;
-  const center = host ? Math.max(0, Math.min(1, x / analysis.width)) : 0.5;
-  // CSS object-position is measured against the excess width, not the frame.
-  const excess = (analysis?.width || 0) - (analysis?.height || 0) * 1080 / 960;
-  const position = excess > 0 ? Math.max(0, Math.min(1, 0.5 + (center - 0.5) * analysis.width / excess)) : 0.5;
-  const graph = `scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960:x='(iw-ow)*${position.toFixed(5)}':y=(ih-oh)/2`;
+  const position = shots[0].position;
+  const graph = `scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960:x='(iw-ow)*${positionAt(0, shots.length - 1)}':y=(ih-oh)/2`;
   const fps = Number(analysis?.fps);
   return { graph, mode: 'podcast 50/50', complex: false, podcastHalf: true, gameplayKey: path.basename(videoPath) + '|' + start, isSplit: true, previewCenters: [position * 100], fps: fps >= 1 && fps <= 120 ? Number(fps.toFixed(3)) : 30 };
 }
@@ -1590,6 +1579,30 @@ ${chunks[i]}`;
 }
 
 // ─── Fetch Real Video & Captions via yt-dlp ───────────────────────────────────
+const pendingTranscripts = new Map();
+async function transcribeCachedSource(file, language) {
+  const stat = await fs.promises.stat(file);
+  const identity = [stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3'].join('|');
+  const sidecar = file + '.' + language + '.asr.json';
+  const saved = readJsonFile(sidecar, null);
+  if (saved?.identity === identity && saved.result?.segments?.length) return saved.result;
+  const key = file + '|' + identity;
+  if (pendingTranscripts.has(key)) return pendingTranscripts.get(key);
+  const job = runPythonJson(path.join(__dirname, 'asr_worker.py'), [file, language], 3600000).then(async result => {
+    if (result.segments?.length) {
+      const tmp = sidecar + '.' + randomBytes(8).toString('hex') + '.tmp';
+      try {
+        await fs.promises.writeFile(tmp, JSON.stringify({identity, result}));
+        await fs.promises.rename(tmp, sidecar);
+      } catch (error) { console.warn('Transcript cache write failed:', error.message); }
+      finally { await fs.promises.rm(tmp, {force: true}).catch(() => {}); }
+    }
+    return result;
+  }).finally(() => pendingTranscripts.delete(key));
+  pendingTranscripts.set(key, job);
+  return job;
+}
+
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
   const host = parsed.hostname.toLowerCase();
@@ -1707,7 +1720,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   let transcriptSource = 'downloaded captions';
   if (!rawCues.some(c => c.words?.length)) {
     try {
-      const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [finalVideo, captionLang], 60 * 60 * 1000);
+      const asr = await transcribeCachedSource(finalVideo, captionLang);
       if (asr.segments?.length) {
         rawCues = asr.segments;
         transcriptSource = 'local Whisper word timestamps';
@@ -2050,7 +2063,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
 
     const cuesInSegment = videoInfo.rawCues.filter(c => (c.start < eTime && c.end > sTime));
 
-    const timedCaptions = await makeKaraokeCues(cuesInSegment, sTime, eTime, captionLang);
+    const timedCaptions = await makeKaraokeCues(cuesInSegment, sTime, eTime, captionLang, framingStyle === 'podcast' ? { spokenOnly: true, leadSeconds: 0 } : {});
 
     if (!timedCaptions.length) continue;
 
@@ -2122,6 +2135,24 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
           const thumbName = `${thumbBase}.jpg`;
           const thumbPath = path.join(EXPORTS_DIR, thumbName);
           const hookTitle = (moments[index].title || primaryLine || 'CLIP').slice(0, 42);
+          if (framing?.podcastHalf) {
+            const previewName = thumbBase + '.mp4';
+            const previewPath = path.join(EXPORTS_DIR, previewName);
+            const subtitlePath = previewPath + '.ass';
+            const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
+            try {
+              fs.writeFileSync(subtitlePath, buildKaraokeAss(clip.timedCaptions, false, clip.captionStyle || 'podcast', clip.title, hexToAssColor(loadBrand().color), 'podcast-heading'));
+              const small = { ...framing, fps: 24, graph: framing.graph.replaceAll('1080:960', '360:320') };
+              const stack = podcastStack(small).replaceAll('1080:960', '360:320');
+              const ass = subtitlePath.replaceAll('\\', '/').replace(':', '\\:');
+              await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(sTime), '-t', String(clipDur), '-i', videoInfo.localPath,
+                '-stream_loop', '-1', '-t', String(clipDur), '-i', filler, '-filter_complex', `${stack},ass='${ass}'[preview]`, '-map', '[preview]', '-map', '0:a?',
+                '-t', String(clipDur), '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-movflags', '+faststart', previewPath],
+                { timeout: 180000, windowsHide: true }, err => err ? reject(err) : resolve()));
+              clip.previewUrl = '/exports/' + previewName;
+              return;
+            } finally { fs.rmSync(subtitlePath, { force: true }); }
+          }
           if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, thumbPath)) {
             clip.thumbnailUrl = `/exports/${thumbName}`;
             // Per-platform formats (ScaleReach parity): vertical for Shorts/

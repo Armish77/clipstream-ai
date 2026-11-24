@@ -457,7 +457,7 @@ export function createLiveManager(deps) {
         catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false }; }
         const filename = `${clipId}.mp4`;
         const outputPath = path.join(exportsDir, filename);
-        const args = ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled];
+        const args = ['-y', '-i', trimmed];
         if (cues.length > 0) {
           const assPath = path.join(workDir, 'captions.ass');
           const isMiddleHeading = (s.captionLayout === 'middle' || requestedFrameLayout === 'split' || framing.isSplit);
@@ -469,7 +469,7 @@ export function createLiveManager(deps) {
           if (framing.complex) args.push('-filter_complex', framing.graph, '-map', '[v0]', '-map', '0:a?');
           else args.push('-vf', framing.graph, '-map', '0:v?', '-map', '0:a?');
         }
-        args.push('-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
+        args.push('-af', 'aresample=async=1:first_pts=0,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
         await execFileP('ffmpeg', args, 600000);
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;

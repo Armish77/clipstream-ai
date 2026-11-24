@@ -118,3 +118,5 @@ Podcast posters and exports choose the same silent gameplay recording using the 
 For VODs, the first word preceding an inline YouTube VTT timestamp begins at the cue start. Segment-only subtitles trigger local speech transcription when available. Hinglish conversions preserve measured word times when the converted phrase changes length. Shot Cut rejects smaller image changes and very short successive cut detections.
 
 VOD, podcast and live sources now resolve anonymously. Cookie upload and challenge retries were removed. YouTube VODs with a usable cached MP4 reuse that file before network lookup. New restricted sources require an accessible media source.
+
+Podcast processing returns a playable 360×640 MP4 preview with the same game and shot composition used for export. Local VOD and podcast URL processing share cached Whisper transcripts per source version and language. Live exports use the same trimmed source that Whisper transcribes.
