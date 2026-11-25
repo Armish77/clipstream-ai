@@ -9,6 +9,7 @@ import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
+import { buildPeakCutAss } from './captions.js';
 
 // Lower background process priority so CPU fan stays quiet
 try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
@@ -1066,87 +1067,17 @@ const ASS_STYLES = {
   whitecard: { size: 56, outline: 10, shadow: 0, active: '&H0088940D&', primary: '&H00000000&', outlineCol: '&H00FFFFFF&', back: '&H00FFFFFF&', borderStyle: 3 },
   podcast: { size: 76, outline: 5, shadow: 1, active: '&H0000CCFF&' },
 };
+const FONTS_DIR = path.join(__dirname, 'fonts');
+function assFilterArg(assPath) {
+  const escAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+  const escFonts = FONTS_DIR.replace(/\\/g, '/').replace(/:/g, '\\:');
+  return fs.existsSync(FONTS_DIR)
+    ? `ass=filename='${escAss}':fontsdir='${escFonts}'`
+    : `ass=filename='${escAss}'`;
+}
+
 function buildKaraokeAss(cues, contextFit = false, styleName = 'hormozi', hookText = '', hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
-  const st = ASS_STYLES[styleName] || ASS_STYLES.hormozi;
-  const isMiddleHeading = contextFit || captionPlacement === 'middle';
-  // For 40/60 layout: seam is at y=768 from top. MarginV from bottom = 1920 - 820 = 1100.
-  // This positions the captions right below the 40% divider seam, perfectly in between webcam and gameplay.
-  const marginV = captionPlacement === 'podcast-heading' ? 860 : isMiddleHeading ? 1100 : 300;
-  const fontName = isMiddleHeading ? 'Impact' : 'Arial Black';
-  const fontSize = isMiddleHeading ? 76 : st.size;
-  const capPrimary = st.primary || '&H00FFFFFF&';
-  const capActive = isMiddleHeading ? '&H0000FFFF&' : (st.active || '&H0000FFFF&');
-  const capOutline = st.outlineCol || '&H00000000&';
-  const capBack = st.back || '&H00000000&';
-  const capBorder = st.borderStyle || 1;
-  const outlineThick = isMiddleHeading ? 8 : (st.outline || 5);
-  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Cap,${fontName},${fontSize},${capPrimary},${capPrimary},${capOutline},${capBack},-1,0,0,0,100,100,1,0,${capBorder},${outlineThick},${st.shadow || 2},2,60,60,${marginV},1\nStyle: Hook,Arial,52,&H00000000,&H00000000,${hookColorAss},&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,50,50,140,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
-  const escape = value => String(value || '').replace(/\\/g, '\\\\').replace(/[{}]/g, '\\$&').replace(/\r?\n/g, ' ');
-  const events = [];
-  // Clean in-frame captions only: no forced top-screen title box crowding the subject.
-  // Caption lines must never run off the frame (Juned's exported clip,
-  // 2026-11-17: a long Hinglish sentence overflowed both edges). WrapStyle 2
-  // does not auto-wrap, so estimate each line's rendered width and split
-  // long lines into two balanced lines; if one line still overflows (very
-  // long words), shrink that event's font until it fits.
-  const estWidth = (text, size) => {
-    let w = 0;
-    for (const ch of String(text)) {
-      if (ch === ' ') w += 0.30;
-      else if (ch >= 'A' && ch <= 'Z') w += 0.66;
-      else if (ch >= 'a' && ch <= 'z') w += 0.54;
-      else if (ch >= '0' && ch <= '9') w += 0.58;
-      else w += 0.36;
-    }
-    return w * size;
-  };
-  const MAX_LINE_W = 920; // 1080 frame minus 60px margins each side, with slack
-  for (const cue of cues) {
-    const stableLine = captionPlacement === 'podcast-heading' && cue.layoutText;
-    const words = String(stableLine || cue.text || '').split(/\s+/).filter(Boolean);
-    if (!words.length || !(cue.end > cue.start)) continue;
-    const active = Math.max(0, Math.min(words.length - 1, Number(cue.activeIndex) || 0));
-    // Windowed styles (Two Words): show only the group of words around the
-    // spoken one instead of the whole phrase.
-    let shown = words, shownActive = active;
-    if (st.maxWords && words.length > st.maxWords) {
-      const startIdx = Math.floor(active / st.maxWords) * st.maxWords;
-      shown = words.slice(startIdx, startIdx + st.maxWords);
-      shownActive = active - startIdx;
-    }
-    // Split into two balanced lines when the single line would overflow.
-    let groups = [shown];
-    if (shown.length > 1 && estWidth(shown.join(' '), st.size) > MAX_LINE_W) {
-      let best = 1, bestDiff = Infinity;
-      for (let i = 1; i < shown.length; i++) {
-        const w1 = estWidth(shown.slice(0, i).join(' '), st.size);
-        const w2 = estWidth(shown.slice(i).join(' '), st.size);
-        if (Math.abs(w1 - w2) < bestDiff) { bestDiff = Math.abs(w1 - w2); best = i; }
-      }
-      groups = [shown.slice(0, best), shown.slice(best)];
-    }
-    let offset = 0, fsOverride = '';
-    const rendered = groups.map(group => {
-      const line = group.map((word, index) => {
-        const text = isMiddleHeading ? escape(word).toUpperCase() : escape(word);
-        if (stableLine && offset + index > shownActive) return `{\\alpha&HFF&}${text}{\\alpha&H00&}`;
-        return (offset + index) === shownActive
-          ? `{\\c${capActive}}${text}{\\c${capPrimary}}`
-          : text;
-      }).join(' ');
-      const w = estWidth(group.join(' '), st.size);
-      if (w > MAX_LINE_W) {
-        const scaled = Math.max(30, Math.floor(st.size * MAX_LINE_W / w));
-        fsOverride = `{\\fs${scaled}}`;
-      }
-      offset += group.length;
-      return line;
-    });
-    // Bottom alignment would make a second line rise into the speaker panel.
-    const anchor = captionPlacement === 'podcast-heading' ? '{\\an8\\pos(540,978)}' : '';
-    events.push(`Dialogue: 0,${formatAssTime(cue.start)},${formatAssTime(cue.end)},Cap,,0,0,0,,${anchor}${fsOverride}${rendered.join('\\N')}`);
-  }
-  return header + events.join('\n') + '\n';
+  return buildPeakCutAss(cues, contextFit, styleName, hookText, hookColorAss, captionPlacement);
 }
 
 function cropPathExpression(values, cropWidth) {
@@ -3173,29 +3104,29 @@ function spendCreditOr402(res, walletId, reason) {
           const removedExpr = silencePlan.removed.length
             ? silencePlan.removed.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
             : '0';
-          let chain = `[0:v]${framing.graph},fps=${srcFps},select='not(${removedExpr})',setpts=N/${srcFps}/TB,ass='${escapedAssPath}'[vpre];[0:a]aselect='not(${removedExpr})',asetpts=N/SR/TB,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`;
+          let chain = `[0:v]${framing.graph},fps=${srcFps},select='not(${removedExpr})',setpts=N/${srcFps}/TB,${assFilterArg(assPath)}[vpre];[0:a]aselect='not(${removedExpr})',asetpts=N/SR/TB,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '[aout]');
         } else if (hasFiller) {
           const stack = template === 'podcast' ? podcastStack(framing)
             : '[0:v]scale=1080:1180:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1180[top];[1:v]scale=1080:740:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:740[bot];[top][bot]vstack=inputs=2';
-          let chain = `${stack},ass='${escapedAssPath}'[vpre]`;
+          let chain = `${stack},${assFilterArg(assPath)}[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         } else if (framing.complex) {
-          let chain = `${framing.graph};[v0]ass=filename='${escapedAssPath}'[vpre]`;
+          let chain = `${framing.graph};[v0]${assFilterArg(assPath)}[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         } else if (logoPath || stickerPath) {
-          let chain = `[0:v]${framing.graph},ass='${escapedAssPath}'[vpre]`;
+          let chain = `[0:v]${framing.graph},${assFilterArg(assPath)}[vpre]`;
           chain += stickerStep;
           chain += logoPath ? `;[${logoIdx}:v]scale=170:-1[logo];[${preLogo}][logo]overlay=W-w-34:34[vout]` : `;[${preLogo}]null[vout]`;
           ffmpegArgs.push('-filter_complex', chain, '-map', '[vout]', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         } else {
-          ffmpegArgs.push('-vf', `${framing.graph},ass='${escapedAssPath}'`, '-map', '0:v:0', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
+          ffmpegArgs.push('-vf', `${framing.graph},${assFilterArg(assPath)}`, '-map', '0:v:0', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         }
         ffmpegArgs.push('-t', String(duration), ...getH264EncoderArgs(EXPORT_BITRATE, template === 'podcast'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
 

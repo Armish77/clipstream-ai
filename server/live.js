@@ -478,8 +478,12 @@ export function createLiveManager(deps) {
           const isMiddleHeading = (s.captionLayout === 'middle' || requestedFrameLayout === 'split' || framing.isSplit);
           fs.writeFileSync(assPath, buildKaraokeAss(cues, isMiddleHeading, s.captionStyle || 'hormozi', '', '&H00FFFFFF&', isMiddleHeading ? 'middle' : 'bottom'), 'utf8');
           const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-          if (framing.complex) args.push('-filter_complex', `${framing.graph};[v0]ass=filename='${escapedAss}'[vout]`, '-map', '[vout]', '-map', '0:a?');
-          else args.push('-vf', `${framing.graph},ass='${escapedAss}'`, '-map', '0:v?', '-map', '0:a?');
+          const fontsDir = path.join(__dirname, 'fonts');
+          const assFilter = fs.existsSync(fontsDir)
+            ? `ass=filename='${escapedAss}':fontsdir='${fontsDir.replace(/\\/g, '/').replace(/:/g, '\\:')}'`
+            : `ass=filename='${escapedAss}'`;
+          if (framing.complex) args.push('-filter_complex', `${framing.graph};[v0]${assFilter}[vout]`, '-map', '[vout]', '-map', '0:a?');
+          else args.push('-vf', `${framing.graph},${assFilter}`, '-map', '0:v?', '-map', '0:a?');
         } else {
           if (framing.complex) args.push('-filter_complex', framing.graph, '-map', '[v0]', '-map', '0:a?');
           else args.push('-vf', framing.graph, '-map', '0:v?', '-map', '0:a?');
