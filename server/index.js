@@ -747,7 +747,14 @@ const ENGLISH_LOANWORDS = {
   HENDLING: 'HANDLING', HANDELING: 'HANDLING', PERFOMANCE: 'PERFORMANCE',
   PERFOMRANCE: 'PERFORMANCE', PERFORMANS: 'PERFORMANCE', MAKET: 'MARKET',
   INTIRIYAR: 'INTERIOR', EKSTIRIYAR: 'EXTERIOR', GAIRAJ: 'GARAGE',
-  INJAN: 'ENGINE', MULTIPLEYAR: 'MULTIPLAYER'
+  INJAN: 'ENGINE', MULTIPLEYAR: 'MULTIPLAYER',
+  KAIMERA: 'CAMERA', KAIMRA: 'CAMERA', KAIMARA: 'CAMERA', CAMRA: 'CAMERA', KEMRA: 'CAMERA',
+  JHOOM: 'ZOOM', ZHOOM: 'ZOOM', JOOM: 'ZOOM', JUM: 'ZOOM',
+  PHOKAS: 'FOCUS', FOKAS: 'FOCUS', MAIK: 'MIC', LAIT: 'LIGHT', LAITS: 'LIGHTS',
+  ODIYO: 'AUDIO', SAUND: 'SOUND', KLIP: 'CLIP', KLIPS: 'CLIPS',
+  PHOTOO: 'PHOTO', FOTOO: 'PHOTO', BAITREE: 'BATTERY', BAITARI: 'BATTERY', BAITRI: 'BATTERY',
+  AIDITING: 'EDITING', PHILTAR: 'FILTER', FILTAR: 'FILTER',
+  VEEDIYO: 'VIDEO', VIDIYO: 'VIDEO', VEEDIO: 'VIDEO', REKORD: 'RECORD', REKORDING: 'RECORDING'
 };
 function restoreEnglishLoanwords(romanText) {
   return String(romanText || '').replace(/[A-Za-z]+/g, (w) => ENGLISH_LOANWORDS[w.toUpperCase()] || w);
@@ -807,7 +814,7 @@ async function aiToHinglish(text) {
   const groqKey = process.env.GROQ_API_KEY;
   const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.OPENAI_API_KEY || groqKey;
   if (!apiKey) return null;
-  const prompt = `Convert this Hindi (Devanagari) transcript line into Roman Hinglish — Hindi written in English letters, exactly the way Indian creators write video captions (examples: तैयार हो जाओ → taiyaar ho jao; लड़का बहुत खुश है → ladka bahut khush hai; सब हंस रहे हैं → sab hans rahe hain). Keep any English words exactly as they are. Keep the same words in the same order — do not add, remove or translate words. Reply with ONLY the converted line, no quotes, no explanation.\n\n${text}`;
+  const prompt = `Convert this Hindi (Devanagari) transcript line into natural Roman Hinglish — Hindi written in English letters, exactly the way Indian creators write video captions (examples: तैयार हो जाओ → taiyaar ho jao; लड़का बहुत खुश है → ladka bahut khush hai). IMPORTANT: Write all English loanwords in their real English spelling (e.g. कैमरा → camera, ज़ूम → zoom, वीडियो → video, माइक → mic, फोकस → focus, बैटरी → battery), NEVER phonetic Hinglish like kaimera or jhoom. Keep the same words in the same order — do not add, remove or translate words. Reply with ONLY the converted line, no quotes, no explanation.\n\n${text}`;
   try {
     let responseText;
     const useGroq = Boolean(!process.env.CLIPSTREAM_AI_KEY && !process.env.OPENAI_API_KEY && groqKey);
@@ -997,11 +1004,11 @@ async function convertSubtitleUncached(text, targetLang) {
     return converted.join('');
   }
 
+  const ai = await aiToHinglish(cleaned);
+  if (ai && !/[\u0900-\u097F\u0600-\u06FF]/.test(ai)) return normalizeHinglishSpellings(restoreEnglishLoanwords(ai));
+
   const googleHinglish = await googleRomanHinglish(cleaned);
   if (googleHinglish) return normalizeHinglishSpellings(restoreEnglishLoanwords(googleHinglish));
-
-  const ai = await aiToHinglish(cleaned);
-  if (ai && !/[\u0900-\u097F\u0600-\u06FF]/.test(ai)) return normalizeHinglishSpellings(ai);
 
   if (hasArabic) {
     const translated = await translateToEnglish(cleaned);
