@@ -48,6 +48,16 @@ const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const DOWNLOADS_DIR = path.join(PUBLIC_DIR, 'downloads');
 const EXPORTS_DIR = path.join(PUBLIC_DIR, 'exports');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
+// Hydrate data/cookies.txt from Render env var so cookies survive free-tier restarts/deploys.
+try {
+  const envCookies = process.env.YOUTUBE_COOKIES_B64
+    ? Buffer.from(process.env.YOUTUBE_COOKIES_B64, 'base64').toString('utf8')
+    : (process.env.YOUTUBE_COOKIES || '');
+  if (envCookies.trim().length > 20) {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(path.join(DATA_DIR, 'cookies.txt'), envCookies, 'utf8');
+  }
+} catch {}
 const billing = createBillingManager(DATA_DIR);
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
@@ -1642,18 +1652,19 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     try {
       return await runOnce([...baseFlags, ...cookieArgs, ...args], timeout);
     } catch (err) {
-      if (/Requested format is not available|Only images are available/i.test(err.message)) {
+      if (/Requested format is not available|Only images are available|not a bot|sign in to confirm|pass cookies/i.test(err.message)) {
         const relaxedArgs = args.map((a, idx) => (idx > 0 && args[idx - 1] === '-f') ? 'bv*+ba/b/best' : a);
         const attempts = [
-          [...baseFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs],
+          ...(cookieArgs.length ? [[...baseFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs]] : []),
           [...baseFlags, '--extractor-args', 'youtube:player_client=android_vr,ios', ...relaxedArgs],
+          [...baseFlags, '--extractor-args', 'youtube:player_client=tv,web_safari', ...relaxedArgs],
         ];
         for (const attempt of attempts) {
           try { return await runOnce(attempt, timeout); } catch { /* try next fallback */ }
         }
       }
       if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
-        throw new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar or upload a video file.');
+        throw new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
       throw err;
     }
   };

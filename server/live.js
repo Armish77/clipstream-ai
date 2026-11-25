@@ -123,9 +123,17 @@ async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
   const cookiesPath = path.join(PROJECT_DATA_DIR, 'cookies.txt');
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
+  const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`];
   try {
-    return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...cookieArgs, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
+    return (await execFileP(bin, ['-m', 'yt_dlp', ...baseFlags, ...cookieArgs, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   } catch (err) {
+    if (/not a bot|sign in to confirm|pass cookies|Requested format is not available/i.test(err.message)) {
+      for (const extra of [['--extractor-args', 'youtube:player_client=android_vr,ios'], ['--extractor-args', 'youtube:player_client=tv,web_safari']]) {
+        try {
+          return (await execFileP(bin, ['-m', 'yt_dlp', ...baseFlags, ...extra, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
+        } catch { /* try next fallback */ }
+      }
+    }
     if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
       throw new Error('YouTube requires sign-in for this stream. Upload fresh cookies.txt, use Twitch or Kick, or clip a recording in the VOD section.');
     throw err;
