@@ -57,6 +57,19 @@ def av_offset_seconds(video_path):
         return 0.0
 
 
+def align_after_pauses(segments, speech_starts):
+    """Trim excess leading time from the first word following a quiet gap."""
+    previous_end = -1.0
+    for segment in segments:
+        for word in segment.get("words", []):
+            start, end = word["start"], word["end"]
+            if start - previous_end >= 0.4 and end - start >= 0.30:
+                onset = next((t for t in speech_starts if start + 0.15 < t <= end - 0.08), None)
+                if onset is not None:
+                    word["start"] = round(onset, 3)
+            previous_end = end
+
+
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
     model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
@@ -170,6 +183,13 @@ def main():
                 info, segments = transcribe_all(model, task, language)
             except Exception as cpu_error:
                 raise RuntimeError(f"Whisper failed on its first device and CPU retry: {cpu_error}") from device_error
+
+        if segments and segments[-1]["end"] <= 90 and sys.argv[3:4] != ["live-analysis"]:
+            from faster_whisper.audio import decode_audio
+            from faster_whisper.vad import VadOptions, get_speech_timestamps
+            speech = get_speech_timestamps(decode_audio(audio_path), VadOptions(
+                min_silence_duration_ms=350, speech_pad_ms=120))
+            align_after_pauses(segments, [span["start"] / 16000 for span in speech])
 
     offset = av_offset_seconds(video_path)
     if abs(offset) > 0.05:
