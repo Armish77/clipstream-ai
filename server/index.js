@@ -1789,7 +1789,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOn
     if (cueEnd <= cueStart) continue;
     let timedWords = [];
     const rawWords = (Array.isArray(cue.words) ? cue.words : []).filter(w => cleanCaptionText(w.text));
-    if (spokenOnly && captionLang === 'hinglish' && !/[\u0600-\u06ff]/.test(cue.text || '')) {
+    if (captionLang === 'hinglish' && !/[\u0600-\u06ff]/.test(cue.text || '')) {
       // Live and podcast word timing already comes from the transcript. Romanize
       // its words locally so a queued translation service cannot delay a clip.
       const source = rawWords.length ? rawWords : splitCaptionWords(cue.text || '', Number(cue.start), Number(cue.end));
