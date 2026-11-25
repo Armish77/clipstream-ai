@@ -177,7 +177,6 @@
     <!-- Secondary Options Bar: Upload file + Language + Style -->
     <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/5 text-xs">
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" data-tab-record="vod" class="rounded-xl border border-white/10 px-3 py-2 text-sm" title="Play the video in another Chrome tab, then share that tab with audio">Record playing tab</button>
         <label for="vod-file" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200 cursor-pointer flex items-center gap-2 transition font-medium">
           <i data-lucide="upload" class="w-3.5 h-3.5 text-violet-400"></i>
           <span id="vod-file-label">Upload Video File (MP4, MOV, WebM)</span>
@@ -369,7 +368,6 @@
             </select>
           </label>
         </div>
-        <button type="button" data-tab-record="podcast" class="rounded-xl border border-white/10 px-3 py-2 text-sm" title="Play the video in another Chrome tab, then share that tab with audio">Record playing tab</button>
         <button type="submit" class="bg-brand hover:bg-brand-press text-white font-bold text-sm px-5 py-3 rounded-xl disabled:opacity-50">Find podcast clips</button>
       </fieldset>
       <progress id="podcast-progress" hidden aria-label="Podcast processing" class="w-full mt-3 accent-emerald-400"></progress>
@@ -424,7 +422,6 @@
     <div class="flex flex-col sm:flex-row items-stretch gap-2.5 pt-1">
       <div class="flex-1 flex items-center bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 focus-within:border-red-500/80 transition">
         <i data-lucide="link-2" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
-        <button type="button" data-tab-record="live" class="rounded-xl border border-white/10 px-3 py-2 text-sm" title="Play the video in another Chrome tab, then share that tab with audio">Record playing tab</button>
         <input id="live-url" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL..." class="flex-1 bg-transparent text-sm text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none">
       </div>
       <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-sm px-5 py-2.5 rounded-xl border border-zinc-700 transition items-center justify-center gap-2 shrink-0">
@@ -2553,19 +2550,13 @@ function setProgressText(title, desc) {
   document.getElementById('prog-desc').textContent = desc;
 }
 function renderSourceError(el, msg, mode) {
-  el.textContent = msg;
-  if (!/bot.wall|cookies\.txt|YouTube requires sign-in|sign in to confirm/i.test(msg)) return;
-  let url;
-  try { url = new URL(document.getElementById(mode + '-url').value); } catch { return; }
-  if (url.protocol !== 'https:' || !/^(?:youtu\.be|(?:[a-z0-9-]+\.)*youtube\.com)$/i.test(url.hostname)) return;
-  const link = document.createElement('a');
-  link.href = url.href;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  link.className = 'underline font-bold';
-  link.textContent = 'Open this video on YouTube';
-  el.replaceChildren('YouTube requires sign-in to play this source. ', link,
-    ', start playback, then return here and select Record playing tab with tab audio enabled.');
+  if (/challenge solving failed|NChallengeInput|deno\$stdin|Please report this issue on/i.test(msg)) {
+    el.textContent = 'ClipStream could not retrieve playable video from YouTube for this link.';
+  } else if (/bot.wall|cookies\.txt|YouTube requires sign-in|sign in to confirm/i.test(msg)) {
+    el.textContent = 'YouTube requires sign-in for this source. ClipStream could not import it anonymously.';
+  } else {
+    el.textContent = msg;
+  }
 }
 function showError(msg) {
   const el = document.getElementById('error-card');
@@ -2776,7 +2767,7 @@ function connectLiveSse() {
     } catch { /* polling fallback covers it */ }
   });
   liveSse.addEventListener('live_error', e => {
-    try { const d = JSON.parse(e.data); if (liveSession && d.sessionId === liveSession.id) showLiveError(d.error || 'Live recording error.'); } catch { /* ignore */ }
+    try { const d = JSON.parse(e.data); if (liveSession && d.sessionId === liveSession.id && !d.clipId) showLiveError(d.error || 'Live recording error.'); } catch { /* ignore */ }
   });
 }
 
@@ -2915,7 +2906,7 @@ function clipCardHtml(c) {
           <span class="text-[11px] font-mono text-zinc-500">@ ${fmtClock(c.startSec)}</span>
         </div>
         <p class="text-zinc-400 text-xs leading-relaxed">
-          ${escapeHtml(String(c.reason || 'Moment skipped (audio baseline drop)').slice(0, 80))}
+          ${escapeHtml(String(c.error?.includes('buffer') ? c.error : c.reason || 'Clip processing failed').slice(0, 80))}
         </p>
         <div class="pt-2 border-t border-white/5 flex items-center justify-between">
           <span class="text-[10px] text-zinc-500">Segment dropped</span>

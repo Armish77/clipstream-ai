@@ -1628,7 +1628,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       throw err;
     }
   };
-  const formatArgs = ['-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
+  const formatArgs = ['--check-formats', '-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
   const cachedPath = path.join(DOWNLOADS_DIR, fallbackId + '.mp4');
   // Library sources are explicitly kept by video ID, outside the temporary download cache.
   const libraryPath = path.join(DATA_DIR, 'source-library', fallbackId + '.mp4');

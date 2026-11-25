@@ -368,7 +368,7 @@ export function createLiveManager(deps) {
       if (!fs.existsSync(sessionsFile)) return;
       for (const raw of JSON.parse(fs.readFileSync(sessionsFile, 'utf8'))) {
         if (raw.status === 'recording') { raw.status = 'interrupted'; raw.error = 'Server restarted while recording.'; }
-        sessions.set(raw.id, { ...raw, proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(), analysisChain: Promise.resolve(),
+        sessions.set(raw.id, { ...raw, proc: null, timer: null, processed: new Set(), inUse: new Map(), clipChain: Promise.resolve(), analysisChain: Promise.resolve(),
           segDurations: raw.segDurations || {}, recoveryAttempted: !!raw.recoveryAttempted,
           levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
           spike: null, pendingAi: null, lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999, verdicts: raw.verdicts || [], spikes: raw.spikes || 0, autoClipTimes: [],
@@ -426,10 +426,11 @@ export function createLiveManager(deps) {
       const segments = listSegments(s);
       if (!segments.length) throw new Error('The rolling buffer is empty — wait for the first segment to finish recording.');
       const chosen = segments.filter(seg => segEndAt(s, seg.index) > startSec && segStartAt(s, seg.index) < startSec + durationSec);
+      if (!chosen.length && startSec >= segEndAt(s, segments.at(-1).index)) throw new Error('That moment has not reached the recorded buffer yet.');
       if (!chosen.length) throw new Error(`That part of the stream has already rolled out of the ${s.bufferMin ?? DEFAULT_BUFFER_MIN}-minute buffer.`);
-      chosen.forEach(seg => s.inUse.add(seg.name));
+
       fs.mkdirSync(workDir, { recursive: true });
-      try {
+      {
         // Concatenate the covering segments, then trim to the exact window.
         const listFile = path.join(workDir, 'concat.txt');
         fs.writeFileSync(listFile, chosen.map(seg => `file '${path.resolve(seg.filePath).split('\\').join('/').replace(/'/g, "'\\''")}'`).join('\n'));
@@ -480,7 +481,7 @@ export function createLiveManager(deps) {
         driveUpload(outputPath).then(file => { clip.driveFile = file; })
           .catch(error => { clip.driveError = error.message; })
           .finally(() => { persist(); broadcast('clip_status', { sessionId: s.id, clip }); });
-      } finally { chosen.forEach(seg => s.inUse.delete(seg.name)); }
+      }
     } catch (err) {
       clip.status = 'failed';
       clip.error = err.message;
@@ -497,7 +498,15 @@ export function createLiveManager(deps) {
     // clock (PeakCut measures "no clip for a while" from the last clip made).
     s.lastClipWallAt = Date.now();
     // Serialize exports per session so live transcription/exports don't pile up.
-    const run = s.clipChain.then(() => exportWindowClip(s, opts));
+    const reserved = listSegments(s).filter(seg => segEndAt(s, seg.index) > opts.startSec && segStartAt(s, seg.index) < opts.startSec + opts.durationSec);
+    for (const { name } of reserved) s.inUse.set(name, (s.inUse.get(name) || 0) + 1);
+    const run = s.clipChain.then(() => exportWindowClip(s, opts)).finally(() => {
+      for (const { name } of reserved) {
+        const count = s.inUse.get(name) - 1;
+        if (count) s.inUse.set(name, count);
+        else s.inUse.delete(name);
+      }
+    });
     s.clipChain = run.catch(() => {});
     return run;
   }
@@ -1054,7 +1063,7 @@ export function createLiveManager(deps) {
       lastClipWallAt: Date.now(), lastTriggerAt: -999,
       autoClipTimes: [],
       peaks: [], clips: [], loudnessHistory: [], error: null,
-      proc: null, timer: null, processed: new Set(), inUse: new Set(), clipChain: Promise.resolve(), analysisChain: Promise.resolve(), segDurations: {},
+      proc: null, timer: null, processed: new Set(), inUse: new Map(), clipChain: Promise.resolve(), analysisChain: Promise.resolve(), segDurations: {},
       streamId: streamId || null,
       levelsDb: [], transcript: [], transcribedUpTo: 0, chatPerSec: {}, chatTotal: 0, chatOn: false, chatSocket: null,
       spike: null, pendingAi: null, lastSpikeAt: -999, lastAiCheckAt: 0, lastClipMadeAt: -999, lastSaidAt: -999,
