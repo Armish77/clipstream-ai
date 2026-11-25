@@ -2615,16 +2615,33 @@ const server = http.createServer((req, res) => {
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
+function spendCreditOr402(res, walletId, reason) {
+  const check = billing.consumeCredit(walletId, reason);
+  if (!check.allowed) {
+    sendJson(res, 402, {
+      error: 'You have 0 export credits remaining. Buy a Credit Pack to continue.',
+      code: 'INSUFFICIENT_CREDITS',
+      credits: 0,
+    });
+    return null;
+  }
+  return check;
+}
+
   if (url.pathname === '/api/live/clip' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, clip: await live.manualClip(payload.sessionId, payload.seconds) }); }
+      const creditCheck = spendCreditOr402(res, payload.walletId, 'Live clip');
+      if (!creditCheck) return;
+      try { sendJson(res, 200, { success: true, clip: await live.manualClip(payload.sessionId, payload.seconds), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
       catch (err) { sendJson(res, 422, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/live/clip-peak' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, clip: await live.clipPeak(payload.sessionId, payload.peakId) }); }
+      const creditCheck = spendCreditOr402(res, payload.walletId, 'Live peak clip');
+      if (!creditCheck) return;
+      try { sendJson(res, 200, { success: true, clip: await live.clipPeak(payload.sessionId, payload.peakId), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
       catch (err) { sendJson(res, 422, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -2698,7 +2715,9 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/live/recap' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, clip: await live.makeRecap(payload.sessionId) }); }
+      const creditCheck = spendCreditOr402(res, payload.walletId, 'Live stream recap');
+      if (!creditCheck) return;
+      try { sendJson(res, 200, { success: true, clip: await live.makeRecap(payload.sessionId), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
       catch (err) { sendJson(res, 422, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -2724,7 +2743,9 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/live/requests/clip' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, ...(await live.clipRequest(payload.id)) }); }
+      const creditCheck = spendCreditOr402(res, payload.walletId, 'Sponsored live clip');
+      if (!creditCheck) return;
+      try { sendJson(res, 200, { success: true, ...(await live.clipRequest(payload.id)), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
       catch (err) { sendJson(res, 422, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;

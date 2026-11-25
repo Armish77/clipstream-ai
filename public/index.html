@@ -3398,9 +3398,11 @@ async function reqMakeClip(id, btn) {
   const old = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = 'Making clip…';
   try {
-    const res = await fetch('/api/live/requests/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    const res = await fetch('/api/live/requests/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, walletId: getWalletId() }) });
     const data = await res.json();
+    if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not make the sponsored clip.'); return; }
+    if (typeof data.credits === 'number') applyWalletToUi(data);
     loadRequests();
     pollLive();
   } catch (err) { showLiveError('Network error: ' + err.message); }
@@ -3424,9 +3426,11 @@ async function makeStreamRecap(btn) {
   const old = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = 'Building recap…';
   try {
-    const res = await fetch('/api/live/recap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id }) });
+    const res = await fetch('/api/live/recap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, walletId: getWalletId() }) });
     const data = await res.json();
+    if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not build the recap.'); return; }
+    if (typeof data.credits === 'number') applyWalletToUi(data);
     pollLive();
   } catch (err) { showLiveError('Network error: ' + err.message); }
   finally { btn.disabled = false; btn.innerHTML = old; window.lucide?.createIcons(); }
@@ -3435,7 +3439,10 @@ async function makeStreamRecap(btn) {
 async function makePeakClip(peakId) {
   if (!liveSession) return;
   try {
-    await fetch('/api/live/clip-peak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, peakId }) });
+    const res = await fetch('/api/live/clip-peak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, peakId, walletId: getWalletId() }) });
+    const data = await res.json();
+    if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
+    if (typeof data.credits === 'number') applyWalletToUi(data);
   } catch { /* poll will show status */ }
   pollLive();
 }
@@ -3456,9 +3463,11 @@ async function manualLiveClip(seconds) {
     const res = await fetch('/api/live/clip', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: liveSession.id, seconds })
+      body: JSON.stringify({ sessionId: liveSession.id, seconds, walletId: getWalletId() })
     });
     const data = await res.json();
+    if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
+    if (typeof data.credits === 'number') applyWalletToUi(data);
     if (!res.ok || data.error) showLiveError(data.error || 'Could not create that clip yet.');
   } catch (err) { showLiveError('Network error: ' + err.message); }
   pollLive();
