@@ -1,3 +1,12 @@
+---
+title: ViraCut — ClipStream AI
+emoji: 🎬
+colorFrom: purple
+colorTo: indigo
+sdk: docker
+app_port: 7860
+---
+
 # ClipStream AI
 
 ClipStream is your own web app for turning public YouTube, Twitch, and Kick videos into captioned vertical clips. It reads available timestamped captions, reviews transcript windows for story hooks and payoffs, previews clips in a 9:16 frame, and exports H.264 MP4s with synchronized captions.
