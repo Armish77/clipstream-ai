@@ -34,6 +34,9 @@ function getH264EncoderArgs(bitrate = EXPORT_BITRATE, constantBitrate = false) {
   if (canUseNvenc()) {
     return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', ...(constantBitrate ? ['-rc', 'cbr'] : []), '-b:v', bitrate, '-maxrate', '16000k', '-bufsize', '24000k', '-pix_fmt', 'yuv420p'];
   }
+  if (process.env.RENDER || process.env.LOW_MEMORY === '1') {
+    return ['-c:v', 'libx264', '-crf', '21', '-preset', 'veryfast', '-threads', '2', '-x264-params', 'rc-lookahead=10:bframes=0', '-pix_fmt', 'yuv420p'];
+  }
   return ['-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-threads', '4', '-pix_fmt', 'yuv420p'];
 }
 
@@ -61,13 +64,16 @@ if (fs.existsSync(envFile)) {
 const PYTHON_EXE = process.env.CLIPSTREAM_PYTHON ||
   (fs.existsSync('C:\\clipper\\.venv\\Scripts\\python.exe') ? 'C:\\clipper\\.venv\\Scripts\\python.exe' : 'python');
 function runPythonJson(scriptPath, args, timeout = 3600000) {
-  return new Promise((resolve, reject) => execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
-    timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
-  }, (err, stdout, stderr) => {
-    if (err) return reject(new Error((stderr || err.message).slice(-2400)));
-    try { resolve(JSON.parse(stdout)); }
-    catch (parseError) { reject(new Error(`Local media worker returned invalid JSON: ${parseError.message}`)); }
-  }));
+  return new Promise((resolve, reject) => {
+    const cp = execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
+      timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+    }, (err, stdout, stderr) => {
+      if (err) return reject(new Error((stderr || err.message).slice(-2400)));
+      try { resolve(JSON.parse(stdout)); }
+      catch (parseError) { reject(new Error(`Local media worker returned invalid JSON: ${parseError.message}`)); }
+    });
+    try { if (cp && cp.pid) os.setPriority(cp.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+  });
 }
 
 [DOWNLOADS_DIR, EXPORTS_DIR].forEach(dir => {
