@@ -695,6 +695,7 @@ function devanagariToHinglish(text) {
 // are ALSO ordinary Hindi (बस "enough", बीच "middle", मोल "price") are
 // deliberately NOT in the map — restoring those would corrupt real Hindi.
 const ENGLISH_LOANWORDS = {
+  KRIKET: 'CRICKET', VIKET: 'WICKET', BAITSMAN: 'BATSMAN', BAITING: 'BATTING',
   JIM: 'GYM', TEEM: 'TEAM', SKOOL: 'SCHOOL', KOLEJ: 'COLLEGE', INGLISH: 'ENGLISH',
   FON: 'PHONE', FOTO: 'PHOTO', KAMPYOOTAR: 'COMPUTER', INTARANET: 'INTERNET',
   KAIMRA: 'CAMERA', KALEJ: 'COLLEGE', KAFEE: 'COFFEE', SABSAKRAIB: 'SUBSCRIBE', CHAINL: 'CHANNEL', FIS: 'OFFICE',
@@ -1793,7 +1794,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOn
       // Live and podcast word timing already comes from the transcript. Romanize
       // its words locally so a queued translation service cannot delay a clip.
       const source = rawWords.length ? rawWords : splitCaptionWords(cue.text || '', Number(cue.start), Number(cue.end));
-      timedWords = source.map(w => ({ ...w, text: cleanCaptionText(w.text).replace(/[\u0900-\u097F]+/g, token =>
+      timedWords = source.map(w => ({ ...w, text: cleanCaptionText(w.text).replace(/\bkriket\b/gi, 'cricket').replace(/[\u0900-\u097F]+/g, token =>
         token === 'सर' ? 'SIR' : normalizeHinglishSpellings(restoreEnglishLoanwords(devanagariToHinglish(token)))).toUpperCase() }));
     } else if (captionLang === 'hinglish' || /[\u0900-\u097F]/.test(cue.text || '')) {
       // Segment-level conversion: converting word-by-word loses context and
