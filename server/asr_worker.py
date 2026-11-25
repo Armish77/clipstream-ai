@@ -7,6 +7,11 @@ import tempfile
 
 if sys.platform == "win32":
     try:
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
+    except Exception:
+        pass
+    try:
         import site
         bin_dirs = []
         for sp in site.getsitepackages():
@@ -70,8 +75,111 @@ def align_after_pauses(segments, speech_starts):
             previous_end = end
 
 
+def transcribe_with_groq(video_path, caption_mode, groq_key):
+    """Cloud transcription via Groq's free Whisper API (no local GPU/RAM needed)."""
+    import mimetypes
+    import urllib.request
+    import uuid
+
+    with tempfile.TemporaryDirectory(prefix="clipstream-groq-") as tmp:
+        mp3_path = os.path.join(tmp, "audio.mp3")
+        extract = subprocess.run(
+            ["ffmpeg", "-y", "-i", video_path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", mp3_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        if extract.returncode:
+            raise RuntimeError("FFmpeg audio extraction failed: " + extract.stderr[-1200:])
+
+        with open(mp3_path, "rb") as f:
+            audio_bytes = f.read()
+
+        endpoint = "https://api.groq.com/openai/v1/audio/translations" if caption_mode == "english" else "https://api.groq.com/openai/v1/audio/transcriptions"
+        fields = [
+            ("model", "whisper-large-v3"),
+            ("response_format", "verbose_json"),
+            ("timestamp_granularities[]", "word"),
+            ("timestamp_granularities[]", "segment"),
+        ]
+        if caption_mode == "hinglish":
+            fields.append(("prompt", "Gaming livestream reaction and commentary in Hinglish and English: Let's go chat, bhai, kya scene hai, gameplay, reaction, mission, GTA, car."))
+        elif caption_mode == "english":
+            fields.append(("prompt", "Translate all speech into clean English. Streamer reaction, chat, and gaming moment."))
+        elif caption_mode not in ("hinglish", "english") and len(caption_mode) == 2:
+            fields.append(("language", caption_mode))
+
+        boundary = f"----ClipStreamBoundary{uuid.uuid4().hex}"
+        body = bytearray()
+        for name, val in fields:
+            body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n".encode("utf-8"))
+        ctype = mimetypes.guess_type(mp3_path)[0] or "audio/mpeg"
+        body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.mp3\"\r\nContent-Type: {ctype}\r\n\r\n".encode("utf-8"))
+        body.extend(audio_bytes)
+        body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+
+        req = urllib.request.Request(
+            endpoint,
+            data=bytes(body),
+            headers={
+                "Authorization": f"Bearer {groq_key}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "User-Agent": "ClipStreamAI/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+
+    raw_words = [
+        {"text": (w.get("word") or "").strip(), "start": round(float(w.get("start", 0)), 3), "end": round(float(w.get("end", 0)), 3)}
+        for w in (payload.get("words") or [])
+        if (w.get("word") or "").strip()
+    ]
+    segments = []
+    for seg in (payload.get("segments") or []):
+        s_start = round(float(seg.get("start", 0)), 3)
+        s_end = round(float(seg.get("end", 0)), 3)
+        text = (seg.get("text") or "").strip()
+        if not text:
+            continue
+        seg_words = [w for w in raw_words if ((w["start"] + w["end"]) / 2) >= s_start - 0.05 and ((w["start"] + w["end"]) / 2) <= s_end + 0.05]
+        segments.append({"start": s_start, "end": s_end, "text": text, "words": seg_words})
+    if not segments and raw_words:
+        segments.append({"start": raw_words[0]["start"], "end": raw_words[-1]["end"], "text": " ".join(w["text"] for w in raw_words), "words": raw_words})
+
+    offset = av_offset_seconds(video_path)
+    if abs(offset) > 0.05:
+        for segment in segments:
+            segment["start"] = round(segment["start"] + offset, 3)
+            segment["end"] = round(segment["end"] + offset, 3)
+            for word in segment.get("words", []):
+                word["start"] = round(word["start"] + offset, 3)
+                word["end"] = round(word["end"] + offset, 3)
+
+    return {"language": payload.get("language") or "en", "model": "groq/whisper-large-v3", "segments": segments}
+
+
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if groq_key and os.environ.get("CLIPSTREAM_ASR_BACKEND", "").lower() != "local":
+        try:
+            print(json.dumps(transcribe_with_groq(video_path, caption_mode, groq_key), ensure_ascii=True))
+            return
+        except Exception as groq_error:
+            print(f"Groq ASR failed, falling back to local Whisper: {groq_error}", file=sys.stderr)
+    # English loanwords this audience speaks constantly. Passing them as
+    # Whisper hotwords makes the model emit them in Latin script
+    # ("performance", "handling", "GT3 RS") instead of Devanagari phonetics
+    # ("परफॉर्मेंस", "हेंडलिंग") that later romanize to misspellings like
+    # "HENDLING" or "PERFOMANCE". It also anchors car/gaming vocabulary the
+    # streamer repeats every clip.
+    gaming_hotwords = (
+        "GTA, Vice City, GT3 RS, cops, police, mission, heist, lobby, online, "
+        "multiplayer, performance, speed, handling, graphics, settings, laptop, "
+        "PC, GPU, FPS, stream, chat, clip, video, channel, subscribe, car, bike, "
+        "garage, interior, exterior, engine, turbo, race, drift, cash, bank, "
+        "money, update, patch, gameplay"
+    )
     model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
     if sys.argv[3:4] == ["live-analysis"]:
         # Background peak detection competes with the final clip transcription.
@@ -127,7 +235,16 @@ def main():
                 "vad_filter": True,
                 "vad_parameters": dict(min_silence_duration_ms=400),
                 "language": active_language,
+                # Gaming audio repeats ("cops ki gun lootna padega" was emitted
+                # three times in a row on a 28s clip). Conditioning each decoding
+                # window on the previous transcript is what lets large-v3 lock
+                # into a repetition loop, so decode windows independently and
+                # apply a light penalty against repeated phrases.
+                "condition_on_previous_text": False,
+                "repetition_penalty": 1.1,
             }
+            if caption_mode in ("hinglish", "english"):
+                kwargs["hotwords"] = gaming_hotwords
             if prompt:
                 kwargs["initial_prompt"] = prompt
 

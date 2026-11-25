@@ -1,0 +1,11 @@
+node_modules
+downloads
+public/exports
+data/cookies.txt
+data/drive-tokens.json
+.git
+__pycache__
+*.mp4
+*.ts
+*.wav
+*.log
