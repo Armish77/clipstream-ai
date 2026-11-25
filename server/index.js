@@ -1638,14 +1638,26 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
   const run = async (args, timeout) => {
-    try { return await runOnce(['--ignore-config', '--no-plugin-dirs', '--js-runtimes', `node:${process.execPath}`, ...cookieArgs, ...args], timeout); }
-    catch (err) {
+    const baseFlags = ['--ignore-config', '--no-plugin-dirs', '--js-runtimes', `node:${process.execPath}`];
+    try {
+      return await runOnce([...baseFlags, ...cookieArgs, ...args], timeout);
+    } catch (err) {
+      if (/Requested format is not available|Only images are available/i.test(err.message)) {
+        const relaxedArgs = args.map((a, idx) => (idx > 0 && args[idx - 1] === '-f') ? 'bv*+ba/b/best' : a);
+        const attempts = [
+          [...baseFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs],
+          [...baseFlags, '--extractor-args', 'youtube:player_client=android_vr,ios', ...relaxedArgs],
+        ];
+        for (const attempt of attempts) {
+          try { return await runOnce(attempt, timeout); } catch { /* try next fallback */ }
+        }
+      }
       if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
         throw new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar or upload a video file.');
       throw err;
     }
   };
-  const formatArgs = ['--check-formats', '-f', 'bv*[height<=1080]+ba/b[height<=1080]/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
+  const formatArgs = ['-f', 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
   const cachedPath = path.join(DOWNLOADS_DIR, fallbackId + '.mp4');
   // Library sources are explicitly kept by video ID, outside the temporary download cache.
   const libraryPath = path.join(DATA_DIR, 'source-library', fallbackId + '.mp4');
