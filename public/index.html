@@ -129,12 +129,6 @@
           <span id="credits-balance-label">3 Credits</span>
         </button>
 
-        <input id="cookies-file-input" type="file" accept=".txt,text/plain" class="hidden" onchange="uploadCookiesFile(this)">
-        <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload Netscape cookies.txt for YouTube access" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10 transition">
-          <span id="cookies-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-          <span id="cookies-label">Cookies</span>
-        </button>
-
         <div class="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs">
           <span id="drive-dot" class="w-2 h-2 rounded-full bg-zinc-500"></span>
           <span id="drive-status" class="text-zinc-300 text-[11px]">Checking Drive…</span>
@@ -1334,7 +1328,7 @@ async function startClipping() {
   }
 }
 
-function requestEpisodeClips(file, url, settings) {
+async function requestEpisodeClips(file, url, settings) {
   if (file) {
     // HTTP headers only accept a limited character set. Keep uploads usable
     // when the local filename contains emoji or non-Latin characters.
@@ -1343,10 +1337,22 @@ function requestEpisodeClips(file, url, settings) {
       method: 'POST', headers: { 'x-file-name': name }, body: file
     });
   }
-  return fetch('/api/process-video', {
+  const initRes = await fetch('/api/process-video', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url, ...settings })
+    body: JSON.stringify({ url, ...settings, async: true })
   });
+  const initData = await initRes.json();
+  if (!initRes.ok || !initData.jobId) {
+    return { ok: initRes.ok, status: initRes.status, json: async () => initData };
+  }
+  for (let i = 0; i < 240; i++) {
+    await new Promise(r => setTimeout(r, 2500));
+    const pollRes = await fetch(`/api/jobs/${encodeURIComponent(initData.jobId)}`);
+    const job = await pollRes.json();
+    if (job.status === 'done') return { ok: true, status: 200, json: async () => job.result };
+    if (job.status === 'error') return { ok: false, status: 422, json: async () => ({ error: job.error || 'Processing failed.' }) };
+  }
+  return { ok: false, status: 504, json: async () => ({ error: 'Video processing timed out. Try a shorter video or upload the file directly.' }) };
 }
 
 // Podcast results and settings stay with their own page when switching tabs.
@@ -2645,10 +2651,8 @@ function setProgressText(title, desc) {
   document.getElementById('prog-desc').textContent = desc;
 }
 function renderSourceError(el, msg, mode) {
-  if (/challenge solving failed|NChallengeInput|deno\$stdin|Please report this issue on/i.test(msg)) {
-    el.innerHTML = `<span>YouTube blocked anonymous playback for this link.</span> <button type="button" onclick="triggerCookiesUpload()" class="ml-2 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold hover:bg-amber-500/30 transition">Upload cookies.txt</button>`;
-  } else if (/bot.wall|cookies\.txt|YouTube requires sign-in|sign in to confirm/i.test(msg)) {
-    el.innerHTML = `<span>YouTube requires sign-in for this source.</span> <button type="button" onclick="triggerCookiesUpload()" class="ml-2 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold hover:bg-amber-500/30 transition">Upload cookies.txt</button>`;
+  if (/challenge solving failed|NChallengeInput|deno\$stdin|Please report this issue on|bot.wall|cookies\.txt|YouTube requires sign-in|sign in to confirm/i.test(msg)) {
+    el.textContent = 'YouTube temporarily limited this link from cloud servers. Try another public link or upload the video file directly.';
   } else {
     el.textContent = msg;
   }

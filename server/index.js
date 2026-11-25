@@ -62,6 +62,7 @@ const billing = createBillingManager(DATA_DIR);
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const oauthStates = new Map();
+const processJobs = new Map();
 let driveFolderId = null;
 
 // Load private local settings without exposing them through the public static directory.
@@ -2865,7 +2866,14 @@ function spendCreditOr402(res, walletId, reason) {
     }
     return;
   }
-  // Process Video (VOD)
+  // Process Video (VOD) — supports async: true to avoid Render/Cloudflare proxy timeouts
+  if (url.pathname.startsWith('/api/jobs/') && req.method === 'GET') {
+    const jobId = url.pathname.slice('/api/jobs/'.length);
+    const job = processJobs.get(jobId);
+    if (!job) { sendJson(res, 404, { error: 'Job not found or expired.' }); return; }
+    sendJson(res, 200, job);
+    return;
+  }
   if (url.pathname === '/api/process-video' && req.method === 'POST') {
     let body = '';
     req.on('data', c => body += c);
@@ -2883,31 +2891,42 @@ function spendCreditOr402(res, walletId, reason) {
           return;
         }
 
-        const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang);
+        const runJob = async () => {
+          const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang);
+          if (videoInfo.downloadFailed || !videoInfo.videoUrl) {
+            throw new Error('Could not download video. Please check URL.');
+          }
+          const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
+          return {
+            success: true,
+            videoTitle: videoInfo.title,
+            videoUrl: videoInfo.videoUrl,
+            totalDuration: videoInfo.duration,
+            transcriptSource: videoInfo.transcriptSource,
+            selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
+            chatInfo: globalThis.lastChatInfo || null,
+            heatMap: globalThis.lastHeatMap || null,
+            driveSource: videoInfo.driveSource,
+            driveSourceError: videoInfo.driveSourceError,
+            clips
+          };
+        };
 
-        if (videoInfo.downloadFailed || !videoInfo.videoUrl) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Could not download video. Please check URL.' }));
+        if (payload.async) {
+          const jobId = `job_${randomBytes(6).toString('hex')}`;
+          const entry = { jobId, status: 'running', createdAt: Date.now() };
+          processJobs.set(jobId, entry);
+          setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
+          sendJson(res, 202, { jobId, status: 'running' });
+          runJob()
+            .then(result => { entry.status = 'done'; entry.result = result; })
+            .catch(err => { entry.status = 'error'; entry.error = err.message; });
           return;
         }
 
-        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
-
+        const result = await runJob();
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
-          success: true,
-          videoTitle: videoInfo.title,
-          videoUrl: videoInfo.videoUrl,
-          totalDuration: videoInfo.duration,
-          transcriptSource: videoInfo.transcriptSource,
-          selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
-          chatInfo: globalThis.lastChatInfo || null,
-          heatMap: globalThis.lastHeatMap || null,
-          transcriptSource: videoInfo.transcriptSource,
-          driveSource: videoInfo.driveSource,
-          driveSourceError: videoInfo.driveSourceError,
-          clips
-        }));
+        res.end(JSON.stringify(result));
       } catch (err) {
         const clientError = /public HTTPS|usable transcript|captions|duration/i.test(err.message);
         res.writeHead(clientError ? 422 : 500, { 'Content-Type': 'application/json' });
