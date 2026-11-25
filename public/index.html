@@ -122,8 +122,13 @@
         </button>
       </nav>
 
-      <!-- Drive Connection, Cookies & Status on Right -->
+      <!-- Drive Connection, Credits, Cookies & Status on Right -->
       <div class="flex items-center gap-2 shrink-0">
+        <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" title="View credits or buy Credit Packs" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500/20 to-violet-500/20 hover:brightness-110 text-amber-200 border border-amber-500/30 transition">
+          <span>⚡</span>
+          <span id="credits-balance-label">3 Credits</span>
+        </button>
+
         <input id="cookies-file-input" type="file" accept=".txt,text/plain" class="hidden" onchange="uploadCookiesFile(this)">
         <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload Netscape cookies.txt for YouTube access" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10 transition">
           <span id="cookies-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
@@ -2023,9 +2028,11 @@ async function exportClip(idx) {
       sticker: buildStickerPayload(idx),
       reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null,
       framingStyle: clip.framingStyle || 'face',
-      music: (clipExtras[idx] && clipExtras[idx].music) || null
+      music: (clipExtras[idx] && clipExtras[idx].music) || null,
+      walletId: getWalletId()
     });
     hideExportModal();
+    if (typeof data.credits === 'number') applyWalletUpdate({ walletId: getWalletId(), credits: data.credits, recoveryCode: data.recoveryCode });
 
     if (data.reactionApplied) {
       const s = document.getElementById('drive-status');
@@ -2048,6 +2055,10 @@ async function exportClip(idx) {
     }
   } catch (err) {
     hideExportModal();
+    if (/0 export credits|Buy a Credit Pack/i.test(err.message)) {
+      openCreditsModal();
+      return;
+    }
     alert('Export failed: ' + err.message);
   }
 }
@@ -4012,6 +4023,189 @@ async function renderMyClips() {
     </div>`).join('') : '<p class="text-xs text-zinc-500">No VOD highlights yet in this session. Clip a VOD first.</p>';
   window.lucide?.createIcons();
 }
+</script>
+
+<!-- Credit Packs & Razorpay Checkout Modal -->
+<div id="credits-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-[#15151D] border border-white/10 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[11px] font-bold mb-1">⚡ ViraCut Credit Packs</div>
+        <h3 class="text-xl font-extrabold text-white">Top Up Export Credits</h3>
+        <p class="text-xs text-zinc-400 mt-0.5">Pay-as-you-go via UPI, RuPay, Cards &amp; Netbanking. 1 Credit = 1 HD 9:16 Export.</p>
+      </div>
+      <button type="button" onclick="closeCreditsModal()" class="text-zinc-400 hover:text-white text-lg px-2 py-1">✕</button>
+    </div>
+
+    <div class="bg-black/40 border border-white/10 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div>
+        <div class="text-zinc-400 text-[11px]">Current Balance</div>
+        <div id="modal-wallet-balance" class="text-lg font-extrabold text-white">3 Credits</div>
+      </div>
+      <div class="flex-1 min-w-[200px]">
+        <div class="text-zinc-400 text-[11px] mb-1">Backup Recovery Key (keep safe to restore credits anytime)</div>
+        <div class="flex items-center gap-2">
+          <input id="wallet-recovery-input" type="text" readonly class="flex-1 bg-black/60 border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-300">
+          <button type="button" onclick="copyRecoveryKey()" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold text-[11px]">Copy</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="billing-gateway-note" class="hidden p-3 rounded-xl bg-amber-950/40 border border-amber-500/30 text-amber-200 text-xs"></div>
+
+    <div id="credit-packs-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+
+    <div class="pt-3 border-t border-white/10 flex flex-wrap items-center gap-2 text-xs">
+      <input id="restore-code-input" type="text" placeholder="Paste Backup Key (VC1.… ) to restore credits" class="flex-1 min-w-[220px] bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500">
+      <button type="button" onclick="restoreWalletCredits()" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold transition">Restore Credits</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let billingConfig = { enabled: false, enforced: false, packs: [] };
+function getWalletId() {
+  let id = localStorage.getItem('viracut_wallet_id');
+  if (!id) {
+    id = 'vc_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    localStorage.setItem('viracut_wallet_id', id);
+  }
+  return id;
+}
+function applyWalletUpdate(w) {
+  if (!w) return;
+  if (w.walletId) localStorage.setItem('viracut_wallet_id', w.walletId);
+  if (w.recoveryCode) localStorage.setItem('viracut_recovery_code', w.recoveryCode);
+  const label = document.getElementById('credits-balance-label');
+  const modalBal = document.getElementById('modal-wallet-balance');
+  const recInput = document.getElementById('wallet-recovery-input');
+  if (label && typeof w.credits === 'number') label.textContent = `${w.credits} Credit${w.credits === 1 ? '' : 's'}`;
+  if (modalBal && typeof w.credits === 'number') modalBal.textContent = `${w.credits} Credit${w.credits === 1 ? '' : 's'}`;
+  if (recInput && (w.recoveryCode || localStorage.getItem('viracut_recovery_code'))) {
+    recInput.value = w.recoveryCode || localStorage.getItem('viracut_recovery_code') || '';
+  }
+}
+async function refreshBilling() {
+  try {
+    const [cfgRes, walRes] = await Promise.all([
+      fetch('/api/billing/config'),
+      fetch(`/api/billing/wallet?id=${encodeURIComponent(getWalletId())}`)
+    ]);
+    billingConfig = await cfgRes.json();
+    const wallet = await walRes.json();
+    applyWalletUpdate(wallet);
+    renderCreditPacks();
+  } catch {}
+}
+function renderCreditPacks() {
+  const grid = document.getElementById('credit-packs-grid');
+  const note = document.getElementById('billing-gateway-note');
+  if (!grid) return;
+  if (note) {
+    if (!billingConfig.enabled) {
+      note.textContent = 'Razorpay keys (RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET) are not configured yet — exports remain unlocked until you add your Razorpay keys on Render.';
+      note.classList.remove('hidden');
+    } else {
+      note.classList.add('hidden');
+    }
+  }
+  grid.innerHTML = (billingConfig.packs || []).map(p => `
+    <div class="rounded-xl p-4 border ${p.badge === 'Most Popular' ? 'border-violet-500 bg-violet-950/20' : 'border-white/10 bg-black/40'} flex flex-col justify-between gap-3">
+      <div>
+        ${p.badge ? `<span class="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-violet-500/20 text-violet-300 mb-2">${escapeHtml(p.badge)}</span>` : ''}
+        <div class="text-sm font-bold text-white">${escapeHtml(p.name)}</div>
+        <div class="text-2xl font-extrabold text-white mt-1">₹${p.priceInr}</div>
+        <div class="text-xs text-zinc-400 mt-1">${escapeHtml(p.desc)}</div>
+      </div>
+      <button type="button" onclick="buyCreditPack('${escapeAttribute(p.id)}')" class="w-full py-2 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 hover:brightness-110 text-white text-xs font-bold transition">Buy ${p.credits} Credits</button>
+    </div>
+  `).join('');
+}
+function openCreditsModal() {
+  document.getElementById('credits-modal')?.classList.remove('hidden');
+  refreshBilling();
+}
+function closeCreditsModal() {
+  document.getElementById('credits-modal')?.classList.add('hidden');
+}
+function copyRecoveryKey() {
+  const val = document.getElementById('wallet-recovery-input')?.value;
+  if (val) navigator.clipboard?.writeText(val);
+}
+async function restoreWalletCredits() {
+  const code = document.getElementById('restore-code-input')?.value.trim();
+  if (!code) return;
+  try {
+    const res = await fetch('/api/billing/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recoveryCode: code })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not restore credits.');
+    applyWalletUpdate(data);
+    document.getElementById('restore-code-input').value = '';
+    alert(`Restored ${data.credits} credits!`);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+function loadRazorpayScript() {
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Could not load Razorpay Checkout script.'));
+    document.head.appendChild(s);
+  });
+}
+async function buyCreditPack(packId) {
+  try {
+    if (!billingConfig.enabled) {
+      alert('Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Render Environment Variables to enable live/test checkout.');
+      return;
+    }
+    await loadRazorpayScript();
+    const orderRes = await fetch('/api/billing/create-order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ packId, walletId: getWalletId() })
+    });
+    const order = await orderRes.json();
+    if (!orderRes.ok) throw new Error(order.error || 'Could not create Razorpay order.');
+    const rzp = new window.Razorpay({
+      key: order.keyId,
+      amount: order.amount,
+      currency: order.currency,
+      name: 'ViraCut Studio',
+      description: `${order.pack.name} (${order.pack.credits} Credits)`,
+      order_id: order.orderId,
+      theme: { color: '#7C3AED' },
+      handler: async (response) => {
+        const verRes = await fetch('/api/billing/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            walletId: getWalletId(),
+            packId,
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature
+          })
+        });
+        const verData = await verRes.json();
+        if (!verRes.ok) { alert('Verification failed: ' + (verData.error || 'Unknown error')); return; }
+        applyWalletUpdate(verData);
+        alert(`Payment verified! Your new balance is ${verData.credits} credits.`);
+      }
+    });
+    rzp.open();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+refreshBilling();
 </script>
 </body>
 </html>

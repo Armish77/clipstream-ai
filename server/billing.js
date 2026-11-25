@@ -1,0 +1,243 @@
+import fs from 'fs';
+import path from 'path';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+
+export const CREDIT_PACKS = [
+  { id: 'starter', name: 'Starter Pack', credits: 25, amountPaise: 9900, priceInr: 99, badge: null, desc: '25 HD vertical clip exports' },
+  { id: 'creator', name: 'Creator Pack', credits: 100, amountPaise: 29900, priceInr: 299, badge: 'Most Popular', desc: '100 HD exports · ₹2.99/clip' },
+  { id: 'pro', name: 'Studio Pro', credits: 300, amountPaise: 69900, priceInr: 699, badge: 'Best Value', desc: '300 HD exports · ₹2.33/clip' },
+];
+
+const FREE_STARTER_CREDITS = 3;
+
+export function createBillingManager(dataDir) {
+  const walletsFile = path.join(dataDir, 'wallets.json');
+  const secretSeedFile = path.join(dataDir, 'billing-secret.key');
+
+  function getSigningSecret() {
+    if (process.env.BILLING_SECRET) return process.env.BILLING_SECRET;
+    if (process.env.RAZORPAY_KEY_SECRET) return process.env.RAZORPAY_KEY_SECRET;
+    try {
+      if (fs.existsSync(secretSeedFile)) return fs.readFileSync(secretSeedFile, 'utf8').trim();
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      const generated = randomBytes(32).toString('hex');
+      fs.writeFileSync(secretSeedFile, generated, 'utf8');
+      return generated;
+    } catch {
+      return 'viracut-ephemeral-secret';
+    }
+  }
+
+  function loadStore() {
+    try {
+      if (fs.existsSync(walletsFile)) {
+        const parsed = JSON.parse(fs.readFileSync(walletsFile, 'utf8'));
+        if (parsed && typeof parsed === 'object') {
+          return {
+            wallets: parsed.wallets || {},
+            usedPayments: parsed.usedPayments || {},
+          };
+        }
+      }
+    } catch {}
+    return { wallets: {}, usedPayments: {} };
+  }
+
+  function saveStore(store) {
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    const tmp = `${walletsFile}.${randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmp, walletsFile);
+  }
+
+  function sanitizeWalletId(raw) {
+    const clean = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    return clean || `w_${randomBytes(8).toString('hex')}`;
+  }
+
+  function signRecoveryCode(walletId, credits, nonce) {
+    const payload = Buffer.from(JSON.stringify({ w: walletId, c: credits, n: nonce })).toString('base64url');
+    const sig = createHmac('sha256', getSigningSecret()).update(payload).digest('base64url').slice(0, 24);
+    return `VC1.${payload}.${sig}`;
+  }
+
+  function verifyRecoveryCode(code) {
+    const parts = String(code || '').trim().split('.');
+    if (parts.length !== 3 || parts[0] !== 'VC1') throw new Error('Invalid recovery code format.');
+    const [, payload, sig] = parts;
+    const expected = createHmac('sha256', getSigningSecret()).update(payload).digest('base64url').slice(0, 24);
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error('Recovery code signature is invalid.');
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!data?.w || !Number.isFinite(Number(data.c)) || Number(data.c) < 0) throw new Error('Corrupted recovery code.');
+    return { walletId: sanitizeWalletId(data.w), credits: Math.floor(Number(data.c)), nonce: String(data.n || '') };
+  }
+
+  function getOrCreateWallet(rawId) {
+    const walletId = sanitizeWalletId(rawId);
+    const store = loadStore();
+    if (!store.wallets[walletId]) {
+      store.wallets[walletId] = {
+        credits: FREE_STARTER_CREDITS,
+        nonce: randomBytes(4).toString('hex'),
+        updatedAt: new Date().toISOString(),
+        history: [{ type: 'bonus', credits: FREE_STARTER_CREDITS, note: 'Free starter credits', at: new Date().toISOString() }],
+      };
+      saveStore(store);
+    }
+    const w = store.wallets[walletId];
+    return {
+      walletId,
+      credits: w.credits,
+      history: (w.history || []).slice(0, 10),
+      recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
+    };
+  }
+
+  function restoreWallet(code) {
+    const parsed = verifyRecoveryCode(code);
+    const store = loadStore();
+    const existing = store.wallets[parsed.walletId];
+    if (existing && existing.nonce === parsed.nonce) {
+      return {
+        walletId: parsed.walletId,
+        credits: existing.credits,
+        history: (existing.history || []).slice(0, 10),
+        recoveryCode: signRecoveryCode(parsed.walletId, existing.credits, existing.nonce),
+      };
+    }
+    const newNonce = randomBytes(4).toString('hex');
+    store.wallets[parsed.walletId] = {
+      credits: parsed.credits,
+      nonce: newNonce,
+      updatedAt: new Date().toISOString(),
+      history: [{ type: 'restore', credits: parsed.credits, note: 'Restored via backup key', at: new Date().toISOString() }],
+    };
+    saveStore(store);
+    return {
+      walletId: parsed.walletId,
+      credits: parsed.credits,
+      history: store.wallets[parsed.walletId].history,
+      recoveryCode: signRecoveryCode(parsed.walletId, parsed.credits, newNonce),
+    };
+  }
+
+  function isGatewayConfigured() {
+    return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
+  }
+
+  function isEnforced() {
+    if (process.env.CREDIT_ENFORCEMENT === '0') return false;
+    if (process.env.CREDIT_ENFORCEMENT === '1') return true;
+    return isGatewayConfigured();
+  }
+
+  async function createOrder(packId, rawWalletId) {
+    if (!isGatewayConfigured()) {
+      throw new Error('Razorpay keys (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET) are not configured on the server yet.');
+    }
+    const pack = CREDIT_PACKS.find(p => p.id === packId);
+    if (!pack) throw new Error('Invalid credit pack selected.');
+    const wallet = getOrCreateWallet(rawWalletId);
+    const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+    const res = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: pack.amountPaise,
+        currency: 'INR',
+        receipt: `vc_${wallet.walletId.slice(0, 12)}_${Date.now()}`,
+        notes: { walletId: wallet.walletId, packId: pack.id, credits: String(pack.credits) },
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error?.description || 'Failed to create Razorpay order.');
+    return {
+      orderId: data.id,
+      amount: data.amount,
+      currency: data.currency || 'INR',
+      keyId: process.env.RAZORPAY_KEY_ID,
+      pack,
+      walletId: wallet.walletId,
+    };
+  }
+
+  function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
+    if (!isGatewayConfigured()) throw new Error('Razorpay keys are not configured.');
+    const pack = CREDIT_PACKS.find(p => p.id === packId);
+    if (!pack) throw new Error('Invalid credit pack.');
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      throw new Error('Missing Razorpay payment confirmation fields.');
+    }
+    const expected = createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+    const sigBuf = Buffer.from(String(razorpay_signature));
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+      throw new Error('Payment signature verification failed.');
+    }
+
+    const walletId = sanitizeWalletId(rawWalletId);
+    const store = loadStore();
+    if (store.usedPayments[razorpay_payment_id]) {
+      return getOrCreateWallet(walletId);
+    }
+    if (!store.wallets[walletId]) {
+      store.wallets[walletId] = { credits: FREE_STARTER_CREDITS, nonce: randomBytes(4).toString('hex'), history: [] };
+    }
+    const w = store.wallets[walletId];
+    w.credits += pack.credits;
+    w.nonce = randomBytes(4).toString('hex');
+    w.updatedAt = new Date().toISOString();
+    w.history = [
+      { type: 'purchase', credits: pack.credits, amountInr: pack.priceInr, paymentId: razorpay_payment_id, note: pack.name, at: new Date().toISOString() },
+      ...(w.history || []).slice(0, 19),
+    ];
+    store.usedPayments[razorpay_payment_id] = { walletId, packId: pack.id, at: new Date().toISOString() };
+    saveStore(store);
+
+    return {
+      walletId,
+      credits: w.credits,
+      history: w.history.slice(0, 10),
+      recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
+    };
+  }
+
+  function consumeCredit(rawWalletId, reason = 'Clip export') {
+    if (!isEnforced()) return { allowed: true, credits: null, enforced: false };
+    const wallet = getOrCreateWallet(rawWalletId);
+    const store = loadStore();
+    const w = store.wallets[wallet.walletId];
+    if (!w || w.credits < 1) {
+      return { allowed: false, credits: 0, enforced: true };
+    }
+    w.credits -= 1;
+    w.nonce = randomBytes(4).toString('hex');
+    w.updatedAt = new Date().toISOString();
+    w.history = [{ type: 'spend', credits: -1, note: reason, at: new Date().toISOString() }, ...(w.history || []).slice(0, 19)];
+    saveStore(store);
+    return {
+      allowed: true,
+      credits: w.credits,
+      enforced: true,
+      recoveryCode: signRecoveryCode(wallet.walletId, w.credits, w.nonce),
+    };
+  }
+
+  return {
+    packs: CREDIT_PACKS,
+    isGatewayConfigured,
+    isEnforced,
+    getOrCreateWallet,
+    restoreWallet,
+    createOrder,
+    verifyAndCredit,
+    consumeCredit,
+  };
+}

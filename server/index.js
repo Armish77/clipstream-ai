@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
+import { createBillingManager } from './billing.js';
 
 // Lower background process priority so CPU fan stays quiet
 try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
@@ -47,6 +48,7 @@ const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const DOWNLOADS_DIR = path.join(PUBLIC_DIR, 'downloads');
 const EXPORTS_DIR = path.join(PUBLIC_DIR, 'exports');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
+const billing = createBillingManager(DATA_DIR);
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const oauthStates = new Map();
@@ -2295,6 +2297,46 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // ── Razorpay Credit Packs Billing ─────────────────────────────────────────
+  if (url.pathname === '/api/billing/config' && req.method === 'GET') {
+    sendJson(res, 200, {
+      enabled: billing.isGatewayConfigured(),
+      enforced: billing.isEnforced(),
+      keyId: process.env.RAZORPAY_KEY_ID || null,
+      packs: billing.packs,
+    });
+    return;
+  }
+  if (url.pathname === '/api/billing/wallet' && req.method === 'GET') {
+    try {
+      sendJson(res, 200, { success: true, ...billing.getOrCreateWallet(url.searchParams.get('id')) });
+    } catch (err) {
+      sendJson(res, 400, { error: err.message });
+    }
+    return;
+  }
+  if (url.pathname === '/api/billing/restore' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      try { sendJson(res, 200, { success: true, ...billing.restoreWallet(payload.recoveryCode) }); }
+      catch (err) { sendJson(res, 400, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/billing/create-order' && req.method === 'POST') {
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, ...(await billing.createOrder(payload.packId, payload.walletId)) }); }
+      catch (err) { sendJson(res, 400, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/billing/verify' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      try { sendJson(res, 200, { success: true, ...billing.verifyAndCredit(payload) }); }
+      catch (err) { sendJson(res, 400, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
   // Google Drive uses the user's Google One/Drive quota via a narrow OAuth scope.
   if (url.pathname === '/api/drive/status' && req.method === 'GET') {
     let youtube = false;
@@ -2905,6 +2947,13 @@ const server = http.createServer((req, res) => {
           return;
         }
 
+        const creditCheck = billing.consumeCredit(p.walletId, 'VOD clip export');
+        if (!creditCheck.allowed) {
+          res.writeHead(402, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));
+          return;
+        }
+
         const exportId = Date.now();
         const filename = `viral-clip-${exportId}.mp4`;
         const outputPath = path.join(EXPORTS_DIR, filename);
@@ -3050,7 +3099,7 @@ const server = http.createServer((req, res) => {
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); } catch (e) { driveError = e.message; console.warn('Drive clip sync:', e.message); }
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, reactionApplied, musicApplied }));
+          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }));
         });
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
