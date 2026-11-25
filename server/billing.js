@@ -8,7 +8,7 @@ export const CREDIT_PACKS = [
   { id: 'pro', name: 'Studio Pro', credits: 300, amountPaise: 69900, priceInr: 699, badge: 'Best Value', desc: '300 HD exports · ₹2.33/clip' },
 ];
 
-const FREE_STARTER_CREDITS = 3;
+const FREE_STARTER_CREDITS = Math.max(1, Number(process.env.FREE_STARTER_CREDITS) || 15);
 
 export function createBillingManager(dataDir) {
   const walletsFile = path.join(dataDir, 'wallets.json');
