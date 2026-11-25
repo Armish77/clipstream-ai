@@ -1630,6 +1630,48 @@ async function transcribeCachedSource(file, language) {
   return job;
 }
 
+async function fetchYouTubeViaPiped(videoId, outputPath) {
+  const instances = [
+    'https://api.piped.private.coffee',
+    'https://pipedapi.kavin.rocks',
+    'https://pipedapi.adminforge.de',
+  ];
+  for (const base of instances) {
+    try {
+      const res = await fetch(`${base}/streams/${videoId}`, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const videoStreams = (data.videoStreams || []).filter(v => v.url);
+      const audioStreams = (data.audioStreams || []).filter(a => a.url);
+      const combinedMp4 = videoStreams
+        .filter(v => !v.videoOnly && String(v.format || '').includes('MPEG'))
+        .sort((a, b) => (parseInt(b.quality, 10) || 0) - (parseInt(a.quality, 10) || 0))[0];
+      const videoOnly = videoStreams
+        .filter(v => v.videoOnly && (parseInt(v.quality, 10) || 0) <= 1080)
+        .sort((a, b) => (parseInt(b.quality, 10) || 0) - (parseInt(a.quality, 10) || 0))[0];
+      const bestAudio = audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+
+      const pending = `${outputPath}.${randomBytes(6).toString('hex')}.tmp.mp4`;
+      let ffArgs = null;
+      if (combinedMp4) {
+        ffArgs = ['-y', '-i', combinedMp4.url, '-c', 'copy', '-movflags', '+faststart', pending];
+      } else if (data.hls) {
+        ffArgs = ['-y', '-i', data.hls, '-c', 'copy', '-movflags', '+faststart', pending];
+      } else if (videoOnly && bestAudio) {
+        ffArgs = ['-y', '-i', videoOnly.url, '-i', bestAudio.url, '-c', 'copy', '-movflags', '+faststart', pending];
+      }
+      if (!ffArgs) continue;
+      await new Promise((resolve, reject) => execFile('ffmpeg', ffArgs, { timeout: 600000, windowsHide: true }, err => err ? reject(err) : resolve()));
+      if (fs.existsSync(pending) && fs.statSync(pending).size >= 50000) {
+        fs.renameSync(pending, outputPath);
+        return { title: data.title || 'YouTube Video', duration: Number(data.duration) || 0 };
+      }
+      fs.rmSync(pending, { force: true });
+    } catch { /* try next Piped instance */ }
+  }
+  return null;
+}
+
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
   const host = parsed.hostname.toLowerCase();
@@ -1681,8 +1723,28 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       fs.rmSync(staging, { force: true });
     }
   }
+  const isYouTube = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
   const cachedDuration = fs.existsSync(cachedPath) ? await probeDurationSeconds(cachedPath).catch(() => 0) : 0;
-  const info = cachedDuration ? [fallbackId, fallbackId, cachedDuration].join('\n') : await run([...formatArgs, '--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
+  let pipedMeta = null;
+  let info = '';
+  if (cachedDuration) {
+    info = [fallbackId, fallbackId, cachedDuration].join('\n');
+  } else {
+    try {
+      info = await run([...formatArgs, '--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
+    } catch (ytErr) {
+      if (isYouTube && fallbackId) {
+        pipedMeta = await fetchYouTubeViaPiped(fallbackId, cachedPath);
+        if (pipedMeta) {
+          info = [fallbackId, pipedMeta.title, pipedMeta.duration || (await probeDurationSeconds(cachedPath).catch(() => 0))].join('\n');
+        } else {
+          throw ytErr;
+        }
+      } else {
+        throw ytErr;
+      }
+    }
+  }
   const lines = info.split(/\r?\n/);
   const actualId = (lines[0] || fallbackId).replace(/[^\w-]/g, '').slice(0, 120) || fallbackId;
   const title = lines[1] || 'Video';
@@ -1690,7 +1752,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const finalVideo = path.join(DOWNLOADS_DIR, `${actualId}.mp4`);
   const subtitlePrefix = path.join(DOWNLOADS_DIR, actualId);
   try {
-    if (!cachedDuration) await run(['--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-warnings', '-o', `${subtitlePrefix}.%(ext)s`, inputUrl], 120000);
+    if (!cachedDuration && !pipedMeta) await run(['--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-warnings', '-o', `${subtitlePrefix}.%(ext)s`, inputUrl], 120000);
   } catch (err) { console.warn('No downloadable captions:', err.message); }
   let rawCues = [];
   const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt'));
@@ -1727,8 +1789,9 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       await run([...formatArgs, '--no-progress', '--socket-timeout', '30', '--retries', '3', '--merge-output-format', 'mp4', '--no-playlist', '-o', pending, inputUrl], 3600000);
       fs.renameSync(pending, finalVideo);
     } catch (err) {
-      if (!cached) throw err;
-      console.warn('Higher-resolution download unavailable; using the cached source.');
+      const pipedOk = (!cached && isYouTube && actualId) ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
+      if (!cached && !pipedOk) throw err;
+      if (cached && !pipedOk) console.warn('Higher-resolution download unavailable; using the cached source.');
     } finally {
       fs.rmSync(pending, { force: true });
     }
