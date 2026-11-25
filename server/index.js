@@ -1684,7 +1684,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   if (!cached || upgrade) {
     const pending = path.join(DOWNLOADS_DIR, `source-${randomBytes(8).toString('hex')}.mp4`);
     try {
-      await run([...formatArgs, '--merge-output-format', 'mp4', '--no-playlist', '-o', pending, inputUrl], 600000);
+      await run([...formatArgs, '--no-progress', '--socket-timeout', '30', '--retries', '3', '--merge-output-format', 'mp4', '--no-playlist', '-o', pending, inputUrl], 3600000);
       fs.renameSync(pending, finalVideo);
     } catch (err) {
       if (!cached) throw err;
