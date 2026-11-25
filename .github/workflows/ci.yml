@@ -1,0 +1,36 @@
+name: CI checks
+
+# Runs a fast syntax check on every push to main and every pull request.
+# When this fails, WarpFix can detect the failure and open a fix PR.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  syntax-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Syntax-check the server JavaScript
+        run: |
+          for f in server/index.js server/live.js server/chatspikes.js server/mcp.js server/peakcut-live-brain.js; do
+            echo "Checking $f"
+            node --check "$f"
+          done
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Syntax-check the Python workers
+        run: python -m py_compile server/asr_worker.py server/face_worker.py

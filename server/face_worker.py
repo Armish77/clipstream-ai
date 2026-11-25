@@ -66,7 +66,7 @@ def webcam_panel(frames, width, height):
             # Validate the whole face plus headroom, not just a point on
             # the cheek. Interior edges (glasses, shelf, chair) can be
             # sharper than the true inset border in dark gameplay.
-            contained = [[(max(0, fy - 0.45 * fh), min(h, fy + 1.12 * fh))
+            contained = [[(max(0, fy - 0.45 * fh), min(h, fy + 0.90 * fh))
                           for fx, fy, fw, fh in detected
                           if x <= max(0, fx - 0.15 * fw) and x + bw >= min(w, fx + 1.15 * fw)
                           and bw >= 2.6 * fw] for detected in faces]
