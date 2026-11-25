@@ -6,6 +6,13 @@ import sys
 import cv2
 import numpy as np
 
+if sys.platform == "win32":
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
+    except Exception:
+        pass
+
 
 def read_frames_ffmpeg(video_path, start_s, duration, step=2.0, limit=5):
     """Fallback frame reader using ffmpeg pipe when cv2.VideoCapture cannot open container."""

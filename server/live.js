@@ -47,6 +47,7 @@ import path from 'path';
 import tls from 'tls';
 import { fileURLToPath } from 'url';
 import { execFile, execSync, spawn } from 'child_process';
+import os from 'os';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -951,6 +952,7 @@ export function createLiveManager(deps) {
     if (s.hasAudioPipe !== false) args.push('-vn', '-ac', '1', '-ar', String(AUDIO_SR), '-f', 's16le', 'pipe:1');
     else s.audioDead = true;
     const proc = spawn('ffmpeg', args, { windowsHide: true });
+    try { if (proc && proc.pid) os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
     s.proc = proc;
     proc.stdout.on('data', d => feedAudio(s, d));
     proc.stdout.on('end', () => { if (s.status === 'recording') s.audioDead = true; });
