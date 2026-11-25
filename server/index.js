@@ -790,13 +790,15 @@ async function aiToHinglish(text) {
     }
   }
 
-  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.OPENAI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY;
+  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.OPENAI_API_KEY || groqKey;
   if (!apiKey) return null;
   const prompt = `Convert this Hindi (Devanagari) transcript line into Roman Hinglish — Hindi written in English letters, exactly the way Indian creators write video captions (examples: तैयार हो जाओ → taiyaar ho jao; लड़का बहुत खुश है → ladka bahut khush hai; सब हंस रहे हैं → sab hans rahe hain). Keep any English words exactly as they are. Keep the same words in the same order — do not add, remove or translate words. Reply with ONLY the converted line, no quotes, no explanation.\n\n${text}`;
   try {
     let responseText;
-    const model = process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini';
-    const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
+    const useGroq = Boolean(!process.env.CLIPSTREAM_AI_KEY && !process.env.OPENAI_API_KEY && groqKey);
+    const model = process.env.CLIPSTREAM_AI_MODEL || (useGroq ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini');
+    const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || (useGroq ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions');
     const response = await fetch(endpoint, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, temperature: 0, messages: [{ role: 'user', content: prompt }] }),
@@ -1486,16 +1488,20 @@ async function makeClipThumbnail(videoPath, framing, seekTime, titleText, outPat
 async function analyzeWithAI(duration, cues, localPath) {
   const astraKey = process.env.ASTRA_API_KEY;
   const geminiKey = (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.startsWith('AIza')) ? process.env.GEMINI_API_KEY : null;
-  const apiKey = astraKey || process.env.CLIPSTREAM_AI_KEY || geminiKey || process.env.OPENAI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY;
+  const apiKey = astraKey || process.env.CLIPSTREAM_AI_KEY || geminiKey || groqKey || process.env.OPENAI_API_KEY;
   if (!apiKey || !cues.length) {
     globalThis.lastClipSelectionEngine = 'local transcript scorer';
     return rerankLocalMoments(duration, cues, localPath);
   }
+  const useGroq = Boolean(!astraKey && !process.env.CLIPSTREAM_AI_KEY && !geminiKey && groqKey);
   const activeSelectionEngine = astraKey
     ? `Astra Cloud AI (${process.env.ASTRA_MODEL || 'gpt-6.1-sol'})`
     : geminiKey
       ? `Gemini ${process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash'}`
-      : `OpenAI-compatible ${process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini'}`;
+      : useGroq
+        ? `Groq ${process.env.CLIPSTREAM_AI_MODEL || 'llama-3.3-70b-versatile'}`
+        : `OpenAI-compatible ${process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini'}`;
   globalThis.lastClipSelectionEngine = activeSelectionEngine;
   const transcript = cues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n');
   const chunks = [];
@@ -1548,8 +1554,8 @@ ${chunks[i]}`;
       if (!response.ok) throw new Error(`Gemini request failed (${response.status})`);
       responseText = (await response.json()).candidates?.[0]?.content?.parts?.[0]?.text;
     } else {
-      const model = process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini';
-      const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
+      const model = process.env.CLIPSTREAM_AI_MODEL || (useGroq ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini');
+      const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || (useGroq ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions');
       const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ model, temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'user', content: prompt }] }) });
       if (!response.ok) throw new Error(`AI request failed (${response.status})`);
@@ -1626,12 +1632,14 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const fallbackId = ((host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) && extractYouTubeId(inputUrl)) || `vid_${createHash('md5').update(inputUrl).digest('hex').slice(0, 8)}`;
   const defaultVenvPython = 'C:\\clipper\\.venv\\Scripts\\python.exe';
   const pythonExecutable = fs.existsSync(defaultVenvPython) ? defaultVenvPython : (process.env.CLIPSTREAM_PYTHON || 'python');
+  const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
+  const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
   const run = async (args, timeout) => {
-    try { return await runOnce(['--ignore-config', '--no-plugin-dirs', ...args], timeout); }
+    try { return await runOnce(['--ignore-config', '--no-plugin-dirs', '--js-runtimes', `node:${process.execPath}`, ...cookieArgs, ...args], timeout); }
     catch (err) {
       if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
-        throw new Error('YouTube requires sign-in for this download. Choose the video file or paste a direct media link.');
+        throw new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar or upload a video file.');
       throw err;
     }
   };
@@ -1711,13 +1719,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       console.log(`Transcoding ${actualId}.mp4 from ${vcodec} to H.264 for instant browser preview playback...`);
       const tempH264 = path.join(DOWNLOADS_DIR, `${actualId}-h264-${randomBytes(6).toString('hex')}.mp4`);
       await new Promise((res, rej) => {
-        execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-rc', 'vbr', '-cq', '17', '-b:v', '0', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e) => {
-          if (e) {
-            execFile('ffmpeg', ['-y', '-i', finalVideo, '-c:v', 'libx264', '-preset', 'fast', '-crf', '17', '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e2) => e2 ? rej(e2) : res());
-          } else {
-            res();
-          }
-        });
+        execFile('ffmpeg', ['-y', '-i', finalVideo, ...getH264EncoderArgs('8000k'), '-c:a', 'aac', '-b:a', '192k', tempH264], { timeout: 300000, windowsHide: true }, (e) => e ? rej(e) : res());
       });
       if (fs.existsSync(tempH264) && fs.statSync(tempH264).size > 100000) {
         fs.renameSync(tempH264, finalVideo);
@@ -2234,6 +2236,64 @@ function readJsonBody(req) {
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if ((url.pathname === '/healthz' || url.pathname === '/api/health') && req.method === 'GET') {
+    const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
+    const hasCookies = fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20;
+    const groqActive = Boolean(process.env.GROQ_API_KEY);
+    sendJson(res, 200, {
+      ok: true,
+      brand: 'ViraCut',
+      cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
+      asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
+      ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
+      driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
+      cookiesConfigured: hasCookies,
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/cookies') {
+    const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
+    if (req.method === 'GET') {
+      const configured = fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20;
+      const st = configured ? fs.statSync(cookiesPath) : null;
+      sendJson(res, 200, { configured, sizeBytes: st ? st.size : 0, updatedAt: st ? st.mtime.toISOString() : null });
+      return;
+    }
+    if (req.method === 'DELETE') {
+      fs.rmSync(cookiesPath, { force: true });
+      sendJson(res, 200, { ok: true, configured: false });
+      return;
+    }
+    if (req.method === 'POST') {
+      let body = '';
+      let tooBig = false;
+      req.on('data', c => {
+        body += c;
+        if (body.length > 2 * 1024 * 1024) { tooBig = true; req.destroy(); }
+      });
+      req.on('end', () => {
+        if (tooBig) { sendJson(res, 413, { error: 'Cookies file is too large (max 2 MB).' }); return; }
+        try {
+          let content = body;
+          if (body.trim().startsWith('{')) content = String(JSON.parse(body).content || '');
+          const lines = content.split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#'));
+          if (!lines.length || !lines.some(l => l.includes('\t'))) {
+            throw new Error('Invalid cookies.txt format. Export Netscape cookies.txt from your browser while logged into YouTube.');
+          }
+          if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+          fs.writeFileSync(cookiesPath, content, 'utf8');
+          sendJson(res, 200, { ok: true, configured: true, lines: lines.length });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+      });
+      return;
+    }
+    sendJson(res, 405, { error: 'Use GET, POST, or DELETE for /api/cookies.' });
+    return;
+  }
 
   // Google Drive uses the user's Google One/Drive quota via a narrow OAuth scope.
   if (url.pathname === '/api/drive/status' && req.method === 'GET') {

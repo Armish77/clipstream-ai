@@ -89,9 +89,11 @@ export function parsePeakCutMoments(raw) {
 }
 
 export async function askPeakCutJudge(prompt, purpose = 'judge') {
-  const apiKey = process.env.CLIPSTREAM_AI_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
+  const geminiKey = (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.startsWith('AIza')) ? process.env.GEMINI_API_KEY : null;
+  const groqKey = process.env.GROQ_API_KEY;
+  const apiKey = process.env.CLIPSTREAM_AI_KEY || geminiKey || groqKey || process.env.OPENAI_API_KEY;
   if (!apiKey || !prompt) return null;
-  if (process.env.GEMINI_API_KEY) {
+  if (geminiKey && apiKey === geminiKey) {
     const model = process.env.CLIPSTREAM_AI_MODEL || 'gemini-2.5-flash';
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -100,8 +102,9 @@ export async function askPeakCutJudge(prompt, purpose = 'judge') {
     if (!response.ok) throw new Error(`PeakCut ${purpose} request failed (${response.status})`);
     return (await response.json()).candidates?.[0]?.content?.parts?.[0]?.text || '[]';
   }
-  const model = process.env.CLIPSTREAM_AI_MODEL || 'gpt-4o-mini';
-  const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
+  const useGroq = Boolean(groqKey && apiKey === groqKey);
+  const model = process.env.CLIPSTREAM_AI_MODEL || (useGroq ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini');
+  const endpoint = process.env.CLIPSTREAM_AI_BASE_URL || (useGroq ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions');
   const response = await fetch(endpoint, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model, temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'user', content: `${prompt}\n\nReturn a JSON object with a "moments" array.` }] })

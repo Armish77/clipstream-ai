@@ -96,6 +96,9 @@ function getH264EncoderArgs(bitrate = '12000k') {
   if (canUseNvenc()) {
     return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-b:v', bitrate, '-maxrate', '16000k', '-bufsize', '24000k', '-pix_fmt', 'yuv420p'];
   }
+  if (process.env.RENDER || process.env.LOW_MEMORY === '1') {
+    return ['-c:v', 'libx264', '-crf', '21', '-preset', 'veryfast', '-threads', '2', '-x264-params', 'rc-lookahead=10:bframes=0', '-pix_fmt', 'yuv420p'];
+  }
   return ['-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-threads', '4', '-pix_fmt', 'yuv420p'];
 }
 async function pythonBin() {
@@ -118,11 +121,13 @@ async function pythonBin() {
 
 async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
+  const cookiesPath = path.join(PROJECT_DATA_DIR, 'cookies.txt');
+  const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   try {
-    return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
+    return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...cookieArgs, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   } catch (err) {
     if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
-      throw new Error('YouTube requires sign-in for this stream. Use the broadcaster’s Twitch or Kick stream, or clip a recording in the VOD section.');
+      throw new Error('YouTube requires sign-in for this stream. Upload fresh cookies.txt, use Twitch or Kick, or clip a recording in the VOD section.');
     throw err;
   }
 }

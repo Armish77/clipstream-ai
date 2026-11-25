@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ClipStream AI — Video Clipper</title>
+  <title>ViraCut — AI Video Clipper &amp; Live Studio</title>
+  <meta name="description" content="Turn YouTube, Twitch, and Kick streams into 9:16 viral vertical shorts with dynamic Roman Hinglish &amp; English karaoke captions.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%237C3AED'/%3E%3Cstop offset='100%25' stop-color='%23F59E0B'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M22 20l20 12-20 12V20z' fill='white'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
@@ -88,7 +90,7 @@
         </div>
         <div>
           <div class="text-base font-extrabold tracking-tight leading-tight text-white flex items-center gap-1.5">
-            <span>ClipStream AI</span>
+            <span>ViraCut</span>
             <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">Studio</span>
           </div>
           <p class="text-[11px] text-zinc-400 leading-tight hidden sm:block">AI Video Clipper &amp; Live Stream Engine</p>
@@ -120,12 +122,17 @@
         </button>
       </nav>
 
-      <!-- Drive Connection & Status on Right -->
+      <!-- Drive Connection, Cookies & Status on Right -->
       <div class="flex items-center gap-2 shrink-0">
+        <input id="cookies-file-input" type="file" accept=".txt,text/plain" class="hidden" onchange="uploadCookiesFile(this)">
+        <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload Netscape cookies.txt for YouTube access" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10 transition">
+          <span id="cookies-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          <span id="cookies-label">Cookies</span>
+        </button>
 
         <div class="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs">
-          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span id="drive-status" class="text-zinc-300 text-[11px]">Drive Connected</span>
+          <span id="drive-dot" class="w-2 h-2 rounded-full bg-zinc-500"></span>
+          <span id="drive-status" class="text-zinc-300 text-[11px]">Checking Drive…</span>
         </div>
         <a href="/api/drive/connect" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 transition">
           <i data-lucide="cloud" class="w-3.5 h-3.5 text-blue-400"></i>
@@ -182,7 +189,7 @@
           <span id="vod-file-label">Upload Video File (MP4, MOV, WebM)</span>
         </label>
         <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
-        <span class="text-zinc-500 text-[11px] hidden md:inline">Whisper runs locally</span>
+        <span id="engine-status-pill" class="text-zinc-400 text-[11px] hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/5">AI Engine ready</span>
       </div>
 
       <!-- Quick settings selector pills -->
@@ -2088,14 +2095,65 @@ function renderCaptionCue(cue) {
 
 async function refreshDriveStatus() {
   const label = document.getElementById('drive-status');
+  const dot = document.getElementById('drive-dot');
   if (!label) return;
   try {
     const response = await fetch('/api/drive/status');
     const data = await response.json();
-    label.textContent = data.connected ? 'Google Drive connected · clips sync to your Drive' : 'Google Drive is not connected';
-  } catch { label.textContent = 'Google Drive status unavailable'; }
+    label.textContent = data.connected ? 'Drive Connected' : 'Drive Not Connected';
+    if (dot) dot.className = `w-2 h-2 rounded-full ${data.connected ? 'bg-emerald-500' : 'bg-amber-400'}`;
+  } catch {
+    label.textContent = 'Drive Offline';
+    if (dot) dot.className = 'w-2 h-2 rounded-full bg-zinc-500';
+  }
+}
+function applyCookiesStatus(configured) {
+  const dot = document.getElementById('cookies-dot');
+  const label = document.getElementById('cookies-label');
+  const btn = document.getElementById('cookies-btn');
+  if (dot) dot.className = `w-1.5 h-1.5 rounded-full ${configured ? 'bg-emerald-400' : 'bg-amber-400'}`;
+  if (label) label.textContent = configured ? 'Cookies ✓' : 'Cookies';
+  if (btn) btn.title = configured ? 'YouTube cookies active (click to update)' : 'Upload Netscape cookies.txt for YouTube access';
+}
+function triggerCookiesUpload() {
+  document.getElementById('cookies-file-input')?.click();
+}
+async function uploadCookiesFile(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  try {
+    const content = await file.text();
+    const res = await fetch('/api/cookies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not save cookies.txt');
+    applyCookiesStatus(true);
+    const errCard = document.getElementById('error-card');
+    if (errCard && !errCard.classList.contains('hidden')) {
+      errCard.innerHTML = `<span class="text-emerald-300 font-semibold">✓ cookies.txt saved (${escapeHtml(data.lines)} cookies). Try your YouTube link again!</span>`;
+    }
+  } catch (err) {
+    alert('Cookies upload failed: ' + err.message);
+  } finally {
+    input.value = '';
+  }
+}
+async function refreshSystemHealth() {
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    applyCookiesStatus(Boolean(data.cookiesConfigured));
+    const pill = document.getElementById('engine-status-pill');
+    if (pill && data.ok) {
+      pill.textContent = `${data.asr} · ${data.ai}`;
+    }
+  } catch {}
 }
 refreshDriveStatus();
+refreshSystemHealth();
 
 // ── Progress UI ───────────────────────────────────────────────────────────────
 function showProgress() {
@@ -2577,9 +2635,9 @@ function setProgressText(title, desc) {
 }
 function renderSourceError(el, msg, mode) {
   if (/challenge solving failed|NChallengeInput|deno\$stdin|Please report this issue on/i.test(msg)) {
-    el.textContent = 'ClipStream could not retrieve playable video from YouTube for this link.';
+    el.innerHTML = `<span>YouTube blocked anonymous playback for this link.</span> <button type="button" onclick="triggerCookiesUpload()" class="ml-2 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold hover:bg-amber-500/30 transition">Upload cookies.txt</button>`;
   } else if (/bot.wall|cookies\.txt|YouTube requires sign-in|sign in to confirm/i.test(msg)) {
-    el.textContent = 'YouTube requires sign-in for this source. ClipStream could not import it anonymously.';
+    el.innerHTML = `<span>YouTube requires sign-in for this source.</span> <button type="button" onclick="triggerCookiesUpload()" class="ml-2 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold hover:bg-amber-500/30 transition">Upload cookies.txt</button>`;
   } else {
     el.textContent = msg;
   }
