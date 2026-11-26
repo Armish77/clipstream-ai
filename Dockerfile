@@ -16,8 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV CLIPSTREAM_PYTHON=/usr/bin/python3
 
-RUN pip3 install --no-cache-dir --break-system-packages --upgrade \
+RUN pip3 install --no-cache-dir --break-system-packages --upgrade --pre \
     "yt-dlp[default]" \
+    yt-dlp-ejs \
     bgutil-ytdlp-pot-provider \
     numpy \
     opencv-python-headless
