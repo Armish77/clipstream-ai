@@ -249,25 +249,22 @@
             <option value="minimal">Minimal</option>
           </select>
         </div>
-      </div>
-
-      <button id="start-btn" onclick="openCaptionModal()" class="bg-gradient-to-r from-violet-600 via-purple-600 to-violet-700 hover:from-violet-500 hover:to-purple-500 text-white font-extrabold text-sm px-6 py-2.5 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-purple-950/40 shrink-0 transition active:scale-[0.98]">
-        <i data-lucide="scissors" class="w-4 h-4"></i>
-        <span>Make clips</span>
-      </button>
-    </div>
-        </div>
-        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10">
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10">
           <span class="text-[10px] uppercase font-bold text-zinc-400">Layout:</span>
-          <select id="vod-quick-layout" onchange="chosenFraming=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
-            <option value="face" selected>Shot Cut — fixed portrait crop per shot</option>
-            <option value="smooth">Smooth follow — gentle crop</option>
-            <option value="center">Center lock — fixed crop</option>
-            <option value="speed">Speed 40/60 — cam top, gameplay 60%</option>
-            <option value="split">Split screen — speaker top, gameplay below</option>
+          <select id="vod-quick-layout" onchange="chosenFraming=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer max-w-[140px] truncate">
+            <option value="face" selected>Shot Cut</option>
+            <option value="smooth">Smooth follow</option>
+            <option value="center">Center lock</option>
+            <option value="speed">Speed 40/60</option>
+            <option value="split">Split screen</option>
           </select>
         </div>
       </div>
+
+      <button id="start-btn" onclick="openCaptionModal()" class="bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold text-sm px-6 py-2.5 rounded-xl flex items-center justify-center gap-2 shrink-0 transition active:scale-[0.98]">
+        <i data-lucide="scissors" class="w-4 h-4"></i>
+        <span>Make clips</span>
+      </button>
     </div>
     <div id="upload-status" class="text-xs text-zinc-400 hidden"></div>
   </div>
