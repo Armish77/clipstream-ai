@@ -182,7 +182,16 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
     # the pieces in proportion to their length.
     split_segments = []
     for seg in (payload.get("segments") or []):
+        try:
+            nsp = float(seg.get("no_speech_prob") or 0)
+            alp = float(seg.get("avg_logprob") or 0)
+            if nsp > 0.6 or (nsp > 0.35 and alp < -1.0):
+                continue
+        except (TypeError, ValueError):
+            pass
         seg_text = (seg.get("text") or "").strip()
+        if not seg_text or re.match(r"^(\[.*\]|\(.*\)|thank you for watching\.?|subtitles by.*|amara\.org)$", seg_text, re.I):
+            continue
         try:
             seg_start = float(seg.get("start", 0))
             seg_end = float(seg.get("end", 0))
