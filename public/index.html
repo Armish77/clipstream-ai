@@ -1788,7 +1788,7 @@ async function requestEpisodeClips(file, url, settings) {
     return { ok: initRes.ok, status: initRes.status, json: async () => initData };
   }
   let waits = 0;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 480; i++) {
     await new Promise(r => setTimeout(r, 2500));
     const pollRes = await fetch(`/api/jobs/${encodeURIComponent(initData.jobId)}`);
     if (pollRes.status === 502 || pollRes.status === 503 || pollRes.status === 504) continue;
