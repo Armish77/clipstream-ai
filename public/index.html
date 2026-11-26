@@ -1710,6 +1710,7 @@ async function requestEpisodeClips(file, url, settings) {
     if (pollRes.status === 502 || pollRes.status === 503 || pollRes.status === 504) continue;
     const job = await safeReadJson(pollRes);
     if (job._nonJson) continue;
+    if (pollRes.status === 404) return { ok: false, status: 404, json: async () => ({ error: 'Server restarted while processing. Please click Make clips again.' }) };
     if (job.status === 'done') return { ok: true, status: 200, json: async () => job.result };
     if (job.status === 'error') return { ok: false, status: 422, json: async () => ({ error: job.error || 'Processing failed.' }) };
   }
