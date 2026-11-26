@@ -1681,6 +1681,7 @@ async function startClipping() {
 }
 
 async function safeReadJson(res) {
+  if (typeof res?.text !== 'function') return typeof res?.json === 'function' ? res.json() : {};
   const txt = await res.text();
   try { return JSON.parse(txt); }
   catch { return { _nonJson: true, error: res.status >= 500 ? 'Server is restarting or busy. Please retry in a few seconds.' : `Unexpected response (${res.status})` }; }
