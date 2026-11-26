@@ -1,0 +1,76 @@
+name: Fetch Worker
+
+# ViraCut fetch worker: downloads a video with yt-dlp on GitHub's machines
+# and hands it back to the site as a private release asset. The server
+# triggers this through the GitHub API when YouTube refuses the server's
+# own IP address, then downloads the asset and deletes the release.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Video page URL to download'
+        required: true
+        type: string
+      job_key:
+        description: 'Random key the server uses to find the result'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install yt-dlp
+        run: |
+          python3 -m pip install --quiet yt-dlp
+          yt-dlp --version
+
+      - name: Download video
+        env:
+          VIDEO_URL: ${{ inputs.url }}
+        run: |
+          set -u
+          FMT='bv*[height<=720]+ba/b[height<=720]/bv*+ba/b/best'
+          ok=0
+          for client in '' 'youtube:player_client=android_vr,ios' 'youtube:player_client=tv,web_safari,mweb,web'; do
+            if [ -n "$client" ]; then EXTRA=(--extractor-args "$client"); else EXTRA=(); fi
+            echo "Attempt with client: ${client:-default}"
+            if yt-dlp --no-playlist --no-warnings --retries 3 --socket-timeout 30 -f "$FMT" --merge-output-format mp4 "${EXTRA[@]}" -o video.mp4 "$VIDEO_URL"; then ok=1; break; fi
+            rm -f video.mp4
+          done
+          if [ "$ok" != "1" ]; then echo "ALL_ATTEMPTS_FAILED"; exit 1; fi
+          ls -la video.mp4
+          python3 - "$VIDEO_URL" <<'PYEOF'
+          import json, subprocess, sys
+          url = sys.argv[1]
+          title, duration = 'YouTube Video', 0
+          try:
+              out = subprocess.run(['yt-dlp', '--no-playlist', '--skip-download', '--print', '%(title)s', '--print', '%(duration)s', url], capture_output=True, text=True, timeout=120)
+              lines = (out.stdout or '').strip().splitlines()
+              if lines: title = lines[0].strip() or title
+              if len(lines) > 1:
+                  try: duration = int(float(lines[1]))
+                  except ValueError: pass
+          except Exception:
+              pass
+          json.dump({'title': title, 'duration': duration}, open('meta.json', 'w'))
+          print('meta:', title, duration)
+          PYEOF
+
+      - name: Hand the file back as a release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_KEY: ${{ inputs.job_key }}
+        run: |
+          TAG="fetch-$JOB_KEY"
+          if [ -f video.mp4 ]; then
+            gh release create "$TAG" video.mp4 meta.json --title "fetch $JOB_KEY" --notes "ViraCut fetch worker output" || gh release upload "$TAG" video.mp4 meta.json --clobber
+          else
+            echo "download failed on the runner" > failed.txt
+            gh release create "$TAG" failed.txt --title "fetch $JOB_KEY (failed)" --notes "ViraCut fetch worker: download failed" || gh release upload "$TAG" failed.txt --clobber
+          fi
