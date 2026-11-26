@@ -373,7 +373,7 @@
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-          <span>✓</span><span>Ready</span>
+          <span>✓</span><span>Link recognized</span>
         </span>
         <button type="button" onclick="clearVodPreview()" class="p-1 text-zinc-400 hover:text-white" title="Clear">✕</button>
       </div>
@@ -2883,8 +2883,10 @@ function setProgressText(title, desc) {
   document.getElementById('prog-desc').textContent = desc;
 }
 function renderSourceError(el, msg, mode) {
-  if (/challenge solving failed|NChallengeInput|deno\$stdin|Please report this issue on|bot.wall|cookies\.txt|YouTube requires sign-in|sign in to confirm/i.test(msg)) {
-    el.textContent = 'YouTube temporarily limited this link from cloud servers. Try another public link or upload the video file directly.';
+  if (/sign in to confirm|YouTube requires sign-in|bot.wall/i.test(msg)) {
+    el.textContent = 'YouTube requires sign-in for this server to fetch the video. ViraCut could read the link, but could not import the media.';
+  } else if (/challenge solving failed|NChallengeInput|deno\$stdin|Only images are available|Requested format is not available/i.test(msg)) {
+    el.textContent = 'ViraCut could not retrieve a playable video format for this link.';
   } else {
     el.textContent = msg;
   }
