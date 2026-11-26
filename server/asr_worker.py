@@ -220,6 +220,27 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
     if not segments and raw_words:
         segments.append({"start": raw_words[0]["start"], "end": raw_words[-1]["end"], "text": " ".join(w["text"] for w in raw_words), "words": raw_words})
 
+    # Guarantee cue density for the clip picker: a translation can come back
+    # as one long unpunctuated run with no sentence marks to split on, which
+    # leaves the picker a single giant cue and no window with the several
+    # cues it needs. Chunk any segment longer than ~12s into ~6s word groups
+    # so candidate windows always have enough cues to work with.
+    chunked = []
+    for segment in segments:
+        seg_words = segment.get("words") or []
+        if (segment["end"] - segment["start"]) <= 12 or len(seg_words) < 6:
+            chunked.append(segment)
+            continue
+        chunk = []
+        for word in seg_words:
+            if chunk and ((word["end"] - chunk[0]["start"]) >= 6 or len(chunk) >= 9):
+                chunked.append({"start": chunk[0]["start"], "end": chunk[-1]["end"], "text": " ".join(w["text"] for w in chunk), "words": chunk})
+                chunk = []
+            chunk.append(word)
+        if chunk:
+            chunked.append({"start": chunk[0]["start"], "end": chunk[-1]["end"], "text": " ".join(w["text"] for w in chunk), "words": chunk})
+    segments = chunked
+
     offset = av_offset_seconds(video_path)
     if abs(offset) > 0.05:
         for segment in segments:
