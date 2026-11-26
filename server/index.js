@@ -2431,6 +2431,22 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Secret-protected 1-click cookie sync from owner PC (no Render dashboard needed)
+  if (url.pathname === '/api/admin/cookies' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      const expected = (process.env.ADMIN_SYNC_SECRET || process.env.BILLING_SECRET || process.env.RAZORPAY_KEY_SECRET || '').trim();
+      const provided = String(req.headers['x-admin-secret'] || payload.secret || '').trim();
+      if (!expected || !provided || provided !== expected) { sendJson(res, 401, { error: 'Unauthorized' }); return; }
+      const raw = payload.cookiesB64 ? Buffer.from(String(payload.cookiesB64), 'base64').toString('utf8') : String(payload.cookiesText || payload.content || '');
+      if (raw.trim().length < 50 || !/youtube\.com/i.test(raw)) { sendJson(res, 400, { error: 'Invalid YouTube cookies.txt' }); return; }
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
+      fs.writeFileSync(cookiesPath, raw, { encoding: 'utf8' });
+      sendJson(res, 200, { ok: true, bytes: Buffer.byteLength(raw, 'utf8') });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
   // ── Razorpay Credit Packs Billing ─────────────────────────────────────────
   if (url.pathname === '/api/billing/config' && req.method === 'GET') {
     sendJson(res, 200, {
