@@ -1693,7 +1693,8 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       throw err;
     }
   };
-  const formatArgs = ['--check-formats', '-f', 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b/best', '-S', 'res,fps,vcodec:h264,acodec:m4a'];
+  const maxH = (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 720 : 1080;
+  const formatArgs = ['-f', `bv*[height<=${maxH}][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=${maxH}]+ba/b[height<=${maxH}]/bv*+ba/b/best`, '-S', 'res,fps,vcodec:h264,acodec:m4a'];
   const cachedPath = path.join(DOWNLOADS_DIR, fallbackId + '.mp4');
   // Library sources are explicitly kept by video ID, outside the temporary download cache.
   const libraryPath = path.join(DATA_DIR, 'source-library', fallbackId + '.mp4');
@@ -2193,7 +2194,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
   // A later run of the same episode can use different gameplay. Keep its
   // posters distinct from the originals and from cached VOD posters.
   const posterSuffix = framingStyle === 'podcast' ? `-podcast-${randomBytes(6).toString('hex')}` : '';
-  await mapLimit(enrichJobs, 2, async (job) => {
+  await mapLimit(enrichJobs, (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 2 : 4, async (job) => {
     const { clip, index, sTime, clipDur, cuesInSegment, primaryLine } = job;
     let framing = null;
     try {
@@ -2247,12 +2248,6 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
           }
           if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, thumbPath)) {
             clip.thumbnailUrl = `/exports/${thumbName}`;
-            // Per-platform formats (ScaleReach parity): vertical for Shorts/
-            // Reels, wide for YouTube, square for feeds.
-            const wideName = `${thumbBase}-wide.jpg`;
-            if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, path.join(EXPORTS_DIR, wideName), '1280:720')) clip.thumbWideUrl = `/exports/${wideName}`;
-            const sqName = `${thumbBase}-square.jpg`;
-            if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, path.join(EXPORTS_DIR, sqName), '1080:1080')) clip.thumbSquareUrl = `/exports/${sqName}`;
           }
         } catch (thumbError) {
           console.warn('Thumbnail failed for one clip:', thumbError.message);

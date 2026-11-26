@@ -159,15 +159,21 @@ def shot_framing(video_path, start, duration):
 
         cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
+        step_frames = max(1, int(round(fps / 6)))
         shot_start = next_sample = last_diff = 0
         previous = None
         index = 0
         while True:
-            ok, frame = cap.read()
+            ok = cap.grab()
             if not ok:
                 break
-            pts = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-            t = max(0, pts - start) if pts > 0 else index / fps
+            if index % step_frames != 0:
+                index += 1
+                continue
+            ok, frame = cap.retrieve()
+            if not ok or frame is None:
+                break
+            t = index / fps
             if t >= duration:
                 break
             thumb = cv2.resize(frame, (80, 45), interpolation=cv2.INTER_AREA)
