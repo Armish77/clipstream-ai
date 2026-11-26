@@ -78,6 +78,7 @@ def align_after_pauses(segments, speech_starts):
 def transcribe_with_groq(video_path, caption_mode, groq_key):
     """Cloud transcription via Groq's free Whisper API (no local GPU/RAM needed)."""
     import mimetypes
+    import urllib.error
     import urllib.request
     import uuid
 
@@ -93,41 +94,74 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
         with open(mp3_path, "rb") as f:
             audio_bytes = f.read()
 
-        endpoint = "https://api.groq.com/openai/v1/audio/translations" if caption_mode == "english" else "https://api.groq.com/openai/v1/audio/transcriptions"
-        fields = [
+        base_fields = [
             ("model", "whisper-large-v3"),
             ("response_format", "verbose_json"),
-            ("timestamp_granularities[]", "word"),
-            ("timestamp_granularities[]", "segment"),
         ]
         if caption_mode == "hinglish":
-            fields.append(("prompt", "Gaming livestream reaction and commentary in Hinglish and English: Let's go chat, bhai, kya scene hai, gameplay, reaction, mission, GTA, car."))
+            base_fields.append(("prompt", "Gaming livestream reaction and commentary in Hinglish and English: Let's go chat, bhai, kya scene hai, gameplay, reaction, mission, GTA, car."))
         elif caption_mode == "english":
-            fields.append(("prompt", "Translate all speech into clean English. Streamer reaction, chat, and gaming moment."))
-        elif caption_mode not in ("hinglish", "english") and len(caption_mode) == 2:
-            fields.append(("language", caption_mode))
+            base_fields.append(("prompt", "Translate all speech into clean English. Streamer reaction, chat, and gaming moment."))
+        elif len(caption_mode) == 2:
+            base_fields.append(("language", caption_mode))
 
-        boundary = f"----ClipStreamBoundary{uuid.uuid4().hex}"
-        body = bytearray()
-        for name, val in fields:
-            body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n".encode("utf-8"))
         ctype = mimetypes.guess_type(mp3_path)[0] or "audio/mpeg"
-        body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.mp3\"\r\nContent-Type: {ctype}\r\n\r\n".encode("utf-8"))
-        body.extend(audio_bytes)
-        body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
 
-        req = urllib.request.Request(
-            endpoint,
-            data=bytes(body),
-            headers={
-                "Authorization": f"Bearer {groq_key}",
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
-                "User-Agent": "ClipStreamAI/1.0",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        def post_groq(endpoint, fields):
+            boundary = f"----ClipStreamBoundary{uuid.uuid4().hex}"
+            body = bytearray()
+            for name, val in fields:
+                body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n".encode("utf-8"))
+            body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.mp3\"\r\nContent-Type: {ctype}\r\n\r\n".encode("utf-8"))
+            body.extend(audio_bytes)
+            body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+            req = urllib.request.Request(
+                endpoint,
+                data=bytes(body),
+                headers={
+                    "Authorization": f"Bearer {groq_key}",
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                    "User-Agent": "ClipStreamAI/1.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as http_error:
+                detail = ""
+                try:
+                    detail = http_error.read().decode("utf-8", "replace")[:300]
+                except Exception:
+                    pass
+                raise RuntimeError(f"HTTP {http_error.code} from Groq: {detail or http_error.reason}")
+
+        word_and_segment = [("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
+        segment_only = [("timestamp_granularities[]", "segment")]
+        if caption_mode == "english":
+            # The translations endpoint rejects parameter combinations the
+            # transcriptions endpoint accepts (it 400s on this app's standard
+            # request). Walk a ladder from translation down to a plain
+            # transcription so an English job degrades instead of dying.
+            attempts = [
+                ("https://api.groq.com/openai/v1/audio/translations", base_fields + segment_only),
+                ("https://api.groq.com/openai/v1/audio/translations", base_fields),
+                ("https://api.groq.com/openai/v1/audio/transcriptions", base_fields + word_and_segment),
+            ]
+        else:
+            attempts = [
+                ("https://api.groq.com/openai/v1/audio/transcriptions", base_fields + word_and_segment),
+            ]
+        payload = None
+        last_error = None
+        for attempt_endpoint, attempt_fields in attempts:
+            try:
+                payload = post_groq(attempt_endpoint, attempt_fields)
+                break
+            except Exception as attempt_error:
+                last_error = attempt_error
+        if payload is None:
+            raise RuntimeError(f"Groq ASR request failed: {last_error}")
 
     raw_words = [
         {"text": (w.get("word") or "").strip(), "start": round(float(w.get("start", 0)), 3), "end": round(float(w.get("end", 0)), 3)}
@@ -142,6 +176,19 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
         if not text:
             continue
         seg_words = [w for w in raw_words if ((w["start"] + w["end"]) / 2) >= s_start - 0.05 and ((w["start"] + w["end"]) / 2) <= s_end + 0.05]
+        if not seg_words:
+            # Translation responses can carry segments without word timings;
+            # split the segment span across its words so karaoke still works.
+            tokens = text.split()
+            if tokens:
+                weights = [len(tok) + 1 for tok in tokens]
+                total_weight = sum(weights) or 1
+                cursor = s_start
+                span = max(0.0, s_end - s_start)
+                for tok, weight in zip(tokens, weights):
+                    dur = span * (weight / total_weight)
+                    seg_words.append({"text": tok, "start": round(cursor, 3), "end": round(cursor + dur, 3)})
+                    cursor += dur
         segments.append({"start": s_start, "end": s_end, "text": text, "words": seg_words})
     if not segments and raw_words:
         segments.append({"start": raw_words[0]["start"], "end": raw_words[-1]["end"], "text": " ".join(w["text"] for w in raw_words), "words": raw_words})
