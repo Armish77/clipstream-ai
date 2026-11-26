@@ -78,6 +78,7 @@ def align_after_pauses(segments, speech_starts):
 def transcribe_with_groq(video_path, caption_mode, groq_key):
     """Cloud transcription via Groq's free Whisper API (no local GPU/RAM needed)."""
     import mimetypes
+    import re
     import urllib.error
     import urllib.request
     import uuid
@@ -162,6 +163,32 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
                 last_error = attempt_error
         if payload is None:
             raise RuntimeError(f"Groq ASR request failed: {last_error}")
+
+    # Translation responses can arrive as a few long segments, but the clip
+    # picker needs sentence-sized cues (several per candidate window). Split
+    # any long segment at sentence boundaries and share its time span across
+    # the pieces in proportion to their length.
+    split_segments = []
+    for seg in (payload.get("segments") or []):
+        seg_text = (seg.get("text") or "").strip()
+        try:
+            seg_start = float(seg.get("start", 0))
+            seg_end = float(seg.get("end", 0))
+        except (TypeError, ValueError):
+            split_segments.append(seg)
+            continue
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?\u0964])\s+", seg_text) if s.strip()] if seg_text else []
+        if len(sentences) <= 1 or (seg_end - seg_start) <= 12:
+            split_segments.append(seg)
+            continue
+        total_chars = sum(len(s) for s in sentences) or 1
+        cursor = seg_start
+        span = seg_end - seg_start
+        for sentence in sentences:
+            dur = span * (len(sentence) / total_chars)
+            split_segments.append({"start": round(cursor, 3), "end": round(cursor + dur, 3), "text": sentence})
+            cursor += dur
+    payload["segments"] = split_segments
 
     raw_words = [
         {"text": (w.get("word") or "").strip(), "start": round(float(w.get("start", 0)), 3), "end": round(float(w.get("end", 0)), 3)}
