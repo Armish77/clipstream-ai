@@ -4,6 +4,8 @@ param(
   [string]$Secret = $env:VIRACUT_SYNC_SECRET
 )
 
+$ErrorActionPreference = "Stop"
+
 if (-not (Test-Path $File)) {
   $fallback = Join-Path $PSScriptRoot "..\data\cookies.txt"
   if (Test-Path $fallback) { $File = $fallback }
@@ -17,7 +19,7 @@ if (-not $Secret) {
   $Secret = Read-Host "Enter your Render ADMIN_SYNC_SECRET (or RAZORPAY_KEY_SECRET)"
 }
 
-$raw = Get-Content -Path $File -Raw -Encoding UTF8
-$body = @{ cookiesText = $raw } | ConvertTo-Json -Compress
-$res = Invoke-RestMethod -Uri $TargetUrl -Method POST -Headers @{ "x-admin-secret" = $Secret } -ContentType "application/json" -Body $body
-Write-Host "Synced cookies.txt ($($res.bytes) bytes) to $TargetUrl" -ForegroundColor Green
+$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($File))
+$body = @{ cookiesB64 = $b64 } | ConvertTo-Json -Compress
+$res = Invoke-RestMethod -Uri $TargetUrl -Method POST -Headers @{ "x-admin-secret" = $Secret.Trim() } -ContentType "application/json" -Body $body
+Write-Host "Synced $File ($($res.bytes) bytes) to $TargetUrl" -ForegroundColor Green
