@@ -48,6 +48,7 @@ import tls from 'tls';
 import { fileURLToPath } from 'url';
 import { execFile, execSync, spawn } from 'child_process';
 import os from 'os';
+import { wrapTwitchPlaylistUrl } from './adskip.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -945,8 +946,9 @@ export function createLiveManager(deps) {
   }
 
   async function resolveMediaInputs(url) {
-    const urls = (await runYtDlp(['-g', '-f', 'best[height>=720][height<=1080][vcodec!=none][acodec!=none]/bestvideo[height<=1080]+bestaudio/best', '-S', 'res:1080,fps,br', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
-    if (!urls.length) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
+    const rawUrls = (await runYtDlp(['-g', '-f', 'best[height>=720][height<=1080][vcodec!=none][acodec!=none]/bestvideo[height<=1080]+bestaudio/best', '-S', 'res:1080,fps,br', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
+    if (!rawUrls.length) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
+    const urls = await Promise.all(rawUrls.map(u => wrapTwitchPlaylistUrl(u)));
     const kinds = await probeMediaInputs(urls);
     if (!kinds.hasVideo) throw new Error('yt-dlp resolved that stream without a video track, so there is nothing to clip. Try the stream link again in a moment.');
     return { urls, hasAudio: kinds.hasAudio };

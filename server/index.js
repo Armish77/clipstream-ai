@@ -1476,7 +1476,7 @@ What earns a place:
 
 Avoid: intros, outros, subscribe asks, housekeeping, ad reads, sponsor segments, reactions or laughter with no setup, and anything that only makes sense if the viewer saw the two minutes around it.
 
-Use the exact transcript timestamps and never cut a sentence in half at the edge. Return them strongest first with a "score" 0-100 for how likely a stranger is to watch to the end. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short hook-style title","reason":"why this holds attention","score":number}]}. Video duration: ${duration}s.
+Use the exact transcript timestamps and never cut a sentence in half at the edge. Return them strongest first with a "score" 0-100 for how likely a stranger is to watch to the end. Return only JSON: {"clips":[{"start":number,"end":number,"title":"short hook-style title","hook":"3-6 word punchy on-screen hook","category":"story|hot_take|funny|tip|clutch|reaction","description":"1-2 sentence social post caption","hashtags":["#shorts","#viral"],"highlight_words":["word1","word2"],"reason":"why this holds attention","score":number}]}. Video duration: ${duration}s.
 TRANSCRIPT PART ${i + 1}/${chunks.length}:
 ${chunks[i]}`;
     let responseText;
@@ -1519,7 +1519,17 @@ ${chunks[i]}`;
       const end = Math.min(duration, Number(clip.end));
       if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 15 || end - start > 60) continue;
       const clipCues = cues.filter(c => c.end > start && c.start < end);
-      if (clipCues.length) found.push({ start, end, cues: clipCues, score: Math.max(0, Math.min(100, Number(clip.score) || 0)), title: String(clip.title || 'Transcript highlight').slice(0, 90), reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240) });
+      if (clipCues.length) found.push({
+        start, end, cues: clipCues,
+        score: Math.max(0, Math.min(100, Number(clip.score) || 0)),
+        title: String(clip.title || 'Transcript highlight').slice(0, 90),
+        hook: String(clip.hook || '').slice(0, 70),
+        category: String(clip.category || 'highlight').slice(0, 30),
+        description: String(clip.description || '').slice(0, 300),
+        hashtags: Array.isArray(clip.hashtags) ? clip.hashtags.slice(0, 6).map(h => String(h).slice(0, 32)) : [],
+        highlightWords: Array.isArray(clip.highlight_words) ? clip.highlight_words.slice(0, 8).map(w => String(w).slice(0, 32)) : [],
+        reason: String(clip.reason || 'Selected from the complete transcript.').slice(0, 240)
+      });
     }
     return found;
   });
@@ -2119,7 +2129,11 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
       id: `clip-${videoInfo.id}-${i + 1}`,
       clipNumber: i + 1,
       title: moments[i].title || `Clip ${i + 1} — ${videoInfo.title.slice(0, 36)}`,
-      hookType: "STORY_HOOK",
+      hookType: moments[i].category || "STORY_HOOK",
+      hook: moments[i].hook || '',
+      description: moments[i].description || '',
+      hashtags: moments[i].hashtags || [],
+      highlightWords: moments[i].highlightWords || [],
       duration: clipDur,
       startTime: sTime,
       endTime: eTime,
@@ -2280,6 +2294,72 @@ const server = http.createServer((req, res) => {
       cookiesConfigured: hasCookies,
       potProvider: Boolean(potProc) || fs.existsSync('/opt/bgutil/server/build/main.js'),
     });
+    return;
+  }
+
+  // Instant link preview (PeakCut-style "Ready" card) using public oEmbed / metadata
+  if (url.pathname === '/api/oembed' && req.method === 'GET') {
+    (async () => {
+      const rawUrl = (url.searchParams.get('url') || '').trim();
+      if (!rawUrl) return sendJson(res, 400, { error: 'Missing url' });
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'https:') return sendJson(res, 400, { error: 'HTTPS required' });
+        const host = parsed.hostname.toLowerCase();
+        if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) {
+          const ytId = extractYouTubeId(rawUrl);
+          const oe = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(rawUrl)}&format=json`, { signal: AbortSignal.timeout(5000) });
+          if (oe.ok) {
+            const data = await oe.json();
+            return sendJson(res, 200, {
+              ok: true,
+              platform: 'youtube',
+              title: data.title || 'YouTube Video',
+              author: data.author_name || 'YouTube',
+              thumbnail: data.thumbnail_url || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : ''),
+            });
+          }
+          if (ytId) {
+            return sendJson(res, 200, {
+              ok: true,
+              platform: 'youtube',
+              title: 'YouTube Video',
+              author: 'YouTube',
+              thumbnail: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+            });
+          }
+        }
+        if (host === 'twitch.tv' || host.endsWith('.twitch.tv')) {
+          const parts = parsed.pathname.split('/').filter(Boolean);
+          return sendJson(res, 200, {
+            ok: true,
+            platform: 'twitch',
+            title: parts[0] === 'videos' ? `Twitch VOD #${parts[1] || ''}` : `${parts[0] || 'Twitch'} Stream`,
+            author: parts[0] !== 'videos' ? (parts[0] || 'Twitch') : 'Twitch',
+            thumbnail: '',
+          });
+        }
+        if (host === 'kick.com' || host.endsWith('.kick.com')) {
+          const parts = parsed.pathname.split('/').filter(Boolean);
+          return sendJson(res, 200, {
+            ok: true,
+            platform: 'kick',
+            title: `${parts[0] || 'Kick'} Stream`,
+            author: parts[0] || 'Kick',
+            thumbnail: '',
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          platform: 'video',
+          title: parsed.pathname.split('/').pop() || host,
+          author: host,
+          thumbnail: '',
+        });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message || 'Invalid URL' });
+      }
+    })();
     return;
   }
 

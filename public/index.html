@@ -77,14 +77,29 @@
     input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #7C3AED; }
   </style>
 </head>
-<body class="bg-[#0C0C11] text-frame-text font-sans min-h-screen flex flex-col overflow-x-hidden">
+<body class="bg-[#0C0C11] text-frame-text font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
 
-  <!-- TOP STICKY NAVBAR: Brand Left, Navigation Center, Status Right -->
-  <header class="sticky top-0 z-50 bg-[#12121A]/95 backdrop-blur-md border-b border-white/10 px-4 md:px-8 py-3 shrink-0 shadow-lg">
-    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-      
-      <!-- Brand Logo on Left -->
-      <div class="flex items-center gap-3 shrink-0 cursor-pointer" onclick="goToPage('vod')">
+  <!-- MOBILE TOP BAR -->
+  <header class="md:hidden sticky top-0 z-50 bg-[#12121A]/95 backdrop-blur-md border-b border-white/10 px-4 py-2.5 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2 cursor-pointer" onclick="goToPage('vod')">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-600 via-purple-600 to-amber-500 flex items-center justify-center">
+        <i data-lucide="scissors" class="w-4 h-4 text-white"></i>
+      </div>
+      <span class="text-sm font-extrabold text-white">ViraCut</span>
+    </div>
+    <div class="flex items-center gap-1.5 overflow-x-auto">
+      <button onclick="goToPage('vod')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/5 text-white">Home</button>
+      <button onclick="goToPage('live')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-500/15 text-red-300">Live</button>
+      <button onclick="goToPage('podcast')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/5 text-zinc-300">Podcast</button>
+      <button onclick="goToPage('clips')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/5 text-zinc-300">Clips</button>
+    </div>
+  </header>
+
+  <!-- PEAKCUT-STYLE LEFT SIDEBAR (Desktop) -->
+  <aside class="hidden md:flex md:w-64 shrink-0 bg-[#101016] border-r border-white/10 flex-col justify-between p-4 sticky top-0 h-screen overflow-y-auto">
+    <div class="space-y-6">
+      <!-- Brand -->
+      <div class="flex items-center gap-3 px-2 cursor-pointer" onclick="goToPage('vod')">
         <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-600 via-purple-600 to-amber-500 flex items-center justify-center shadow-lg shadow-purple-900/40">
           <i data-lucide="scissors" class="w-5 h-5 text-white"></i>
         </div>
@@ -93,126 +108,154 @@
             <span>ViraCut</span>
             <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">Studio</span>
           </div>
-          <p class="text-[11px] text-zinc-400 leading-tight hidden sm:block">AI Video Clipper &amp; Live Stream Engine</p>
+          <p class="text-[11px] text-zinc-500 leading-tight">AI Clipper &amp; Live Engine</p>
         </div>
       </div>
 
-      <!-- Navigation in Center of Page -->
-      <nav aria-label="Main navigation" class="flex flex-wrap items-center gap-1 sm:gap-1.5 bg-black/60 border border-white/10 p-1 rounded-xl max-w-full mx-auto md:mx-0">
-        <button id="nav-vod" onclick="goToPage('vod')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition bg-brand text-brand-ink shadow-sm">
-          <i data-lucide="video" class="w-3.5 h-3.5"></i>
-          <span>Clip a VOD</span>
+      <!-- Primary Sidebar Nav -->
+      <nav aria-label="Main navigation" class="space-y-1">
+        <button id="nav-vod" onclick="goToPage('vod')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition bg-brand text-brand-ink shadow-sm">
+          <i data-lucide="home" class="w-4 h-4"></i>
+          <span>Home</span>
         </button>
-        <button id="nav-live" onclick="goToPage('live')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="radio" class="w-3.5 h-3.5 text-red-400"></i>
-          <span>Live Clipping</span>
-          <span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse hidden sm:inline-block"></span>
+        <button id="nav-clips" onclick="goToPage('clips')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
+          <i data-lucide="folder-kanban" class="w-4 h-4 text-violet-400"></i>
+          <span>All Videos &amp; Clips</span>
         </button>
-        <button id="nav-podcast" onclick="goToPage('podcast')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="mic" class="w-3.5 h-3.5 text-emerald-400"></i>
+        <button id="nav-live" onclick="goToPage('live')" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
+          <span class="flex items-center gap-3"><i data-lucide="radio" class="w-4 h-4 text-red-400"></i><span>Streamers &amp; Live</span></span>
+          <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+        </button>
+        <button id="nav-podcast" onclick="goToPage('podcast')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
+          <i data-lucide="mic" class="w-4 h-4 text-emerald-400"></i>
           <span>Podcast Clipping</span>
         </button>
-        <button id="nav-clips" onclick="goToPage('clips')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="folder-kanban" class="w-3.5 h-3.5 text-violet-400"></i>
-          <span>Campaigns &amp; Projects</span>
-        </button>
-        <button id="nav-studio" onclick="goToPage('studio')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="wand-2" class="w-3.5 h-3.5"></i>
-          <span>Studio</span>
+        <button id="nav-studio" onclick="goToPage('studio')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
+          <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-400"></i>
+          <span>Studio &amp; Schedule</span>
         </button>
       </nav>
 
-      <!-- Drive Connection, Credits, Cookies & Status on Right -->
-      <div class="flex items-center gap-2 shrink-0">
-        <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" title="View credits or buy Credit Packs" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500/20 to-violet-500/20 hover:brightness-110 text-amber-200 border border-amber-500/30 transition">
-          <span>⚡</span>
-          <span id="credits-balance-label">3 Credits</span>
-        </button>
-
-        <div class="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs">
-          <span id="drive-dot" class="w-2 h-2 rounded-full bg-zinc-500"></span>
-          <span id="drive-status" class="text-zinc-300 text-[11px]">Checking Drive…</span>
+      <!-- Your Streamers Quick List -->
+      <div class="space-y-2 pt-2 border-t border-white/5">
+        <div class="flex items-center justify-between px-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Your Streamers</span>
+          <button type="button" onclick="goToPage('live')" class="text-[11px] text-violet-400 hover:text-violet-300 font-semibold">+ Add</button>
         </div>
-        <a href="/api/drive/connect" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 transition">
-          <i data-lucide="cloud" class="w-3.5 h-3.5 text-blue-400"></i>
-          <span>Google Drive</span>
-        </a>
+        <div id="sidebar-streamers" class="space-y-1 text-xs text-zinc-400 px-1">
+          <button type="button" onclick="goToPage('live')" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-white/5 text-left transition">
+            <span class="w-6 h-6 rounded-full bg-red-500/15 text-red-300 flex items-center justify-center text-[10px] font-bold">●</span>
+            <span class="truncate text-zinc-300 font-medium">Open Live Radar</span>
+          </button>
+        </div>
       </div>
-
     </div>
-  </header>
 
-  <!-- Main Viewport Container (Spacious, full width, centered) -->
-  <div class="flex-1 w-full max-w-7xl mx-auto px-4 md:px-8 py-6">
+    <!-- Bottom Credits & Drive Card -->
+    <div class="space-y-2.5 pt-4 border-t border-white/10">
+      <div class="bg-[#161620] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Credits</div>
+          <div id="credits-balance-label" class="text-sm font-extrabold text-amber-200">3 Credits</div>
+        </div>
+        <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" class="px-2.5 py-1.5 rounded-lg bg-brand hover:bg-brand-500 text-white text-xs font-bold transition">Top up</button>
+      </div>
+      <a href="/api/drive/connect" class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs transition">
+        <span class="flex items-center gap-2 text-zinc-200 font-medium">
+          <span id="drive-dot" class="w-2 h-2 rounded-full bg-zinc-500"></span>
+          <span id="drive-status" class="truncate">Google Drive</span>
+        </span>
+        <i data-lucide="cloud" class="w-3.5 h-3.5 text-blue-400"></i>
+      </a>
+    </div>
+  </aside>
+
+  <!-- Main Viewport Container -->
+  <div class="flex-1 min-w-0 w-full max-w-6xl mx-auto px-4 md:px-10 py-6 md:py-10">
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<!-- PAGE 1: VOD CLIPPER (HERO + INGESTION BAR + MINI-GAME WAITING ROOM)         -->
+<!-- PAGE 1: VOD CLIPPER (PEAKCUT-STYLE CLEAN HERO + INGESTION CARD)            -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <main id="page-vod" class="flex-1 w-full space-y-6">
 
-  <!-- Hero Header -->
-  <div class="space-y-3">
-    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-500/10 border border-violet-500/25 text-violet-300 text-xs font-semibold">
-      <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-400"></i>
-      <span>AI Long-to-Shorts Engine</span>
-      <span class="text-zinc-600">·</span>
-      <span>Speaker-Locked 9:16 Full Frame</span>
+  <!-- Centered PeakCut-Style Hero -->
+  <div class="text-center max-w-2xl mx-auto space-y-2.5 pt-2">
+    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/25 text-red-300 text-xs font-semibold cursor-pointer hover:bg-red-500/15 transition" onclick="goToPage('live')">
+      <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+      <span>LIVE</span>
+      <span class="text-zinc-500">·</span>
+      <span class="text-zinc-200">Clip YouTube, Twitch &amp; Kick streams live →</span>
     </div>
-    <h1 class="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white tracking-tight leading-tight">
-      Turn Long Videos into <span class="text-transparent bg-clip-text bg-gradient-to-r from-violet-400 via-purple-300 to-amber-300">Viral Vertical Clips</span>
+    <h1 class="text-3xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight">
+      What do you want to <span class="text-transparent bg-clip-text bg-gradient-to-r from-violet-400 via-purple-300 to-amber-300">clip today?</span>
     </h1>
-    <p class="text-xs sm:text-sm text-zinc-400 leading-relaxed max-w-3xl">
-      Drop in any YouTube video, Twitch VOD, Kick stream, or upload a local file. ClipStream transcribes the voice, identifies emotional peaks, tracks faces into full-frame 9:16 vertical, and generates dynamic Roman Hinglish or English karaoke subtitles.
+    <p class="text-sm text-zinc-400 leading-relaxed">
+      Paste a link or drop in videos. Get 9:16 captioned shorts with face tracking &amp; viral hooks.
     </p>
   </div>
 
-  <!-- Unified Ingestion Card -->
-  <div class="bg-[#14121A] border border-white/10 rounded-2xl p-5 md:p-7 shadow-xl space-y-4">
-    <!-- Primary Input & Start Button -->
-    <div class="flex flex-col sm:flex-row items-stretch gap-3">
-      <div class="flex-1 flex items-center bg-black/50 border border-white/10 rounded-xl px-4 py-3 focus-within:border-violet-500 transition">
-        <i data-lucide="link" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
-        <input id="vod-url" type="text" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a video link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-white focus:outline-none flex-1 font-mono placeholder:font-sans placeholder:text-zinc-500">
-      </div>
-      <button id="start-btn" onclick="openCaptionModal()" class="bg-gradient-to-r from-violet-600 via-purple-600 to-violet-700 hover:from-violet-500 hover:to-purple-500 text-white font-extrabold text-sm px-8 py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-purple-950/40 shrink-0 transition active:scale-[0.98]">
-        <i data-lucide="scissors" class="w-4 h-4"></i>
-        <span>Start Clipping</span>
-      </button>
+  <!-- Single Clean PeakCut-Style Ingestion Card -->
+  <div class="max-w-3xl mx-auto bg-[#14121A] border border-white/10 rounded-2xl p-4 sm:p-6 shadow-2xl space-y-4">
+    <div class="flex items-center bg-black/50 border border-white/10 rounded-xl px-4 py-3 focus-within:border-violet-500 transition">
+      <i data-lucide="link" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
+      <input id="vod-url" type="text" oninput="previewVodUrl(this.value)" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-white focus:outline-none flex-1 font-mono placeholder:font-sans placeholder:text-zinc-500">
     </div>
 
-    <!-- Secondary Options Bar: Upload file + Language + Style -->
-    <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/5 text-xs">
+    <!-- Instant URL Preview Card (PeakCut-style "Ready" card) -->
+    <div id="vod-preview-card" class="hidden flex items-center justify-between gap-3 bg-black/40 border border-white/10 rounded-xl p-2.5">
+      <div class="flex items-center gap-3 min-w-0">
+        <img id="vod-preview-thumb" src="" alt="" class="w-20 h-12 rounded-lg object-cover bg-zinc-900 shrink-0 hidden">
+        <div class="min-w-0">
+          <div id="vod-preview-title" class="text-xs font-bold text-white truncate">Loading preview…</div>
+          <div id="vod-preview-author" class="text-[11px] text-zinc-400 truncate"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+          <span>✓</span><span>Ready</span>
+        </span>
+        <button type="button" onclick="clearVodPreview()" class="p-1 text-zinc-400 hover:text-white" title="Clear">✕</button>
+      </div>
+    </div>
+
+    <!-- Compact Controls Bar + Make Clips CTA -->
+    <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/5 text-xs">
       <div class="flex flex-wrap items-center gap-2">
         <label for="vod-file" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200 cursor-pointer flex items-center gap-2 transition font-medium">
           <i data-lucide="upload" class="w-3.5 h-3.5 text-violet-400"></i>
-          <span id="vod-file-label">Upload Video File (MP4, MOV, WebM)</span>
+          <span id="vod-file-label">Upload</span>
         </label>
         <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
-        <span id="engine-status-pill" class="text-zinc-400 text-[11px] hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/5">AI Engine ready</span>
-      </div>
+        <span id="engine-status-pill" class="text-zinc-400 text-[11px] hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/5">AI Engine ready</span>
 
-      <!-- Quick settings selector pills -->
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10">
-          <span class="text-[10px] uppercase font-bold text-zinc-400">Subtitles:</span>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10">
+          <span class="text-[10px] uppercase font-bold text-zinc-400">Lang:</span>
           <select id="vod-quick-lang" onchange="chosenLang=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
             <option value="hinglish" selected>Roman Hinglish</option>
             <option value="english">English</option>
           </select>
         </div>
-        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10">
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10">
           <span class="text-[10px] uppercase font-bold text-zinc-400">Style:</span>
           <select id="vod-quick-style" onchange="chosenStyle=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
-            <option value="hormozi" selected>Bounce Pop (Poppins)</option>
-            <option value="hype">Hype Punch (Anton)</option>
-            <option value="box">Box Pill (Poppins Black)</option>
-            <option value="fill">Fill Wave (Titan One)</option>
-            <option value="word">One Word (Luckiest Guy)</option>
+            <option value="hormozi" selected>Bounce Pop</option>
+            <option value="hype">Hype Punch</option>
+            <option value="box">Box Pill</option>
+            <option value="fill">Fill Wave</option>
+            <option value="word">One Word</option>
             <option value="clean">Clean Soft</option>
             <option value="whitecard">White Card</option>
             <option value="podcast">Podcast Bold</option>
             <option value="minimal">Minimal</option>
           </select>
+        </div>
+      </div>
+
+      <button id="start-btn" onclick="openCaptionModal()" class="bg-gradient-to-r from-violet-600 via-purple-600 to-violet-700 hover:from-violet-500 hover:to-purple-500 text-white font-extrabold text-sm px-6 py-2.5 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-purple-950/40 shrink-0 transition active:scale-[0.98]">
+        <i data-lucide="scissors" class="w-4 h-4"></i>
+        <span>Make clips</span>
+      </button>
+    </div>
         </div>
         <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10">
           <span class="text-[10px] uppercase font-bold text-zinc-400">Layout:</span>
@@ -1094,9 +1137,9 @@ function goToPage(page) {
   if (pClips) pClips.classList.toggle('hidden', page !== 'clips');
   if (pStudio) pStudio.classList.toggle('hidden', page !== 'studio');
 
-  const base = 'flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition ';
+  const base = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition ';
   const on = 'bg-brand text-brand-ink shadow-sm';
-  const liveOn = 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-sm';
+  const liveOn = 'bg-red-500/15 text-red-300 border border-red-500/30 shadow-sm';
   const off = 'text-zinc-300 hover:text-white hover:bg-white/5';
 
   const nVod = document.getElementById('nav-vod');
@@ -1106,7 +1149,7 @@ function goToPage(page) {
   const nStudio = document.getElementById('nav-studio');
 
   if (nVod) nVod.className = base + (page === 'vod' ? on : off);
-  if (nLive) nLive.className = base + (page === 'live' ? liveOn : off);
+  if (nLive) nLive.className = 'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition ' + (page === 'live' ? liveOn : off);
   nPodcast.className = base + (page === 'podcast' ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/40' : off);
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
@@ -1677,6 +1720,10 @@ function renderClips(clips, title, heatMap) {
         </div>
         <h3 class="text-sm font-bold text-zinc-50 line-clamp-1">${escapeHtml(clip.title)}</h3>
         <p class="text-[11px] text-zinc-500 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
+        ${(clip.description || (clip.hashtags && clip.hashtags.length)) ? `<div class="flex items-center justify-between gap-2 bg-black/30 border border-white/5 rounded-lg px-2.5 py-1.5 text-[11px]">
+          <span class="text-zinc-300 truncate">${escapeHtml((clip.hashtags || []).join(' '))}</span>
+          <button type="button" onclick="copyClipPostText(${idx}, this)" class="text-violet-300 hover:text-white font-semibold shrink-0">Copy post</button>
+        </div>` : ''}
         ${clip.chatSpike ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="messages-square" class="w-3.5 h-3.5"></i>CHAT SPIKE · ${clip.chatSpike.peakCount} msgs in 10s · ${clip.chatSpike.multiple}× normal</div>` : ''}
         ${clip.heatScore != null ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold ${clip.heatScore >= 70 ? 'bg-rose-50 text-rose-700 border border-rose-200' : clip.heatScore >= 45 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-zinc-800 text-zinc-300 border border-zinc-800'}"><i data-lucide="flame" class="w-3.5 h-3.5"></i>HEAT ${clip.heatScore}</div>` : ''}
       </div>
@@ -4221,6 +4268,65 @@ async function buyCreditPack(packId) {
   }
 }
 refreshBilling();
+
+// ── PeakCut-Style Instant URL Preview & Sidebar Streamers ───────────────────
+let oembedTimer = null;
+function clearVodPreview() {
+  const inp = document.getElementById('vod-url');
+  const card = document.getElementById('vod-preview-card');
+  if (inp) inp.value = '';
+  if (card) card.classList.add('hidden');
+}
+function previewVodUrl(raw) {
+  clearTimeout(oembedTimer);
+  const val = String(raw || '').trim();
+  const card = document.getElementById('vod-preview-card');
+  if (!val || !/^https:\/\/.+/i.test(val)) {
+    if (card) card.classList.add('hidden');
+    return;
+  }
+  oembedTimer = setTimeout(async () => {
+    try {
+      const r = await fetch('/api/oembed?url=' + encodeURIComponent(val));
+      const d = await r.json();
+      if (!r.ok || !d.ok) return;
+      const thumb = document.getElementById('vod-preview-thumb');
+      const title = document.getElementById('vod-preview-title');
+      const author = document.getElementById('vod-preview-author');
+      if (title) title.textContent = d.title || 'Ready to clip';
+      if (author) author.textContent = d.author || d.platform || '';
+      if (thumb) {
+        if (d.thumbnail) { thumb.src = d.thumbnail; thumb.classList.remove('hidden'); }
+        else thumb.classList.add('hidden');
+      }
+      if (card) card.classList.remove('hidden');
+    } catch {}
+  }, 350);
+}
+function copyClipPostText(idx, btn) {
+  const c = generatedClips[idx];
+  if (!c) return;
+  const text = [c.title, c.description, (c.hashtags || []).join(' ')].filter(Boolean).join('\n\n');
+  navigator.clipboard?.writeText(text).then(() => {
+    if (btn) { const old = btn.textContent; btn.textContent = 'Copied ✓'; setTimeout(() => btn.textContent = old, 1500); }
+  }).catch(() => {});
+}
+async function loadSidebarStreamers() {
+  try {
+    const r = await fetch('/api/creators');
+    if (!r.ok) return;
+    const creators = await r.json();
+    const el = document.getElementById('sidebar-streamers');
+    if (!el || !Array.isArray(creators) || !creators.length) return;
+    el.innerHTML = creators.slice(0, 6).map(c => `
+      <button type="button" onclick="goToPage('live'); const inp=document.getElementById('live-url'); if(inp){inp.value='${escapeHtml(c.youtube || c.twitch || c.kick || '')}';}" class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-white/5 text-left transition">
+        <span class="w-6 h-6 rounded-full bg-violet-500/20 text-violet-300 flex items-center justify-center text-[10px] font-bold uppercase">${escapeHtml((c.name || 'S')[0])}</span>
+        <span class="truncate text-zinc-300 font-medium">${escapeHtml(c.name || 'Streamer')}</span>
+      </button>
+    `).join('');
+  } catch {}
+}
+loadSidebarStreamers();
 </script>
 </body>
 </html>
