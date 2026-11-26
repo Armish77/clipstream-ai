@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ViraCut — AI Video Clipper &amp; Live Studio</title>
   <meta name="description" content="Turn YouTube, Twitch, and Kick streams into 9:16 viral vertical shorts with dynamic Roman Hinglish &amp; English karaoke captions.">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23C98A4B'/%3E%3Cstop offset='100%25' stop-color='%239A5A24'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M22 20l20 12-20 12V20z' fill='%231A1405'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23D3B078'/%3E%3Cstop offset='100%25' stop-color='%23B98A56'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M22 20l20 12-20 12V20z' fill='%231A1405'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
@@ -15,20 +15,20 @@
         extend: {
           colors: {
             brand: {
-              DEFAULT: '#B06A32', 500: '#C98A4B', 600: '#B06A32',
-              press: '#8F5527', ink: '#FFFFFF', soft: '#F3E7D3',
-              line: '#D9C29A', deep: '#5F7161',
-              neon: '#C98A4B', gold: '#D9A62E',
-              bg: '#F7F1E7', card: '#FFFDF8', cardH: '#FFF8EC',
-              border: '#E7DCC8'
+              DEFAULT: '#B98A56', 500: '#D3B078', 600: '#B98A56',
+              press: '#9C743F', ink: '#FFFFFF', soft: '#F7EFDD',
+              line: '#E3CFA3', deep: '#97A488',
+              neon: '#D3B078', gold: '#D9A62E',
+              bg: '#F3EAD9', card: '#FFFDF8', cardH: '#FFF8EC',
+              border: '#E7D9BE'
             },
-            frame: { DEFAULT: '#F1E9D8', 2: '#EFE6D2', text: '#2A2019', dim: '#857663' },
-            // Coffee Caramel theme: the violet/purple/indigo accent classes are
-            // remapped to a warm caramel scale so every existing accent
+            frame: { DEFAULT: '#F5EDDA', 2: '#F1E6CF', text: '#2E2115', dim: '#8D7960' },
+            // Latte Foam theme: the violet/purple/indigo accent classes are
+            // remapped to a light coffee scale so every existing accent
             // class renders in the new palette.
-            purple: { 50: '#FBF6EC', 100: '#F3E7D3', 200: '#EAD9B8', 300: '#DDBE8A', 400: '#C98A4B', 500: '#B06A32', 600: '#9A5A24', 700: '#7E4A1E', 800: '#5F3A18', 900: '#3F2712', 950: '#2A1A0C' },
-            violet: { 50: '#FBF6EC', 100: '#F3E7D3', 200: '#EAD9B8', 300: '#DDBE8A', 400: '#C98A4B', 500: '#B06A32', 600: '#9A5A24', 700: '#7E4A1E', 800: '#5F3A18', 900: '#3F2712', 950: '#2A1A0C' },
-            indigo: { 500: '#B06A32', 600: '#9A5A24', 700: '#7E4A1E', 950: '#2A1A0C' }
+            purple: { 50: '#FBF7EC', 100: '#F7EFDD', 200: '#EFDFC0', 300: '#E3CFA3', 400: '#D3B078', 500: '#B98A56', 600: '#A67C44', 700: '#8A6535', 800: '#6E4E26', 900: '#4A3319', 950: '#33240F' },
+            violet: { 50: '#FBF7EC', 100: '#F7EFDD', 200: '#EFDFC0', 300: '#E3CFA3', 400: '#D3B078', 500: '#B98A56', 600: '#A67C44', 700: '#8A6535', 800: '#6E4E26', 900: '#4A3319', 950: '#33240F' },
+            indigo: { 500: '#B98A56', 600: '#A67C44', 700: '#8A6535', 950: '#33240F' }
           },
           fontFamily: {
             sans: ['Inter', 'system-ui', 'sans-serif'],
@@ -44,11 +44,11 @@
     html { color-scheme: light; }
     .live-export-player, .live-export-player:fullscreen { object-fit: contain; object-position: center; background: black; }
     body { -webkit-font-smoothing: antialiased; }
-    ::selection { background: #B06A32; color: #FFFFFF; }
-    :focus-visible { outline: 2px solid #B06A32; outline-offset: 2px; }
+    ::selection { background: #B98A56; color: #FFFFFF; }
+    :focus-visible { outline: 2px solid #B98A56; outline-offset: 2px; }
     ::-webkit-scrollbar { width: 10px; height: 10px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #D8CBB2; border-radius: 999px; border: 3px solid #F7F1E7; }
+    ::-webkit-scrollbar-thumb { background: #DECFAF; border-radius: 999px; border: 3px solid #F3EAD9; }
     .phone-shadow { box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 16px 36px -16px rgba(0,0,0,.7); }
     .caption-overlay {
       position: absolute; bottom: 96px; left: 16px; right: 16px;
@@ -74,19 +74,19 @@
     .caption-text.whitecard .caption-word.active { color: #7C3AED; }
     .caption-text.podcast { text-transform: uppercase; font-weight: 800; }
     .caption-text.podcast .caption-word.active { color: #FFCC00; }
-    .pill-active { background: #F3E7D3; border-color: #B06A32; color: #8F5527; }
+    .pill-active { background: #F7EFDD; border-color: #B98A56; color: #8A6535; }
     h1, h2 { font-family: 'Sora', 'Inter', sans-serif; letter-spacing: -0.02em; }
-    input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #B06A32; }
+    input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #B98A56; }
 
-    /* Coffee Caramel Glass Canvas — warm wash, frosted cards, soft warm glow */
-    body { background-color: #F7F1E7 !important; }
+    /* Latte Foam Glass Canvas — light coffee wash, frosted cards, soft warm glow */
+    body { background-color: #F3EAD9 !important; }
     #main-canvas {
       background:
-        radial-gradient(900px 480px at 88% -10%, rgba(95, 113, 97, 0.20), rgba(95, 113, 97, 0) 60%),
-        radial-gradient(1000px 560px at -12% -4%, rgba(201, 138, 75, 0.30), rgba(201, 138, 75, 0) 55%),
-        radial-gradient(820px 620px at 50% 118%, rgba(221, 190, 138, 0.28), rgba(221, 190, 138, 0) 60%),
-        #F7F1E7;
-      color: #2A2019;
+        radial-gradient(900px 480px at 88% -10%, rgba(151, 164, 136, 0.20), rgba(151, 164, 136, 0) 60%),
+        radial-gradient(1000px 560px at -12% -4%, rgba(211, 176, 120, 0.35), rgba(211, 176, 120, 0) 55%),
+        radial-gradient(820px 620px at 50% 118%, rgba(227, 205, 164, 0.40), rgba(227, 205, 164, 0) 60%),
+        #F3EAD9;
+      color: #2E2115;
     }
     #main-canvas .bg-\[\#14121A\],
     #main-canvas .bg-brand-card,
@@ -94,8 +94,8 @@
       background-color: rgba(255, 253, 248, 0.78) !important;
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
-      border-color: #E7DCC8 !important;
-      box-shadow: 0 18px 44px -26px rgba(90, 60, 20, 0.38) !important;
+      border-color: #E7D9BE !important;
+      box-shadow: 0 18px 44px -26px rgba(110, 75, 30, 0.35) !important;
     }
     #main-canvas .bg-black\/50,
     #main-canvas .bg-black\/40,
@@ -104,26 +104,26 @@
     #main-canvas .bg-brand-bg,
     #main-canvas .bg-white\/5,
     #main-canvas .bg-zinc-800 {
-      background-color: #FBF5E9 !important;
-      border-color: #E3D5B8 !important;
-      color: #2A2019 !important;
+      background-color: #FBF6EA !important;
+      border-color: #E9DCC0 !important;
+      color: #2E2115 !important;
     }
     #main-canvas .bg-white\/5:hover,
     #main-canvas .bg-zinc-800:hover {
-      background-color: #F3E7D3 !important;
+      background-color: #F7EFDD !important;
     }
     #main-canvas .text-white,
     #main-canvas .text-zinc-50,
     #main-canvas .text-zinc-100,
     #main-canvas .text-zinc-200 {
-      color: #2A2019 !important;
+      color: #2E2115 !important;
     }
     #main-canvas .text-zinc-300,
     #main-canvas .text-zinc-400 {
-      color: #77644C !important;
+      color: #7E6750 !important;
     }
     #main-canvas .text-zinc-500 {
-      color: #857663 !important;
+      color: #8D7960 !important;
     }
     #main-canvas .border-white\/10,
     #main-canvas .border-white\/5,
@@ -131,7 +131,7 @@
     #main-canvas .border-zinc-700,
     #main-canvas .border-zinc-700\/60,
     #main-canvas .border-zinc-700\/80 {
-      border-color: #E7DCC8 !important;
+      border-color: #E7D9BE !important;
     }
     /* Keep primary colored buttons & cinema video players high-contrast */
     #main-canvas button.bg-red-600,
@@ -142,23 +142,23 @@
     #main-canvas button.from-red-600 * {
       color: #FFFFFF !important;
     }
-    /* Caramel primary buttons take white text + a soft warm glow */
+    /* Latte primary buttons take white text + a soft warm glow */
     #main-canvas button.bg-brand,
     #main-canvas a.bg-brand,
-    #main-canvas button.bg-\[\#B06A32\],
+    #main-canvas button.bg-\[\#B98A56\],
     #main-canvas button.bg-brand *,
     #main-canvas a.bg-brand *,
-    #main-canvas button.bg-\[\#B06A32\] * {
+    #main-canvas button.bg-\[\#B98A56\] * {
       color: #FFFFFF !important;
     }
     #main-canvas button.bg-brand,
     #main-canvas a.bg-brand,
-    #main-canvas button.bg-\[\#B06A32\] {
-      box-shadow: 0 12px 28px -10px rgba(176, 106, 50, 0.65) !important;
+    #main-canvas button.bg-\[\#B98A56\] {
+      box-shadow: 0 12px 28px -10px rgba(185, 138, 86, 0.60) !important;
     }
     #main-canvas .bg-gradient-to-r.from-violet-400 {
-      color: #B06A32 !important;
-      -webkit-text-fill-color: #B06A32 !important;
+      color: #B98A56 !important;
+      -webkit-text-fill-color: #B98A56 !important;
     }
     #main-canvas .aspect-video,
     #main-canvas .aspect-\[9\/16\],
@@ -185,53 +185,53 @@
     #main-canvas select,
     #main-canvas option {
       background-color: #FFFDF8;
-      color: #2A2019;
+      color: #2E2115;
     }
 
     /* Coffee Glass Sidebar + Mobile Header (were dark #101016 / #12121A) */
     body > aside {
-      background-color: rgba(255, 253, 248, 0.66) !important;
+      background-color: rgba(255, 253, 248, 0.60) !important;
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
-      border-color: #E7DCC8 !important;
+      border-color: #E7D9BE !important;
     }
     body > header {
-      background-color: rgba(247, 241, 231, 0.85) !important;
+      background-color: rgba(243, 234, 217, 0.85) !important;
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
-      border-color: #E7DCC8 !important;
+      border-color: #E7D9BE !important;
     }
-    body > aside .text-white, body > header .text-white { color: #2A2019 !important; }
-    body > aside .text-zinc-200, body > header .text-zinc-200 { color: #3A2E20 !important; }
+    body > aside .text-white, body > header .text-white { color: #2E2115 !important; }
+    body > aside .text-zinc-200, body > header .text-zinc-200 { color: #3A2B18 !important; }
     body > aside .text-zinc-300, body > aside .text-zinc-400,
-    body > header .text-zinc-300, body > header .text-zinc-400 { color: #77644C !important; }
-    body > aside .text-zinc-500, body > header .text-zinc-500 { color: #857663 !important; }
-    body > aside .border-white\/10, body > header .border-white\/10 { border-color: #E7DCC8 !important; }
-    body > aside .bg-white\/5, body > header .bg-white\/5 { background-color: rgba(176, 106, 50, 0.08) !important; }
+    body > header .text-zinc-300, body > header .text-zinc-400 { color: #7E6750 !important; }
+    body > aside .text-zinc-500, body > header .text-zinc-500 { color: #8D7960 !important; }
+    body > aside .border-white\/10, body > header .border-white\/10 { border-color: #E7D9BE !important; }
+    body > aside .bg-white\/5, body > header .bg-white\/5 { background-color: rgba(185, 138, 86, 0.08) !important; }
     body > aside .bg-brand-card {
       background-color: rgba(255, 253, 248, 0.75) !important;
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
     }
     body > aside button.bg-brand, body > aside a.bg-brand {
-      box-shadow: 0 12px 28px -10px rgba(176, 106, 50, 0.65) !important;
+      box-shadow: 0 12px 28px -10px rgba(185, 138, 86, 0.60) !important;
     }
 
-    /* Coffee Glass Modals — cards go warm white glass, scrim stays dark */
+    /* Latte Glass Modals — cards go warm white glass, scrim stays dark */
     [id$="-modal"] .bg-brand-card,
     [id$="-modal"] .bg-\[\#14121A\],
     [id$="-modal"] .bg-\[\#151517\] {
       background-color: rgba(255, 253, 248, 0.94) !important;
-      border-color: #E7DCC8 !important;
-      color: #2A2019 !important;
+      border-color: #E7D9BE !important;
+      color: #2E2115 !important;
     }
-    [id$="-modal"] .text-white { color: #2A2019 !important; }
-    [id$="-modal"] .text-zinc-300, [id$="-modal"] .text-zinc-400 { color: #77644C !important; }
-    [id$="-modal"] .text-zinc-500 { color: #857663 !important; }
-    [id$="-modal"] .border-white\/10, [id$="-modal"] .border-white\/5 { border-color: #E7DCC8 !important; }
+    [id$="-modal"] .text-white { color: #2E2115 !important; }
+    [id$="-modal"] .text-zinc-300, [id$="-modal"] .text-zinc-400 { color: #7E6750 !important; }
+    [id$="-modal"] .text-zinc-500 { color: #8D7960 !important; }
+    [id$="-modal"] .border-white\/10, [id$="-modal"] .border-white\/5 { border-color: #E7D9BE !important; }
     [id$="-modal"] .bg-black\/40, [id$="-modal"] .bg-black\/50, [id$="-modal"] .bg-white\/5 {
-      background-color: #FBF5E9 !important;
-      color: #2A2019 !important;
+      background-color: #FBF6EA !important;
+      color: #2E2115 !important;
     }
     [id$="-modal"] button.bg-brand, [id$="-modal"] a.bg-brand,
     [id$="-modal"] button.bg-brand *, [id$="-modal"] a.bg-brand * { color: #FFFFFF !important; }
@@ -425,7 +425,7 @@
         </div>
       </div>
 
-      <button id="start-btn" onclick="openCaptionModal()" class="bg-[#B06A32] hover:bg-[#8F5527] text-white font-bold text-sm px-6 py-2.5 rounded-xl flex items-center justify-center gap-2 shrink-0 transition active:scale-[0.98]">
+      <button id="start-btn" onclick="openCaptionModal()" class="bg-[#B98A56] hover:bg-[#A67C44] text-white font-bold text-sm px-6 py-2.5 rounded-xl flex items-center justify-center gap-2 shrink-0 transition active:scale-[0.98]">
         <i data-lucide="scissors" class="w-4 h-4"></i>
         <span>Make clips</span>
       </button>
@@ -988,7 +988,7 @@
     </div>
 
     <!-- Info banner matching PeakCut -->
-    <div class="bg-gradient-to-r from-[#F3E7D3] via-[#FBF5E9] to-[#F3E7D3] border border-white/10 rounded-2xl p-4 text-xs text-zinc-300 flex items-start gap-3 shadow-lg">
+    <div class="bg-gradient-to-r from-[#F7EFDD] via-[#FBF6EA] to-[#F7EFDD] border border-white/10 rounded-2xl p-4 text-xs text-zinc-300 flex items-start gap-3 shadow-lg">
       <div class="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0 mt-0.5">
         <i data-lucide="sparkles" class="w-4 h-4"></i>
       </div>
@@ -2539,7 +2539,7 @@ function triggerGameJump() {
       particles.push({
         x: player.x + player.w / 2, y: player.y + player.h,
         vx: (Math.random() - 0.5) * 3, vy: -Math.random() * 2,
-        life: 18, color: '#DDBE8A'
+        life: 18, color: '#E3CFA3'
       });
     }
   }
@@ -2736,7 +2736,7 @@ function renderGame() {
   ctx.stroke();
 
   // Ground line (Neon Timeline)
-  ctx.strokeStyle = '#B06A32';
+  ctx.strokeStyle = '#B98A56';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(0, 184);
@@ -2788,7 +2788,7 @@ function renderGame() {
 
   // Draw Player (Scissors Runner with Glow)
   ctx.save();
-  ctx.shadowColor = '#C98A4B';
+  ctx.shadowColor = '#D3B078';
   ctx.shadowBlur = 12;
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '22px sans-serif';
@@ -2802,14 +2802,14 @@ function drawGameIdle() {
   ctx.fillStyle = '#221709';
   ctx.fillRect(0, 0, 680, 200);
 
-  ctx.strokeStyle = '#B06A32';
+  ctx.strokeStyle = '#B98A56';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(0, 184); ctx.lineTo(680, 184);
   ctx.stroke();
 
   ctx.save();
-  ctx.shadowColor = '#C98A4B';
+  ctx.shadowColor = '#D3B078';
   ctx.shadowBlur = 12;
   ctx.font = '22px sans-serif';
   ctx.fillText('✂️', player.x, player.groundY + 22);
@@ -3184,7 +3184,7 @@ function renderLoudness(history, appendOne) {
   if (!items.length) return;
   box.innerHTML = items.map(h => {
     const pct = Math.max(4, Math.min(100, ((Number(h.rmsDb) + 60) / 60) * 100));
-    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${pct > 75 ? '#E5323F' : '#B06A32'}"></div>`;
+    return `<div title="${h.segment ? `${escapeHtml(h.segment)}: ` : ''}${h.rmsDb} dB RMS" class="flex-1 rounded-t" style="height:${pct}%;background:${pct > 75 ? '#E5323F' : '#B98A56'}"></div>`;
   }).join('');
 }
 
@@ -3304,7 +3304,7 @@ function clipCardHtml(c) {
 
         <!-- Action Row -->
         <div class="space-y-2 pt-2 border-t border-white/5">
-          <a href="${escapeAttribute(videoUrl)}" download class="w-full bg-gradient-to-r from-[#C98A4B] to-[#9A5A24] hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-violet-950/30 active:scale-[0.98]">
+          <a href="${escapeAttribute(videoUrl)}" download class="w-full bg-gradient-to-r from-[#D3B078] to-[#B98A56] hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-violet-950/30 active:scale-[0.98]">
             <i data-lucide="download" class="w-4 h-4 fill-white"></i>
             <span>Download 1080×1920 MP4</span>
           </a>
@@ -3981,7 +3981,7 @@ const CAMPAIGNS_DATA = [
     platforms: 'Instagram · TikTok · YouTube',
     avatar: '🔥',
     bgGradient: 'from-violet-600/30 via-purple-950 to-black',
-    accentColor: '#B06A32'
+    accentColor: '#B98A56'
   },
   {
     id: 'tomo-1k',
@@ -4208,7 +4208,7 @@ function renderCampaignsList(list) {
             <span>Open</span>
             <i data-lucide="external-link" class="w-3 h-3"></i>
           </a>
-          <button onclick="clipCampaignCreator('${escapeAttribute(c.creatorUrl)}', '${escapeAttribute(c.bannerTitle)}', '${escapeAttribute(c.title)}', '${escapeAttribute(c.rate)}')" class="flex-1 bg-gradient-to-r from-[#C98A4B] to-[#9A5A24] hover:brightness-110 text-white font-extrabold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-violet-950/20 active:scale-[0.98]">
+          <button onclick="clipCampaignCreator('${escapeAttribute(c.creatorUrl)}', '${escapeAttribute(c.bannerTitle)}', '${escapeAttribute(c.title)}', '${escapeAttribute(c.rate)}')" class="flex-1 bg-gradient-to-r from-[#D3B078] to-[#B98A56] hover:brightness-110 text-white font-extrabold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-violet-950/20 active:scale-[0.98]">
             <i data-lucide="scissors" class="w-3.5 h-3.5 fill-white"></i>
             <span>+ Clip Creator</span>
           </button>
@@ -4428,7 +4428,7 @@ async function buyCreditPack(packId) {
       name: 'ViraCut Studio',
       description: `${order.pack.name} (${order.pack.credits} Credits)`,
       order_id: order.orderId,
-      theme: { color: '#B06A32' },
+      theme: { color: '#B98A56' },
       handler: async (response) => {
         const verRes = await fetch('/api/billing/verify', {
           method: 'POST',
