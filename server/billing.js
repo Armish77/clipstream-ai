@@ -257,6 +257,20 @@ export function createBillingManager(dataDir) {
     };
   }
 
+  function grantCredits(rawWalletId, amount, note = 'Admin grant') {
+    const delta = Math.floor(Number(amount));
+    if (!Number.isFinite(delta) || delta === 0) throw new Error('Invalid credit amount.');
+    const wallet = getOrCreateWallet(rawWalletId);
+    const store = loadStore();
+    const w = store.wallets[wallet.walletId];
+    w.credits = Math.max(0, (w.credits || 0) + delta);
+    w.nonce = randomBytes(4).toString('hex');
+    w.updatedAt = new Date().toISOString();
+    w.history = [{ type: 'admin', credits: delta, note, at: new Date().toISOString() }, ...(w.history || []).slice(0, 19)];
+    saveStore(store);
+    return { walletId: wallet.walletId, credits: w.credits, history: w.history.slice(0, 10), recoveryCode: signRecoveryCode(wallet.walletId, w.credits, w.nonce) };
+  }
+
   return {
     packs: CREDIT_PACKS,
     isGatewayConfigured,

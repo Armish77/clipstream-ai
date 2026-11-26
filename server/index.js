@@ -9,6 +9,7 @@ import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
+import { createAuthManager } from './auth.js';
 import { buildPeakCutAss } from './captions.js';
 
 // Lower background process priority so CPU fan stays quiet
@@ -60,9 +61,11 @@ try {
   }
 } catch {}
 const billing = createBillingManager(DATA_DIR);
+const auth = createAuthManager(DATA_DIR);
+const oauthStates = new Map();
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
-const oauthStates = new Map();
+const authOauthStates = new Map();
 const processJobs = new Map();
 let driveFolderId = null;
 
@@ -2447,6 +2450,109 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // ── Auth & Founder/Admin Console ──────────────────────────────────────────
+  if (url.pathname === '/api/auth/me' && req.method === 'GET') {
+    const user = auth.getSessionUser(req);
+    const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+    const wallet = user ? (user.isAdmin ? { walletId: user.walletId, credits: 999999, unlimited: true } : billing.getOrCreateWallet(user.walletId)) : null;
+    sendJson(res, 200, { user, googleEnabled, wallet });
+    return;
+  }
+  if (url.pathname === '/api/auth/register' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      const user = auth.registerUser(payload.email, payload.password, payload.name);
+      auth.setSessionHeader(res, user, req);
+      const wallet = user.isAdmin ? { walletId: user.walletId, credits: 999999, unlimited: true } : billing.getOrCreateWallet(user.walletId);
+      sendJson(res, 200, { ok: true, user, wallet });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/auth/login' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      const user = auth.loginUser(payload.email, payload.password);
+      auth.setSessionHeader(res, user, req);
+      const wallet = user.isAdmin ? { walletId: user.walletId, credits: 999999, unlimited: true } : billing.getOrCreateWallet(user.walletId);
+      sendJson(res, 200, { ok: true, user, wallet });
+    }).catch(err => sendJson(res, 401, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
+    auth.clearSessionHeader(res);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (url.pathname === '/api/auth/google' && req.method === 'GET') {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId || !process.env.GOOGLE_CLIENT_SECRET) { sendJson(res, 400, { error: "Google sign-in is not configured on this server." }); return; }
+    const proto = req.headers['x-forwarded-proto'] || (process.env.RENDER ? 'https' : 'http');
+    const redirectUri = `${proto}://${req.headers.host}/api/auth/google/callback`;
+    const state = randomBytes(16).toString('hex');
+    authOauthStates.set(state, { redirectUri, exp: Date.now() + 10 * 60 * 1000 });
+    const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' });
+    res.writeHead(302, { Location: `https://accounts.google.com/o/oauth2/v2/auth?${params}` });
+    res.end();
+    return;
+  }
+  if (url.pathname === '/api/auth/google/callback' && req.method === 'GET') {
+    (async () => {
+      try {
+        const code = url.searchParams.get('code') || '';
+        const state = url.searchParams.get('state') || '';
+        const st = authOauthStates.get(state);
+        authOauthStates.delete(state);
+        if (!st || Date.now() > st.exp || !code) throw new Error("Invalid or expired Google OAuth state.");
+        const tokRes = await fetch("https://oauth2.googleapis.com/token", {
+          method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ code, client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, redirect_uri: st.redirectUri, grant_type: 'authorization_code' })
+        });
+        const tok = await tokRes.json();
+        if (!tok.access_token) throw new Error(tok.error_description || "Google token exchange failed.");
+        const uiRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` } });
+        const profile = await uiRes.json();
+        const user = auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
+        auth.setSessionHeader(res, user, req);
+        res.writeHead(302, { Location: '/?auth=google' });
+        res.end();
+      } catch (err) {
+        res.writeHead(302, { Location: '/?auth_error=' + encodeURIComponent(err.message) });
+        res.end();
+      }
+    })();
+    return;
+  }
+  if (url.pathname === '/api/admin/overview' && req.method === 'GET') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    const users = auth.listUsers().map(u => ({
+      ...u,
+      credits: u.isAdmin ? 999999 : billing.getOrCreateWallet(u.walletId).credits,
+    }));
+    const cookiesPath = path.join(DATA_DIR, "cookies.txt");
+    sendJson(res, 200, {
+      ok: true,
+      admin: me,
+      users,
+      stats: {
+        totalUsers: users.length,
+        activeJobs: processJobs.size,
+        billingEnabled: billing.isGatewayConfigured(),
+        cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
+        proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
+        potProvider: Boolean(potProc) || fs.existsSync("/opt/bgutil/server/build/main.js"),
+      }
+    });
+    return;
+  }
+  if (url.pathname === '/api/admin/grant-credits' && req.method === 'POST') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    readJsonBody(req).then(payload => {
+      const updated = billing.grantCredits(payload.walletId, payload.amount, `Granted by ${me.email}`);
+      sendJson(res, 200, { ok: true, ...updated });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
   // ── Razorpay Credit Packs Billing ─────────────────────────────────────────
   if (url.pathname === '/api/billing/config' && req.method === 'GET') {
     sendJson(res, 200, {
@@ -2766,7 +2872,8 @@ const server = http.createServer((req, res) => {
     return;
   }
   async function serveLiveExport(res, walletId, reason, render) {
-    const hold = billing.reserveExport(walletId, reason);
+    const sessUser = auth.getSessionUser(req);
+    const hold = sessUser?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(sessUser?.walletId || walletId, reason);
     if (!hold) return sendJson(res, 402, { error: 'No export credit available.', code: 'INSUFFICIENT_CREDITS' });
     try {
       const result = await render();
@@ -3128,7 +3235,8 @@ const server = http.createServer((req, res) => {
           return;
         }
 
-        hold = billing.reserveExport(p.walletId, 'VOD clip export');
+        const sessUser2 = auth.getSessionUser(req);
+        hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(sessUser2?.walletId || p.walletId, 'VOD clip export');
         if (!hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));

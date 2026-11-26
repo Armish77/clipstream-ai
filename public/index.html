@@ -377,6 +377,10 @@
           <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-400"></i>
           <span>Studio &amp; Schedule</span>
         </button>
+        <button id="nav-admin" onclick="goToPage('admin')" class="hidden w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 border border-amber-500/20">
+          <span class="flex items-center gap-3"><i data-lucide="crown" class="w-4 h-4 text-amber-400"></i><span>Founder Console</span></span>
+          <span class="text-[9px] uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">CEO</span>
+        </button>
       </nav>
 
       <!-- Your Streamers Quick List -->
@@ -394,8 +398,11 @@
       </div>
     </div>
 
-    <!-- Bottom Credits & Drive Card -->
+    <!-- Bottom Auth, Credits & Drive Card -->
     <div class="space-y-2.5 pt-4 border-t border-white/10">
+      <div id="sidebar-auth-card" class="bg-[#161620] border border-white/10 rounded-xl p-3">
+        <button type="button" onclick="openAuthModal()" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Sign in / Sign up</button>
+      </div>
       <div class="bg-[#161620] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
         <div>
           <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Credits</div>
@@ -1171,6 +1178,26 @@
   </div>
 
 </main>
+<!-- PAGE 6: FOUNDER / ADMIN CONSOLE (armishkhochikar@gmail.com only) -->
+<main id="page-admin" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-600 text-[11px] font-bold uppercase mb-1">Founder &amp; CEO Console</div>
+      <h1 class="text-2xl font-extrabold">ViraCut Admin Dashboard</h1>
+      <p class="text-xs text-zinc-400">Manage users, credits, and live server health. Only accessible to armishkhochikar@gmail.com.</p>
+    </div>
+    <button type="button" onclick="loadAdminOverview()" class="px-4 py-2 rounded-xl bg-[#7C3AED] text-white text-xs font-bold">Refresh Data</button>
+  </div>
+  <div id="admin-stats" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3 overflow-x-auto">
+    <h2 class="text-sm font-bold">Registered Users &amp; Credits</h2>
+    <table class="w-full text-left text-xs">
+      <thead><tr class="border-b border-brand-border text-zinc-400"><th class="py-2 pr-3">User</th><th class="py-2 pr-3">Role</th><th class="py-2 pr-3">Credits</th><th class="py-2 pr-3">Last Active</th><th class="py-2">Actions</th></tr></thead>
+      <tbody id="admin-users-tbody"></tbody>
+    </table>
+  </div>
+</main>
+
   <!-- Clean SaaS Footer (Terms, Privacy, Refund, Contact for Razorpay Compliance) -->
   <footer class="max-w-6xl mx-auto mt-12 pt-6 border-t border-[#E5E2EE] flex flex-wrap items-center justify-between gap-3 text-xs text-[#7E798B]">
     <span>© 2026 ViraCut Studio · AI Video Clipper &amp; Live Stream Engine</span>
@@ -1183,6 +1210,47 @@
     </div>
   </footer>
   </div>
+
+<!-- Auth Modal (triggers after pasting link + clicking Make Clips when logged out) -->
+<div id="auth-modal" class="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)closeAuthModal()">
+  <div class="bg-white text-[#18161E] border border-[#E5E2EE] rounded-2xl p-6 max-w-md w-full space-y-4 shadow-2xl">
+    <div class="flex items-center justify-between border-b border-[#E5E2EE] pb-3">
+      <div>
+        <h3 id="auth-modal-title" class="text-lg font-extrabold">Sign in to ViraCut</h3>
+        <p class="text-xs text-[#5C5768]">Continue to clip &amp; export your video in 9:16 HD.</p>
+      </div>
+      <button type="button" onclick="closeAuthModal()" class="text-zinc-500 hover:text-black text-sm font-bold">✕</button>
+    </div>
+
+    <a id="auth-google-btn" href="/api/auth/google" class="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl border border-[#DDD8E8] hover:bg-[#F7F6FA] text-xs font-bold transition">
+      <svg class="w-4 h-4" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.5 14.6 2.6 12 2.6 6.8 2.6 2.6 6.8 2.6 12s4.2 9.4 9.4 9.4c5.4 0 9-3.8 9-9.1 0-.6-.1-1.1-.2-1.6H12z"/></svg>
+      <span>Continue with Google</span>
+    </a>
+
+    <div class="flex items-center gap-2 text-[11px] text-[#7E798B]">
+      <div class="flex-1 h-px bg-[#E5E2EE]"></div><span>or with email</span><div class="flex-1 h-px bg-[#E5E2EE]"></div>
+    </div>
+
+    <div class="flex gap-1 bg-[#F3F1F8] p-1 rounded-xl text-xs font-bold">
+      <button type="button" id="auth-tab-login" onclick="setAuthMode('login')" class="flex-1 py-1.5 rounded-lg bg-white shadow-sm">Sign In</button>
+      <button type="button" id="auth-tab-reg" onclick="setAuthMode('register')" class="flex-1 py-1.5 rounded-lg text-[#5C5768]">Create Account</button>
+    </div>
+
+    <form id="auth-form" onsubmit="submitAuthForm(event)" class="space-y-3 text-xs">
+      <label id="auth-name-wrap" class="hidden flex flex-col gap-1 font-semibold">Full Name
+        <input id="auth-name" type="text" placeholder="Your name" class="border border-[#DDD8E8] rounded-xl px-3 py-2.5 text-sm">
+      </label>
+      <label class="flex flex-col gap-1 font-semibold">Email
+        <input id="auth-email" type="email" required placeholder="you@example.com" class="border border-[#DDD8E8] rounded-xl px-3 py-2.5 text-sm">
+      </label>
+      <label class="flex flex-col gap-1 font-semibold">Password
+        <input id="auth-password" type="password" required minlength="6" placeholder="Min 6 characters" class="border border-[#DDD8E8] rounded-xl px-3 py-2.5 text-sm">
+      </label>
+      <div id="auth-error" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-xl px-3 py-2 text-xs font-medium"></div>
+      <button type="submit" id="auth-submit-btn" class="w-full py-2.5 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold text-sm transition">Sign In &amp; Continue</button>
+    </form>
+  </div>
+</div>
 
 <!-- Clip Trimmer & Caption Editor Modal (OpusClip/Vizard-style) -->
 <div id="clip-editor-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)this.classList.add('hidden')">
@@ -1438,11 +1506,13 @@ function goToPage(page) {
   const pPodcast = document.getElementById('page-podcast');
   const pClips = document.getElementById('page-clips');
   const pStudio = document.getElementById('page-studio');
+  const pAdmin = document.getElementById('page-admin');
   if (pVod) pVod.classList.toggle('hidden', page !== 'vod');
   if (pLive) pLive.classList.toggle('hidden', page !== 'live');
   pPodcast.classList.toggle('hidden', page !== 'podcast');
   if (pClips) pClips.classList.toggle('hidden', page !== 'clips');
   if (pStudio) pStudio.classList.toggle('hidden', page !== 'studio');
+  if (pAdmin) pAdmin.classList.toggle('hidden', page !== 'admin');
 
   const base = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition ';
   const on = 'bg-brand text-brand-ink shadow-sm';
@@ -1463,6 +1533,7 @@ function goToPage(page) {
 
   if (page === 'clips') { renderCampaigns(); renderMyClips(); }
   if (page === 'studio') renderStudio();
+  if (page === 'admin') loadAdminOverview();
   if (page === 'podcast' && !podcastBusy) updatePodcastGameplay('GET');
   window.lucide?.createIcons();
 }
@@ -1482,6 +1553,10 @@ function paintLangBoxes() {
   if (hi) hi.className = chosenLang === 'hinglish' ? on : off;
 }
 function openCaptionModal() {
+  if (!currentUser) {
+    openAuthModal(() => openCaptionModal());
+    return;
+  }
   const modal = document.getElementById('caption-modal');
   if (!modal) return;
   // The quick bar is where clipping starts, so it wins when the picker opens;
@@ -4463,6 +4538,7 @@ async function renderMyClips() {
 <script>
 let billingConfig = { enabled: false, enforced: false, packs: [] };
 function getWalletId() {
+  if (currentUser?.walletId) return currentUser.walletId;
   let id = localStorage.getItem('viracut_wallet_id');
   if (!id) {
     id = 'vc_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -4719,6 +4795,139 @@ function saveClipEdits() {
   document.getElementById('clip-editor-modal').classList.add('hidden');
   renderClips(generatedClips, document.getElementById('clips-title')?.textContent, currentHeatMap);
 }
+
+// ── Auth & Founder Console Workflow ──────────────────────────────────────────
+let currentUser = null;
+let authMode = 'login';
+let pendingAuthAction = null;
+
+function openAuthModal(onSuccess = null) {
+  if (typeof onSuccess === 'function') pendingAuthAction = onSuccess;
+  document.getElementById('auth-error')?.classList.add('hidden');
+  document.getElementById('auth-modal')?.classList.remove('hidden');
+}
+function closeAuthModal() {
+  document.getElementById('auth-modal')?.classList.add('hidden');
+  pendingAuthAction = null;
+}
+function setAuthMode(mode) {
+  authMode = mode === 'register' ? 'register' : 'login';
+  document.getElementById('auth-name-wrap')?.classList.toggle('hidden', authMode !== 'register');
+  document.getElementById('auth-modal-title').textContent = authMode === 'register' ? 'Create your ViraCut account' : 'Sign in to ViraCut';
+  document.getElementById('auth-submit-btn').textContent = authMode === 'register' ? 'Create Account & Continue' : 'Sign In & Continue';
+  document.getElementById('auth-tab-login').className = authMode === 'login' ? 'flex-1 py-1.5 rounded-lg bg-white shadow-sm' : 'flex-1 py-1.5 rounded-lg text-[#5C5768]';
+  document.getElementById('auth-tab-reg').className = authMode === 'register' ? 'flex-1 py-1.5 rounded-lg bg-white shadow-sm' : 'flex-1 py-1.5 rounded-lg text-[#5C5768]';
+}
+function renderAuthSidebar() {
+  const card = document.getElementById('sidebar-auth-card');
+  const navAdmin = document.getElementById('nav-admin');
+  if (navAdmin) navAdmin.classList.toggle('hidden', !currentUser?.isAdmin);
+  if (!card) return;
+  if (!currentUser) {
+    card.innerHTML = `<button type="button" onclick="openAuthModal()" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Sign in / Sign up</button>`;
+    return;
+  }
+  const badge = currentUser.isAdmin
+    ? `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Founder &amp; CEO</span>`
+    : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300">Creator</span>`;
+  card.innerHTML = `
+    <div class="flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5"><span class="text-xs font-bold text-white truncate">${escapeHtml(currentUser.name)}</span>${badge}</div>
+        <div class="text-[10px] text-zinc-400 truncate">${escapeHtml(currentUser.email)}</div>
+      </div>
+      <button type="button" onclick="logoutUser()" class="text-[10px] text-zinc-400 hover:text-white shrink-0 font-semibold">Out</button>
+    </div>`;
+  const bal = document.getElementById('credits-balance-label');
+  if (bal && currentUser.isAdmin) bal.textContent = 'Unlimited (CEO)';
+}
+async function refreshAuth() {
+  try {
+    const r = await fetch('/api/auth/me');
+    const d = await safeReadJson(r);
+    currentUser = d.user || null;
+    const gBtn = document.getElementById('auth-google-btn');
+    if (gBtn) gBtn.classList.toggle('hidden', !d.googleEnabled);
+    renderAuthSidebar();
+    if (d.wallet) applyWalletUpdate(d.wallet);
+    if (currentUser?.isAdmin) {
+      const bal = document.getElementById('credits-balance-label');
+      if (bal) bal.textContent = 'Unlimited (CEO)';
+    }
+  } catch {}
+}
+async function submitAuthForm(e) {
+  e.preventDefault();
+  const errEl = document.getElementById('auth-error');
+  errEl.classList.add('hidden');
+  const email = document.getElementById('auth-email').value.trim();
+  const password = document.getElementById('auth-password').value;
+  const name = document.getElementById('auth-name').value.trim();
+  const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+  try {
+    const r = await fetch(endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, name })
+    });
+    const d = await safeReadJson(r);
+    if (!r.ok || d.error) throw new Error(d.error || 'Authentication failed.');
+    currentUser = d.user;
+    renderAuthSidebar();
+    if (d.wallet) applyWalletUpdate(d.wallet);
+    if (currentUser?.isAdmin) {
+      const bal = document.getElementById('credits-balance-label');
+      if (bal) bal.textContent = 'Unlimited (CEO)';
+    }
+    const cb = pendingAuthAction;
+    closeAuthModal();
+    if (cb) cb();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+}
+async function logoutUser() {
+  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  currentUser = null;
+  renderAuthSidebar();
+  if (currentPage === 'admin') goToPage('vod');
+  refreshBilling();
+}
+async function loadAdminOverview() {
+  const statsEl = document.getElementById('admin-stats');
+  const tbody = document.getElementById('admin-users-tbody');
+  if (!statsEl || !tbody) return;
+  try {
+    const r = await fetch('/api/admin/overview');
+    const d = await safeReadJson(r);
+    if (!r.ok) { tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-red-500">${escapeHtml(d.error || 'Access denied')}</td></tr>`; return; }
+    const s = d.stats || {};
+    statsEl.innerHTML = [
+      ['Total Users', s.totalUsers ?? 0],
+      ['Active Jobs', s.activeJobs ?? 0],
+      ['Razorpay Live', s.billingEnabled ? 'Active' : 'Off'],
+      ['YouTube Cookies / Proxy', `${s.cookiesConfigured ? 'Cookies ✓' : 'No Cookies'} · ${s.proxyConfigured ? 'Proxy ✓' : 'No Proxy'}`],
+    ].map(([k, v]) => `<div class="bg-brand-card border border-brand-border rounded-xl p-4"><div class="text-[11px] text-zinc-400 font-semibold">${k}</div><div class="text-lg font-extrabold mt-1">${v}</div></div>`).join('');
+    tbody.innerHTML = (d.users || []).map(u => `
+      <tr class="border-b border-brand-border">
+        <td class="py-2.5 pr-3"><div class="font-bold">${escapeHtml(u.name)}</div><div class="text-[11px] text-zinc-400">${escapeHtml(u.email)}</div></td>
+        <td class="py-2.5 pr-3">${u.isAdmin ? '<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 font-bold">Founder &amp; CEO</span>' : 'Creator'}</td>
+        <td class="py-2.5 pr-3 font-mono font-bold">${u.isAdmin ? '∞' : u.credits}</td>
+        <td class="py-2.5 pr-3 text-zinc-400">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '—'}</td>
+        <td class="py-2.5">${u.isAdmin ? '—' : `<button type="button" onclick="adminGrantCredits('${escapeAttribute(u.walletId)}', 25)" class="px-2.5 py-1 rounded-lg bg-[#7C3AED] text-white font-bold text-[11px]">+25 Credits</button>`}</td>
+      </tr>`).join('');
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-red-500">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+async function adminGrantCredits(walletId, amount) {
+  await fetch('/api/admin/grant-credits', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ walletId, amount })
+  });
+  loadAdminOverview();
+}
+refreshAuth();
 </script>
 </body>
 </html>
