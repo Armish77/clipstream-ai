@@ -121,18 +121,41 @@ def shot_framing(video_path, start, duration):
         crop = h * 9 / 16
         shots = []
         subjects = []
+        multi_spans = []
 
         def finish_shot():
             # Prefer a window that consistently contains whole faces. Where two
-            # nearby people both fit, the shared composition wins.
+            # nearby people both fit, the shared composition wins. If two people
+            # in the same frame are wider than the 9:16 crop, mark zoomOut=True
+            # so only those required shots zoom out to keep both people visible.
             center = w / 2
-            if subjects:
+            zoom_out = False
+            span_w = crop
+            if multi_spans:
+                med_left = float(np.median([s[0] for s in multi_spans]))
+                med_right = float(np.median([s[1] for s in multi_spans]))
+                needed = med_right - med_left
+                if needed > crop * 0.98:
+                    zoom_out = True
+                    center = max(0.0, min(float(w), (med_left + med_right) / 2.0))
+                    span_w = min(float(w), max(crop, needed * 1.15))
+            if not zoom_out and subjects:
                 def score(candidate):
                     return sum(size * size * max(0, 1 - abs(candidate - x) / crop * 0.35)
                                for x, size in subjects
                                if abs(candidate - x) + min(size, crop * 0.9) / 2 <= crop / 2)
-                center = max(range(w), key=score)
-            shots.append({"t": round(shot_start, 5), "cx": round(center * width / w, 1)})
+                best_c = max(range(w), key=score)
+                if score(best_c) > 0:
+                    center = best_c
+                else:
+                    # Fallback to largest face instead of wall/edge when face is huge
+                    center = max(subjects, key=lambda s: s[1])[0]
+            shots.append({
+                "t": round(shot_start, 5),
+                "cx": round(center * width / w, 1),
+                "zoomOut": zoom_out,
+                "spanW": round(span_w * width / w, 1)
+            })
 
         cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
@@ -152,18 +175,27 @@ def shot_framing(video_path, start, duration):
             if diff > max(24, last_diff * 2.5) and t - shot_start >= 0.24:
                 finish_shot()
                 subjects.clear()
+                multi_spans.clear()
                 shot_start = next_sample = t
             if t >= next_sample:
                 _, faces = detector.detect(cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA))
                 if faces is not None:
-                    subjects.extend((float(x + fw / 2), float(fw)) for x, _, fw, _ in faces[:, :4])
+                    f_list = [(float(x + fw / 2), float(fw)) for x, _, fw, _ in faces[:, :4]]
+                    subjects.extend(f_list)
+                    if len(f_list) >= 2:
+                        max_fw = max(s[1] for s in f_list)
+                        prominent = [s for s in f_list if s[1] >= max_fw * 0.6]
+                        if len(prominent) >= 2:
+                            left = max(0.0, min(s[0] - s[1] * 0.9 for s in prominent))
+                            right = min(float(w), max(s[0] + s[1] * 0.9 for s in prominent))
+                            multi_spans.append((left, right))
                 next_sample = t + 0.35
             previous, last_diff = thumb, diff
             index += 1
         if not index:
             raise ValueError("No frames in requested VOD segment")
         finish_shot()
-        return {"width": width, "height": height, "shots": shots}
+        return {"width": width, "height": height, "fps": fps, "shots": shots}
     finally:
         cap.release()
 

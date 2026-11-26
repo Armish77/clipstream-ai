@@ -1175,6 +1175,28 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
     return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'portrait fill', complex: false };
   }
   if (analysis.shots?.length) {
+    const hasZoomOut = analysis.shots.some(s => s.zoomOut);
+    if (hasZoomOut && analysis.shots.length <= 30) {
+      const segs = [];
+      for (let i = 0; i < analysis.shots.length; i++) {
+        const s = analysis.shots[i];
+        const t0 = Math.max(0, Number(s.t) || 0);
+        const t1 = i + 1 < analysis.shots.length ? Math.max(t0 + 0.05, Number(analysis.shots[i + 1].t)) : duration;
+        const wCrop = s.zoomOut
+          ? Math.min(width, Math.max(cropWidth, Math.round((Number(s.spanW) || width) / 2) * 2))
+          : cropWidth;
+        const maxLeft = Math.max(0, width - wCrop);
+        const xLeft = Math.max(0, Math.min(maxLeft, Math.round(((Number(s.cx) || width / 2) - wCrop / 2) / 2) * 2));
+        const chain = s.zoomOut
+          ? `trim=start=${t0.toFixed(3)}:end=${t1.toFixed(3)},setpts=PTS-STARTPTS,crop=w=${wCrop}:h=${height}:x=${xLeft}:y=0,scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#0B0B0F,setsar=1`
+          : `trim=start=${t0.toFixed(3)}:end=${t1.toFixed(3)},setpts=PTS-STARTPTS,crop=w=${cropWidth}:h=${height}:x=${xLeft}:y=0,scale=1080:1920:flags=lanczos,setsar=1`;
+        segs.push(`[0:v]${chain}[s${i}]`);
+      }
+      const inputs = segs.map((_, i) => `[s${i}]`).join('');
+      const graph = `${segs.join(';')};${inputs}concat=n=${segs.length}:v=1:a=0[v0]`;
+      const previewPath = analysis.shots.map(s => ({ t: Math.max(0, s.t - 0.0001), percent: 100 * Math.max(0, Math.min(1, (s.cx || width / 2) / width)), cut: true }));
+      return { graph, mode: 'shot cut (auto zoom-out 2-shot)', complex: true, clipStart: start, previewPath, previewCenters: [previewPath[0].percent] };
+    }
     const travel = width - cropWidth;
     const shots = analysis.shots.map(({ t, cx }) => ({
       t: Math.max(0, t - 0.0001),
