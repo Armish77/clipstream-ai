@@ -1638,7 +1638,15 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
-  const proxyArgs = process.env.YTDLP_PROXY ? ['--proxy', process.env.YTDLP_PROXY] : [];
+  const rawProxy = (process.env.YTDLP_PROXY || '').trim();
+  const normProxy = (() => {
+    if (!rawProxy) return '';
+    if (/^[a-z]+:\/\//i.test(rawProxy)) return rawProxy;
+    const p4 = rawProxy.split(':');
+    if (p4.length === 4) return `http://${encodeURIComponent(p4[2])}:${encodeURIComponent(p4[3])}@${p4[0]}:${p4[1]}`;
+    return `http://${rawProxy}`;
+  })();
+  const proxyArgs = normProxy ? ['--proxy', normProxy] : [];
   const potArgs = potProc ? ['--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416'] : [];
   const run = async (args, timeout) => {
     const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...proxyArgs, ...potArgs];
