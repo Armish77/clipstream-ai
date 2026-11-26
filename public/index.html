@@ -167,6 +167,11 @@
     #main-canvas #live-error .text-zinc-300 {
       color: #7F1D1D !important;
     }
+    #main-canvas select,
+    #main-canvas option {
+      background-color: #FFFFFF;
+      color: #18161E;
+    }
   </style>
 </head>
 <body class="bg-[#F7F6FA] text-[#18161E] font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
@@ -335,6 +340,9 @@
             <option value="box">Box Pill</option>
             <option value="fill">Fill Wave</option>
             <option value="word">One Word</option>
+            <option value="mrbeast">Big Bold</option>
+            <option value="neon">Neon Glow</option>
+            <option value="twowords">Two Words</option>
             <option value="clean">Clean Soft</option>
             <option value="whitecard">White Card</option>
             <option value="podcast">Podcast Bold</option>
@@ -1004,7 +1012,29 @@
   </div>
 
 </main>
+  <!-- Clean SaaS Footer (Terms, Privacy, Refund, Contact for Razorpay Compliance) -->
+  <footer class="max-w-6xl mx-auto mt-12 pt-6 border-t border-[#E5E2EE] flex flex-wrap items-center justify-between gap-3 text-xs text-[#7E798B]">
+    <span>© 2026 ViraCut Studio · AI Video Clipper &amp; Live Stream Engine</span>
+    <div class="flex flex-wrap items-center gap-4">
+      <button type="button" onclick="openPolicyModal('pricing')" class="hover:text-[#18161E] font-medium">Pricing</button>
+      <button type="button" onclick="openPolicyModal('terms')" class="hover:text-[#18161E] font-medium">Terms</button>
+      <button type="button" onclick="openPolicyModal('privacy')" class="hover:text-[#18161E] font-medium">Privacy</button>
+      <button type="button" onclick="openPolicyModal('refund')" class="hover:text-[#18161E] font-medium">Refund Policy</button>
+      <button type="button" onclick="openPolicyModal('contact')" class="hover:text-[#18161E] font-medium">Contact</button>
+    </div>
+  </footer>
   </div>
+
+<!-- Policy / Legal Modal -->
+<div id="policy-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="bg-white text-[#18161E] border border-[#E5E2EE] rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
+    <div class="flex items-center justify-between border-b border-[#E5E2EE] pb-3">
+      <h3 id="policy-modal-title" class="text-base font-bold">Policy</h3>
+      <button type="button" onclick="document.getElementById('policy-modal').classList.add('hidden')" class="text-zinc-500 hover:text-black text-sm font-bold">✕</button>
+    </div>
+    <div id="policy-modal-body" class="text-xs text-[#5C5768] leading-relaxed space-y-2 max-h-[60vh] overflow-y-auto"></div>
+  </div>
+</div>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- CAPTION STYLE MODAL                                                         -->
@@ -4402,20 +4432,39 @@ function copyClipPostText(idx, btn) {
 }
 async function loadSidebarStreamers() {
   try {
-    const r = await fetch('/api/creators');
+    const r = await fetch('/api/live/creators');
     if (!r.ok) return;
-    const creators = await r.json();
+    const data = await r.json();
+    const creators = Array.isArray(data) ? data : (data.creators || []);
     const el = document.getElementById('sidebar-streamers');
-    if (!el || !Array.isArray(creators) || !creators.length) return;
-    el.innerHTML = creators.slice(0, 6).map(c => `
-      <button type="button" onclick="goToPage('live'); const inp=document.getElementById('live-url'); if(inp){inp.value='${escapeHtml(c.youtube || c.twitch || c.kick || '')}';}" class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-white/5 text-left transition">
+    if (!el || !creators.length) return;
+    el.innerHTML = creators.slice(0, 6).map(c => {
+      const chUrl = c.recordFrom || (c.channels && c.channels[0] && c.channels[0].url) || c.youtube || c.twitch || c.kick || '';
+      return `
+      <button type="button" onclick="goToPage('live'); const inp=document.getElementById('live-url'); if(inp){inp.value='${escapeHtml(chUrl)}';}" class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-white/5 text-left transition">
         <span class="w-6 h-6 rounded-full bg-violet-500/20 text-violet-300 flex items-center justify-center text-[10px] font-bold uppercase">${escapeHtml((c.name || 'S')[0])}</span>
         <span class="truncate text-zinc-300 font-medium">${escapeHtml(c.name || 'Streamer')}</span>
-      </button>
-    `).join('');
+      </button>`;
+    }).join('');
   } catch {}
 }
 loadSidebarStreamers();
+function openPolicyModal(kind) {
+  const modal = document.getElementById('policy-modal');
+  const title = document.getElementById('policy-modal-title');
+  const body = document.getElementById('policy-modal-body');
+  if (!modal || !title || !body) return;
+  const content = {
+    pricing: ['Pricing & Credits', '<p><b>Starter Pack:</b> ₹99 for 25 HD vertical clip exports.</p><p><b>Creator Pack:</b> ₹299 for 100 HD exports.</p><p><b>Studio Pro:</b> ₹699 for 300 HD exports.</p><p>New accounts receive 3 free starter credits to test VOD, Podcast, and Live Clipping.</p>'],
+    terms: ['Terms of Service', '<p>By using ViraCut Studio, you confirm you own or have permission to clip and repurpose the videos or streams you submit. Credits are consumed per clip generation / live session and never expire.</p>'],
+    privacy: ['Privacy Policy', '<p>We process submitted video URLs, audio transcripts, and optional Google Drive OAuth tokens solely to generate and export your clips. We do not sell user data or share uploaded media with third parties.</p>'],
+    refund: ['Refund & Cancellation Policy', '<p>Unused credit packs purchased within 7 days are eligible for a full refund if no credits from the pack were consumed, or if a verified technical failure prevented clip generation. Contact support with your Razorpay Payment ID.</p>'],
+    contact: ['Contact & Support', '<p>For billing, refunds, or technical support, reach us via <b>support@viracut.dpdns.org</b>.</p>'],
+  }[kind] || ['Info', ''];
+  title.textContent = content[0];
+  body.innerHTML = content[1];
+  modal.classList.remove('hidden');
+}
 </script>
 </body>
 </html>
