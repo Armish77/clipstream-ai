@@ -1715,7 +1715,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     info = [fallbackId, fallbackId, cachedDuration].join('\n');
   } else {
     try {
-      info = await run([...formatArgs, '--no-playlist', '--no-warnings', '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
+      info = await run([...formatArgs, '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-playlist', '--no-warnings', '-o', path.join(DOWNLOADS_DIR, '%(id)s.%(ext)s'), '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
     } catch (ytErr) {
       if (isYouTube && fallbackId) {
         pipedMeta = await fetchYouTubeViaPiped(fallbackId, cachedPath);
@@ -1735,9 +1735,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const duration = Number(lines[2]) || 0;
   const finalVideo = path.join(DOWNLOADS_DIR, `${actualId}.mp4`);
   const subtitlePrefix = path.join(DOWNLOADS_DIR, actualId);
-  try {
-    if (!cachedDuration && !pipedMeta) await run(['--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-warnings', '-o', `${subtitlePrefix}.%(ext)s`, inputUrl], 120000);
-  } catch (err) { console.warn('No downloadable captions:', err.message); }
+  // Subtitles already fetched alongside metadata above when available.
   let rawCues = [];
   const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt'));
   if (captionLang === 'english') {
@@ -1978,7 +1976,7 @@ async function computeHeatMap(videoInfo, chatInfo) {
 
   let loud = new Array(n).fill(0);
   try {
-    const points = await measureLoudnessSeries(videoInfo.localPath, bucketSec);
+    const points = (process.env.RENDER || process.env.LOW_MEMORY === '1') && duration < 300 ? null : await measureLoudnessSeries(videoInfo.localPath, bucketSec);
     if (points) {
       const best = new Array(n).fill(-60);
       for (const p of points) {
@@ -2107,7 +2105,8 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
   // 20 seconds before the spike, because chat reacts after the moment.
   // Best-effort: no readable chat replay, no change to the clips.
   let chatInfo = null;
-  if (videoInfo.sourceUrl && framingStyle !== 'podcast') {
+  const isTwitchUrl = /twitch\.tv/i.test(videoInfo.sourceUrl || '');
+  if (videoInfo.sourceUrl && framingStyle !== 'podcast' && (isTwitchUrl || duration >= 1200)) {
     try { chatInfo = await getChatCandidates(videoInfo.sourceUrl, duration, DOWNLOADS_DIR); }
     catch (err) { console.warn('Chat spike analysis failed:', err.message); }
   }
