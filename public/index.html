@@ -236,6 +236,47 @@
     [id$="-modal"] button.bg-brand, [id$="-modal"] a.bg-brand,
     [id$="-modal"] button.bg-brand *, [id$="-modal"] a.bg-brand * { color: #FFFFFF !important; }
     [id$="-modal"] .aspect-video .text-white, [id$="-modal"] .aspect-\[9\/16\] .text-white { color: #FFFFFF !important; }
+    /* ===== Button Effects — lift, warm glow, sheen sweep, tactile press ===== */
+    button, a[download] {
+      transition: transform .18s ease, box-shadow .25s ease, filter .2s ease,
+                  background-color .2s ease, border-color .2s ease, color .2s ease;
+    }
+    button:not(:disabled):hover, a[download]:hover { transform: translateY(-1px); filter: brightness(1.05); }
+    button:not(:disabled):active, a[download]:active { transform: scale(.97); filter: brightness(.98); }
+    body > aside button:not(:disabled):hover, body > header button:not(:disabled):hover { transform: translateX(2px); }
+    /* Primary buttons: sheen sweep + growing warm glow */
+    button.bg-brand, a.bg-brand,
+    button[class*="bg-[#B98A56]"], button[class*="from-[#D3B078]"], a[class*="from-[#D3B078]"] {
+      position: relative; overflow: hidden;
+    }
+    button.bg-brand::after, a.bg-brand::after,
+    button[class*="bg-[#B98A56]"]::after, button[class*="from-[#D3B078]"]::after, a[class*="from-[#D3B078]"]::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(115deg, rgba(255,255,255,0) 30%, rgba(255,255,255,.45) 50%, rgba(255,255,255,0) 70%);
+      transform: translateX(-130%); transition: transform .6s ease;
+    }
+    button.bg-brand:hover::after, a.bg-brand:hover::after,
+    button[class*="bg-[#B98A56]"]:hover::after, button[class*="from-[#D3B078]"]:hover::after, a[class*="from-[#D3B078]"]:hover::after {
+      transform: translateX(130%);
+    }
+    #main-canvas button.bg-brand:hover, #main-canvas a.bg-brand:hover,
+    #main-canvas button[class*="bg-[#B98A56]"]:hover,
+    body > aside button.bg-brand:hover, body > aside a.bg-brand:hover,
+    [id$="-modal"] button.bg-brand:hover, [id$="-modal"] a.bg-brand:hover {
+      box-shadow: 0 18px 36px -10px rgba(185, 138, 86, 0.8) !important;
+    }
+    /* Solid red / emerald buttons get their own glow tint */
+    #main-canvas button.bg-red-600:hover, #main-canvas button.from-red-600:hover {
+      box-shadow: 0 16px 34px -10px rgba(220, 38, 38, 0.55) !important;
+    }
+    #main-canvas button.bg-emerald-600:hover {
+      box-shadow: 0 16px 34px -10px rgba(5, 150, 105, 0.55) !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      button, a[download] { transition: none; }
+      button:hover, a[download]:hover, button:active, a[download]:active { transform: none; }
+      button.bg-brand::after, a.bg-brand::after { display: none; }
+    }
   </style>
 </head>
 <body class="bg-[#F7F6FA] text-[#18161E] font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
