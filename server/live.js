@@ -124,7 +124,8 @@ async function runYtDlp(args, timeout = 90000) {
   const bin = await pythonBin();
   const cookiesPath = path.join(PROJECT_DATA_DIR, 'cookies.txt');
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
-  const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`];
+  const proxyArgs = process.env.YTDLP_PROXY ? ['--proxy', process.env.YTDLP_PROXY] : [];
+  const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...proxyArgs];
   try {
     return (await execFileP(bin, ['-m', 'yt_dlp', ...baseFlags, ...cookieArgs, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   } catch (err) {
