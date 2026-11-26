@@ -3180,7 +3180,19 @@ const server = http.createServer((req, res) => {
           try { silencePlan = await planSilenceRemoval(inputVideo, startTime, duration, timedCaptions); }
           catch (e) { console.warn('Silence removal skipped:', e.message); }
         }
-        const captionsForAss = silencePlan ? silencePlan.captions : timedCaptions;
+        const aspectRatio = ['9:16', '1:1', '16:9'].includes(p.aspectRatio) ? p.aspectRatio : '9:16';
+        if (aspectRatio === '1:1' && !hasFiller) {
+          framing = { graph: 'scale=1080:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1080,setsar=1', mode: 'square 1:1', complex: false };
+        } else if (aspectRatio === '16:9' && !hasFiller) {
+          framing = { graph: 'scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080,setsar=1', mode: 'landscape 16:9', complex: false };
+        }
+        const rawCaps = silencePlan ? silencePlan.captions : timedCaptions;
+        const fillerRe = /^\s*(um+|uh+|uhh+|umm+|err+|hmm+)\s*$/i;
+        const captionsForAss = (p.cleanFillers === false) ? rawCaps : rawCaps.map(c => {
+          const words = Array.isArray(c.words) ? c.words.filter(w => !fillerRe.test(String(w.text || w.word || ''))) : undefined;
+          const text = String(c.text || '').replace(/\b(um+|uh+|uhh+|umm+|err+|hmm+)\b/gi, '').replace(/\s{2,}/g, ' ').trim();
+          return { ...c, text: text || c.text, ...(words ? { words } : {}) };
+        }).filter(c => c.text);
         // Put context-fit captions over the lower edge of the full-frame panel.
         const captionPlacement = template === 'podcast' ? 'podcast-heading' : 'bottom';
         fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), p.hookTitle || '', hookColor, captionPlacement), 'utf8');
