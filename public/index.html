@@ -1787,6 +1787,7 @@ async function requestEpisodeClips(file, url, settings) {
   if (!initRes.ok || !initData.jobId) {
     return { ok: initRes.ok, status: initRes.status, json: async () => initData };
   }
+  let waits = 0;
   for (let i = 0; i < 240; i++) {
     await new Promise(r => setTimeout(r, 2500));
     const pollRes = await fetch(`/api/jobs/${encodeURIComponent(initData.jobId)}`);
@@ -1794,6 +1795,13 @@ async function requestEpisodeClips(file, url, settings) {
     const job = await safeReadJson(pollRes);
     if (job._nonJson) continue;
     if (pollRes.status === 404) return { ok: false, status: 404, json: async () => ({ error: 'Server restarted while processing. Please click Make clips again.' }) };
+    if (job.status === 'waiting') {
+      // The server is retrying in the background (e.g. YouTube is busy):
+      // keep waiting instead of timing out, and say so on the progress card.
+      if (job.message) { try { setProgressText('Still working \u2014 retrying in the background\u2026', job.message); } catch { /* progress card not on this page */ } }
+      if (waits < 560) { waits++; i--; }
+      continue;
+    }
     if (job.status === 'done') return { ok: true, status: 200, json: async () => job.result };
     if (job.status === 'error') return { ok: false, status: 422, json: async () => ({ error: job.error || 'Processing failed.' }) };
   }

@@ -151,7 +151,7 @@ async function runYtDlp(args, timeout = 90000) {
       }
     }
     if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
-      throw new Error('YouTube requires sign-in for this stream. Upload fresh cookies.txt, use Twitch or Kick, or clip a recording in the VOD section.');
+      throw new Error('YouTube is not releasing this stream right now. Please try again in a few minutes, or use a Twitch or Kick link instead.');
     throw err;
   }
 }

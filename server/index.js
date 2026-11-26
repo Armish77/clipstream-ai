@@ -67,6 +67,22 @@ const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
 const processJobs = new Map();
+// YouTube sometimes refuses downloads from server IPs ("sign in to confirm
+// you're not a bot"). Customers must never see that raw error or any mention
+// of cookies: the job waits and retries in the background instead, and any
+// error that does reach a customer is rewritten into a plain message. The
+// real error stays in the server logs only.
+const BOTWALL_RE = /not a bot|sign in to confirm|pass cookies|requires sign-in|cookies\.txt|YOUTUBE_COOKIES/i;
+const BOTWALL_PUBLIC_MESSAGE = 'YouTube is not releasing this video right now, even after automatic retries. Please try again later, or upload the video file instead \u2014 uploads always work.';
+const BOTWALL_WAIT_MESSAGE = 'YouTube is busy right now \u2014 no action needed. We are retrying automatically in the background, and your clips will appear here as soon as it clears.';
+function isBotwallError(err) {
+  return !!err && (err.code === 'YT_BOTWALL' || BOTWALL_RE.test(String(err.message || '')));
+}
+function publicErrorMessage(err) {
+  return isBotwallError(err) ? BOTWALL_PUBLIC_MESSAGE : String((err && err.message) || 'Processing failed.');
+}
+const BOTWALL_RETRY_DELAYS_MS = String(process.env.BOTWALL_RETRY_DELAYS_MS || '90000,240000,420000')
+  .split(',').map(v => Number(v)).filter(v => Number.isFinite(v) && v >= 0);
 let driveFolderId = null;
 
 // Load private local settings without exposing them through the public static directory.
@@ -1691,8 +1707,11 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
           try { return await runOnce(attempt, timeout); } catch (e2) { console.warn('[yt-dlp] fallback failed:', e2.message.slice(-200)); }
         }
       }
-      if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
-        throw new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
+      if (/not a bot|sign in to confirm|pass cookies/i.test(err.message)) {
+        const botwall = new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
+        botwall.code = 'YT_BOTWALL';
+        throw botwall;
+      }
       throw err;
     }
   };
@@ -3104,11 +3123,31 @@ const server = http.createServer((req, res) => {
           const jobId = `job_${randomBytes(6).toString('hex')}`;
           const entry = { jobId, status: 'running', createdAt: Date.now() };
           processJobs.set(jobId, entry);
-          setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
+          let ttlTimer = setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
           sendJson(res, 202, { jobId, status: 'running' });
-          runJob()
-            .then(result => { entry.status = 'done'; entry.result = result; })
-            .catch(err => { entry.status = 'error'; entry.error = err.message; });
+          const attempt = (n) => {
+            runJob()
+              .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; })
+              .catch(err => {
+                if (isBotwallError(err) && n < BOTWALL_RETRY_DELAYS_MS.length) {
+                  // Never show the customer the sign-in/cookies error: park
+                  // the job in a friendly 'waiting' state and retry the whole
+                  // job in the background with widening gaps.
+                  entry.status = 'waiting';
+                  entry.retryCount = n + 1;
+                  entry.message = BOTWALL_WAIT_MESSAGE;
+                  clearTimeout(ttlTimer);
+                  ttlTimer = setTimeout(() => processJobs.delete(jobId), 60 * 60 * 1000).unref();
+                  console.warn(`[jobs] ${jobId}: YouTube bot-wall on attempt ${n + 1}; background retry ${n + 1}/${BOTWALL_RETRY_DELAYS_MS.length} in ${Math.round(BOTWALL_RETRY_DELAYS_MS[n] / 1000)}s. Real error: ${err.message}`);
+                  setTimeout(() => { entry.status = 'running'; delete entry.message; attempt(n + 1); }, BOTWALL_RETRY_DELAYS_MS[n]).unref();
+                } else {
+                  entry.status = 'error';
+                  entry.error = publicErrorMessage(err);
+                  if (isBotwallError(err)) console.warn(`[jobs] ${jobId}: YouTube bot-wall retries exhausted. Real error: ${err.message}`);
+                }
+              });
+          };
+          attempt(0);
           return;
         }
 
@@ -3118,7 +3157,7 @@ const server = http.createServer((req, res) => {
       } catch (err) {
         const clientError = /public HTTPS|usable transcript|captions|duration/i.test(err.message);
         res.writeHead(clientError ? 422 : 500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
+        res.end(JSON.stringify({ error: publicErrorMessage(err) }));
       }
     });
     return;
