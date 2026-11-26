@@ -101,8 +101,6 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
         ]
         if caption_mode == "hinglish":
             base_fields.append(("prompt", "Gaming livestream reaction and commentary in Hinglish and English: Let's go chat, bhai, kya scene hai, gameplay, reaction, mission, GTA, car."))
-        elif caption_mode == "english":
-            base_fields.append(("prompt", "Translate all speech into clean English. Streamer reaction, chat, and gaming moment."))
         elif len(caption_mode) == 2:
             base_fields.append(("language", caption_mode))
 
@@ -153,11 +151,25 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
             attempts = [
                 ("https://api.groq.com/openai/v1/audio/transcriptions", base_fields + word_and_segment),
             ]
+        def translation_is_plausible(candidate):
+            segs = candidate.get("segments") or []
+            word_count = sum(len((s.get("text") or "").split()) for s in segs)
+            span = 0.0
+            for s in segs:
+                try:
+                    span = max(span, float(s.get("end", 0) or 0))
+                except (TypeError, ValueError):
+                    pass
+            return word_count >= max(12, span / 4)
+
         payload = None
         last_error = None
         for attempt_endpoint, attempt_fields in attempts:
             try:
-                payload = post_groq(attempt_endpoint, attempt_fields)
+                candidate = post_groq(attempt_endpoint, attempt_fields)
+                if attempt_endpoint.endswith("/audio/translations") and not translation_is_plausible(candidate):
+                    raise RuntimeError("Groq translation returned an implausibly thin transcript (prompt echo or degenerate decode); falling back")
+                payload = candidate
                 break
             except Exception as attempt_error:
                 last_error = attempt_error
