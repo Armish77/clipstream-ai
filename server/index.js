@@ -11,6 +11,8 @@ import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
 import { createAuthManager } from './auth.js';
 import { buildPeakCutAss } from './captions.js';
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 
 // Lower background process priority so CPU fan stays quiet
 try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
@@ -67,6 +69,22 @@ const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
 const processJobs = new Map();
+// YouTube sometimes refuses downloads from server IPs ("sign in to confirm
+// you're not a bot"). Customers must never see that raw error or any mention
+// of cookies: the job waits and retries in the background instead, and any
+// error that does reach a customer is rewritten into a plain message. The
+// real error stays in the server logs only.
+const BOTWALL_RE = /not a bot|sign in to confirm|pass cookies|requires sign-in|cookies\.txt|YOUTUBE_COOKIES/i;
+const BOTWALL_PUBLIC_MESSAGE = 'YouTube is not releasing this video right now, even after automatic retries. Please try again later, or upload the video file instead \u2014 uploads always work.';
+const BOTWALL_WAIT_MESSAGE = 'YouTube is busy right now \u2014 no action needed. We are retrying automatically in the background, and your clips will appear here as soon as it clears.';
+function isBotwallError(err) {
+  return !!err && (err.code === 'YT_BOTWALL' || BOTWALL_RE.test(String(err.message || '')));
+}
+function publicErrorMessage(err) {
+  return isBotwallError(err) ? BOTWALL_PUBLIC_MESSAGE : String((err && err.message) || 'Processing failed.');
+}
+const BOTWALL_RETRY_DELAYS_MS = String(process.env.BOTWALL_RETRY_DELAYS_MS || '90000,240000,420000')
+  .split(',').map(v => Number(v)).filter(v => Number.isFinite(v) && v >= 0);
 let driveFolderId = null;
 
 // Load private local settings without exposing them through the public static directory.
@@ -1646,6 +1664,86 @@ async function fetchYouTubeViaPiped(videoId, outputPath) {
   return null;
 }
 
+
+// ── GitHub Actions fetch worker ─────────────────────────────────────────────
+// When YouTube refuses this server's own IP, the download can be handed to a
+// GitHub Actions runner (see .github/workflows/fetch-worker.yml): the runner
+// downloads the video on GitHub's machines and hands it back as a private
+// release asset, which we download here and then delete. Enabled only when
+// GH_FETCH_TOKEN is set (a fine-grained token that lives in Render env / the
+// local .env, never in code). Returns { title, duration } like
+// fetchYouTubeViaPiped, or null on any failure.
+async function ghDownloadToFile(url, headers, destPath, timeoutMs) {
+  let res = await fetch(url, { headers: { ...headers, Accept: 'application/octet-stream' }, redirect: 'manual', signal: AbortSignal.timeout(60000) });
+  if ([301, 302, 303, 307, 308].includes(res.status)) {
+    const loc = res.headers.get('location');
+    if (!loc) return false;
+    res = await fetch(loc, { signal: AbortSignal.timeout(timeoutMs) });
+  }
+  if (!res.ok || !res.body) return false;
+  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(destPath));
+  return true;
+}
+
+async function fetchViaGitHubWorker(inputUrl, outputPath) {
+  const token = (process.env.GH_FETCH_TOKEN || '').trim();
+  if (!token) return null;
+  const repo = (process.env.GH_FETCH_REPO || 'Armish77/clipstream-ai').trim();
+  const apiBase = (process.env.GH_FETCH_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
+  const waitMs = Number(process.env.GH_FETCH_TIMEOUT_MS) || 360000;
+  const headers = {
+    'Authorization': `Bearer ${token}`,
+    'Accept': 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'viracut-fetch-worker',
+    'Content-Type': 'application/json'
+  };
+  const jobKey = randomBytes(8).toString('hex');
+  try {
+    const dispatch = await fetch(`${apiBase}/repos/${repo}/actions/workflows/fetch-worker.yml/dispatches`, {
+      method: 'POST', headers, signal: AbortSignal.timeout(30000),
+      body: JSON.stringify({ ref: 'main', inputs: { url: inputUrl, job_key: jobKey } })
+    });
+    if (!dispatch.ok) { console.warn('[gh-worker] dispatch failed: HTTP', dispatch.status); return null; }
+    console.log(`[gh-worker] dispatched fetch job ${jobKey}; waiting for the runner...`);
+    const deadline = Date.now() + waitMs;
+    let release = null;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 15000));
+      const res = await fetch(`${apiBase}/repos/${repo}/releases/tags/fetch-${jobKey}`, { headers, signal: AbortSignal.timeout(30000) }).catch(() => null);
+      if (res && res.ok) { release = await res.json(); break; }
+    }
+    if (!release) { console.warn('[gh-worker] timed out waiting for the runner result'); return null; }
+    const cleanup = () => fetch(`${apiBase}/repos/${repo}/releases/${release.id}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(15000) }).catch(() => {});
+    const assets = release.assets || [];
+    const videoAsset = assets.find(a => a.name === 'video.mp4');
+    if (!videoAsset) { console.warn('[gh-worker] runner produced no video (its download failed too)'); cleanup(); return null; }
+    let meta = {};
+    const metaAsset = assets.find(a => a.name === 'meta.json');
+    if (metaAsset) {
+      const tmpMeta = outputPath + '.meta.json';
+      if (await ghDownloadToFile(`${apiBase}/repos/${repo}/releases/assets/${metaAsset.id}`, headers, tmpMeta, 60000).catch(() => false)) {
+        try { meta = JSON.parse(fs.readFileSync(tmpMeta, 'utf8')); } catch { /* defaults below */ }
+        fs.rmSync(tmpMeta, { force: true });
+      }
+    }
+    const pending = outputPath + '.ghpart';
+    const ok = await ghDownloadToFile(`${apiBase}/repos/${repo}/releases/assets/${videoAsset.id}`, headers, pending, 900000).catch(() => false);
+    cleanup();
+    if (!ok || !fs.existsSync(pending) || fs.statSync(pending).size < 50000) {
+      fs.rmSync(pending, { force: true });
+      console.warn('[gh-worker] asset download failed or file too small');
+      return null;
+    }
+    fs.renameSync(pending, outputPath);
+    console.log(`[gh-worker] fetch job ${jobKey} delivered the video`);
+    return { title: meta.title || 'YouTube Video', duration: Number(meta.duration) || 0 };
+  } catch (err) {
+    console.warn('[gh-worker] failed:', err.message);
+    return null;
+  }
+}
+
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
   const host = parsed.hostname.toLowerCase();
@@ -1691,8 +1789,11 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
           try { return await runOnce(attempt, timeout); } catch (e2) { console.warn('[yt-dlp] fallback failed:', e2.message.slice(-200)); }
         }
       }
-      if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
-        throw new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
+      if (/not a bot|sign in to confirm|pass cookies/i.test(err.message)) {
+        const botwall = new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
+        botwall.code = 'YT_BOTWALL';
+        throw botwall;
+      }
       throw err;
     }
   };
@@ -1722,6 +1823,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     } catch (ytErr) {
       if (isYouTube && fallbackId) {
         pipedMeta = await fetchYouTubeViaPiped(fallbackId, cachedPath);
+        if (!pipedMeta) pipedMeta = await fetchViaGitHubWorker(inputUrl, cachedPath);
         if (pipedMeta) {
           info = [fallbackId, pipedMeta.title, pipedMeta.duration || (await probeDurationSeconds(cachedPath).catch(() => 0))].join('\n');
         } else {
@@ -1774,7 +1876,8 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       await run([...formatArgs, '--no-progress', '--socket-timeout', '30', '--retries', '3', '--merge-output-format', 'mp4', '--no-playlist', '-o', pending, inputUrl], 3600000);
       fs.renameSync(pending, finalVideo);
     } catch (err) {
-      const pipedOk = (!cached && isYouTube && actualId) ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
+      let pipedOk = (!cached && isYouTube && actualId) ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
+      if (!pipedOk && !cached && isYouTube) pipedOk = await fetchViaGitHubWorker(inputUrl, finalVideo);
       if (!cached && !pipedOk) throw err;
       if (cached && !pipedOk) console.warn('Higher-resolution download unavailable; using the cached source.');
     } finally {
@@ -2322,6 +2425,7 @@ const server = http.createServer((req, res) => {
       driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
       cookiesConfigured: hasCookies,
       potProvider: Boolean(potProc) || fs.existsSync('/opt/bgutil/server/build/main.js'),
+      ghWorker: Boolean((process.env.GH_FETCH_TOKEN || '').trim()),
     });
     return;
   }
@@ -2539,6 +2643,7 @@ const server = http.createServer((req, res) => {
         cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
         proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
         potProvider: Boolean(potProc) || fs.existsSync("/opt/bgutil/server/build/main.js"),
+        ghWorker: Boolean((process.env.GH_FETCH_TOKEN || "").trim()),
       }
     });
     return;
@@ -3104,11 +3209,31 @@ const server = http.createServer((req, res) => {
           const jobId = `job_${randomBytes(6).toString('hex')}`;
           const entry = { jobId, status: 'running', createdAt: Date.now() };
           processJobs.set(jobId, entry);
-          setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
+          let ttlTimer = setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
           sendJson(res, 202, { jobId, status: 'running' });
-          runJob()
-            .then(result => { entry.status = 'done'; entry.result = result; })
-            .catch(err => { entry.status = 'error'; entry.error = err.message; });
+          const attempt = (n) => {
+            runJob()
+              .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; })
+              .catch(err => {
+                if (isBotwallError(err) && n < BOTWALL_RETRY_DELAYS_MS.length) {
+                  // Never show the customer the sign-in/cookies error: park
+                  // the job in a friendly 'waiting' state and retry the whole
+                  // job in the background with widening gaps.
+                  entry.status = 'waiting';
+                  entry.retryCount = n + 1;
+                  entry.message = BOTWALL_WAIT_MESSAGE;
+                  clearTimeout(ttlTimer);
+                  ttlTimer = setTimeout(() => processJobs.delete(jobId), 60 * 60 * 1000).unref();
+                  console.warn(`[jobs] ${jobId}: YouTube bot-wall on attempt ${n + 1}; background retry ${n + 1}/${BOTWALL_RETRY_DELAYS_MS.length} in ${Math.round(BOTWALL_RETRY_DELAYS_MS[n] / 1000)}s. Real error: ${err.message}`);
+                  setTimeout(() => { entry.status = 'running'; delete entry.message; attempt(n + 1); }, BOTWALL_RETRY_DELAYS_MS[n]).unref();
+                } else {
+                  entry.status = 'error';
+                  entry.error = publicErrorMessage(err);
+                  if (isBotwallError(err)) console.warn(`[jobs] ${jobId}: YouTube bot-wall retries exhausted. Real error: ${err.message}`);
+                }
+              });
+          };
+          attempt(0);
           return;
         }
 
@@ -3118,7 +3243,7 @@ const server = http.createServer((req, res) => {
       } catch (err) {
         const clientError = /public HTTPS|usable transcript|captions|duration/i.test(err.message);
         res.writeHead(clientError ? 422 : 500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
+        res.end(JSON.stringify({ error: publicErrorMessage(err) }));
       }
     });
     return;

@@ -56,12 +56,12 @@
     }
     .caption-overlay.context-fit { bottom: 96px; }
     .caption-text {
-      display: inline-block; padding: 4px 10px; border-radius: 6px;
-      font-weight: 900; font-size: 14px; text-transform: uppercase; white-space: normal;
-      letter-spacing: .03em; line-height: 1.35;
-      background: transparent; color: #FFFFFF;
-      text-shadow: 0 2px 6px rgba(0,0,0,0.95), 0 0 3px rgba(0,0,0,0.95), 1px 1px 0 #000, -1px -1px 0 #000;
-      max-width: 92%; border: none; box-shadow: none;
+      display: inline-block; padding: 6px 14px; border-radius: 8px;
+      font-weight: 900; font-size: 13px; text-transform: uppercase; white-space: normal;
+      letter-spacing: .03em; line-height: 1.4;
+      background: rgba(0,0,0,0.85); color: #FFD700;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.7); max-width: 90%;
+      border: 1px solid rgba(255,215,0,0.3);
     }
     .caption-word { color: #fff; }
     .caption-word.active { color: #FFD700; }
@@ -277,6 +277,14 @@
     [id$="-modal"] .aspect-video .text-blue-300 { color: #93C5FD !important; }
     #main-canvas .aspect-video .text-yellow-300, #main-canvas .aspect-\[9\/16\] .text-yellow-300,
     [id$="-modal"] .aspect-video .text-yellow-300 { color: #FDE047 !important; }
+    /* Dark sidebar footer cards stay dark in the latte theme — restore their light text */
+    #sidebar-auth-card .text-white { color: #FFFFFF !important; }
+    #sidebar-auth-card .text-zinc-400 { color: #A1A1AA !important; }
+    #sidebar-auth-card .text-amber-300 { color: #FCD34D !important; }
+    #sidebar-auth-card .text-violet-300 { color: #C4B5FD !important; }
+    #sidebar-auth-card .hover\:text-white:hover { color: #FFFFFF !important; }
+    #sidebar-credits-card .text-zinc-500 { color: #A1A1AA !important; }
+    #sidebar-credits-card .text-amber-200 { color: #FDE68A !important; }
     /* ===== Button Effects — lift, warm glow, sheen sweep, tactile press ===== */
     button, a[download] {
       transition: transform .18s ease, box-shadow .25s ease, filter .2s ease,
@@ -361,10 +369,6 @@
           <i data-lucide="home" class="w-4 h-4"></i>
           <span>Home</span>
         </button>
-        <button id="nav-clips" onclick="goToPage('clips')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="folder-kanban" class="w-4 h-4 text-violet-400"></i>
-          <span>All Videos &amp; Clips</span>
-        </button>
         <button id="nav-live" onclick="goToPage('live')" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
           <span class="flex items-center gap-3"><i data-lucide="radio" class="w-4 h-4 text-red-400"></i><span>Streamers &amp; Live</span></span>
           <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
@@ -372,6 +376,10 @@
         <button id="nav-podcast" onclick="goToPage('podcast')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
           <i data-lucide="mic" class="w-4 h-4 text-emerald-400"></i>
           <span>Podcast Clipping</span>
+        </button>
+        <button id="nav-clips" onclick="goToPage('clips')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
+          <i data-lucide="folder-kanban" class="w-4 h-4 text-violet-400"></i>
+          <span>All Videos &amp; Clips</span>
         </button>
         <button id="nav-studio" onclick="goToPage('studio')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
           <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-400"></i>
@@ -398,25 +406,15 @@
       </div>
     </div>
 
-    <!-- Bottom Auth, Credits & Drive Card -->
+    <!-- Bottom Drive, Cookies, Credits & Auth Card -->
     <div class="space-y-2.5 pt-4 border-t border-white/10">
-      <div id="sidebar-auth-card" class="bg-[#161620] border border-white/10 rounded-xl p-3">
-        <button type="button" onclick="openAuthModal()" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Sign in / Sign up</button>
-      </div>
-      <div class="bg-[#161620] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
+      <div id="sidebar-credits-card" class="bg-[#161620] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
         <div>
           <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Credits</div>
           <div id="credits-balance-label" class="text-sm font-extrabold text-amber-200">3 Credits</div>
         </div>
         <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" class="px-2.5 py-1.5 rounded-lg bg-brand hover:bg-brand-500 text-white text-xs font-bold transition">Top up</button>
       </div>
-      <a href="/api/drive/connect" class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs transition">
-        <span class="flex items-center gap-2 text-zinc-200 font-medium">
-          <span id="drive-dot" class="w-2 h-2 rounded-full bg-zinc-500"></span>
-          <span id="drive-status" class="truncate">Google Drive</span>
-        </span>
-        <i data-lucide="cloud" class="w-3.5 h-3.5 text-blue-400"></i>
-      </a>
       <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload Netscape cookies.txt for YouTube access" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs transition">
         <span class="flex items-center gap-2 text-zinc-200 font-medium">
           <span id="cookies-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
@@ -425,6 +423,16 @@
         <i data-lucide="cookie" class="w-3.5 h-3.5 text-amber-400"></i>
       </button>
       <input id="cookies-file-input" type="file" accept=".txt,text/plain" class="hidden" onchange="uploadCookiesFile(this)">
+      <a href="/api/drive/connect" class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs transition">
+        <span class="flex items-center gap-2 text-zinc-200 font-medium">
+          <span id="drive-dot" class="w-2 h-2 rounded-full bg-zinc-500"></span>
+          <span id="drive-status" class="truncate">Google Drive</span>
+        </span>
+        <i data-lucide="cloud" class="w-3.5 h-3.5 text-blue-400"></i>
+      </a>
+      <div id="sidebar-auth-card" class="bg-[#161620] border border-white/10 rounded-xl p-3">
+        <button type="button" onclick="openAuthModal()" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Sign in / Sign up</button>
+      </div>
     </div>
   </aside>
 
@@ -1779,13 +1787,21 @@ async function requestEpisodeClips(file, url, settings) {
   if (!initRes.ok || !initData.jobId) {
     return { ok: initRes.ok, status: initRes.status, json: async () => initData };
   }
-  for (let i = 0; i < 240; i++) {
+  let waits = 0;
+  for (let i = 0; i < 480; i++) {
     await new Promise(r => setTimeout(r, 2500));
     const pollRes = await fetch(`/api/jobs/${encodeURIComponent(initData.jobId)}`);
     if (pollRes.status === 502 || pollRes.status === 503 || pollRes.status === 504) continue;
     const job = await safeReadJson(pollRes);
     if (job._nonJson) continue;
     if (pollRes.status === 404) return { ok: false, status: 404, json: async () => ({ error: 'Server restarted while processing. Please click Make clips again.' }) };
+    if (job.status === 'waiting') {
+      // The server is retrying in the background (e.g. YouTube is busy):
+      // keep waiting instead of timing out, and say so on the progress card.
+      if (job.message) { try { setProgressText('Still working \u2014 retrying in the background\u2026', job.message); } catch { /* progress card not on this page */ } }
+      if (waits < 560) { waits++; i--; }
+      continue;
+    }
     if (job.status === 'done') return { ok: true, status: 200, json: async () => job.result };
     if (job.status === 'error') return { ok: false, status: 422, json: async () => ({ error: job.error || 'Processing failed.' }) };
   }
