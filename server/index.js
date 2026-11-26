@@ -2485,7 +2485,7 @@ const server = http.createServer((req, res) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     if (!clientId || !process.env.GOOGLE_CLIENT_SECRET) { sendJson(res, 400, { error: "Google sign-in is not configured on this server." }); return; }
     const proto = req.headers['x-forwarded-proto'] || (process.env.RENDER ? 'https' : 'http');
-    const redirectUri = `${proto}://${req.headers.host}/api/auth/google/callback`;
+    const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${proto}://${req.headers.host}/drive/callback`;
     const state = randomBytes(16).toString('hex');
     authOauthStates.set(state, { redirectUri, exp: Date.now() + 10 * 60 * 1000 });
     const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' });
@@ -2627,6 +2627,33 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname === '/drive/callback' && req.method === 'GET') {
+    const preState = url.searchParams.get('state') || '';
+    if (authOauthStates.has(preState)) {
+      (async () => {
+        try {
+          const code = url.searchParams.get('code') || '';
+          const st = authOauthStates.get(preState);
+          authOauthStates.delete(preState);
+          if (!st || Date.now() > st.exp || !code) throw new Error('Invalid or expired Google OAuth state.');
+          const tokRes = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ code, client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, redirect_uri: st.redirectUri, grant_type: 'authorization_code' })
+          });
+          const tok = await tokRes.json();
+          if (!tok.access_token) throw new Error(tok.error_description || 'Google token exchange failed.');
+          const uiRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', { headers: { Authorization: `Bearer ${tok.access_token}` } });
+          const profile = await uiRes.json();
+          const user = auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
+          auth.setSessionHeader(res, user, req);
+          res.writeHead(302, { Location: '/?auth=google' });
+          res.end();
+        } catch (err) {
+          res.writeHead(302, { Location: '/?auth_error=' + encodeURIComponent(err.message) });
+          res.end();
+        }
+      })();
+      return;
+    }
     (async () => {
       const state = url.searchParams.get('state') || '';
       const expires = oauthStates.get(state);
