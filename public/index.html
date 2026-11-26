@@ -236,6 +236,47 @@
     [id$="-modal"] button.bg-brand, [id$="-modal"] a.bg-brand,
     [id$="-modal"] button.bg-brand *, [id$="-modal"] a.bg-brand * { color: #FFFFFF !important; }
     [id$="-modal"] .aspect-video .text-white, [id$="-modal"] .aspect-\[9\/16\] .text-white { color: #FFFFFF !important; }
+
+    /* ===== Readable Text on Light — pastel/near-white text deepened for the latte theme ===== */
+    body > aside .text-zinc-50, body > aside .text-zinc-100,
+    body > header .text-zinc-50, body > header .text-zinc-100,
+    [id$="-modal"] .text-zinc-50, [id$="-modal"] .text-zinc-100, [id$="-modal"] .text-zinc-200 { color: #2E2115 !important; }
+    #main-canvas .text-amber-200, body > aside .text-amber-200, body > header .text-amber-200, [id$="-modal"] .text-amber-200 { color: #B45309 !important; }
+    #main-canvas .text-amber-300, body > aside .text-amber-300, body > header .text-amber-300, [id$="-modal"] .text-amber-300 { color: #D97706 !important; }
+    #main-canvas .text-amber-400, body > aside .text-amber-400, body > header .text-amber-400, [id$="-modal"] .text-amber-400 { color: #D97706 !important; }
+    #main-canvas .text-red-200, body > aside .text-red-200, body > header .text-red-200, [id$="-modal"] .text-red-200 { color: #B91C1C !important; }
+    #main-canvas .text-red-300, body > aside .text-red-300, body > header .text-red-300, [id$="-modal"] .text-red-300 { color: #DC2626 !important; }
+    #main-canvas .text-emerald-200, body > aside .text-emerald-200, body > header .text-emerald-200, [id$="-modal"] .text-emerald-200 { color: #047857 !important; }
+    #main-canvas .text-emerald-300, body > aside .text-emerald-300, body > header .text-emerald-300, [id$="-modal"] .text-emerald-300 { color: #059669 !important; }
+    #main-canvas .text-violet-200, body > aside .text-violet-200, body > header .text-violet-200, [id$="-modal"] .text-violet-200 { color: #8A6535 !important; }
+    #main-canvas .text-violet-300, body > aside .text-violet-300, body > header .text-violet-300, [id$="-modal"] .text-violet-300 { color: #A67C44 !important; }
+    #main-canvas .text-violet-400, body > aside .text-violet-400, body > header .text-violet-400, [id$="-modal"] .text-violet-400 { color: #B98A56 !important; }
+    #main-canvas .text-purple-300, body > aside .text-purple-300, body > header .text-purple-300, [id$="-modal"] .text-purple-300 { color: #A67C44 !important; }
+    #main-canvas .text-purple-400, body > aside .text-purple-400, body > header .text-purple-400, [id$="-modal"] .text-purple-400 { color: #B98A56 !important; }
+    #main-canvas .text-blue-300, body > aside .text-blue-300, body > header .text-blue-300, [id$="-modal"] .text-blue-300 { color: #2563EB !important; }
+    #main-canvas .text-orange-300, body > aside .text-orange-300, body > header .text-orange-300, [id$="-modal"] .text-orange-300 { color: #EA580C !important; }
+    #main-canvas .text-yellow-300, body > aside .text-yellow-300, body > header .text-yellow-300, [id$="-modal"] .text-yellow-300 { color: #CA8A04 !important; }
+    #main-canvas .text-yellow-400, body > aside .text-yellow-400, body > header .text-yellow-400, [id$="-modal"] .text-yellow-400 { color: #CA8A04 !important; }
+    #main-canvas .text-slate-300, body > aside .text-slate-300, body > header .text-slate-300, [id$="-modal"] .text-slate-300 { color: #475569 !important; }
+    #main-canvas .text-stone-300, body > aside .text-stone-300, body > header .text-stone-300, [id$="-modal"] .text-stone-300 { color: #57534E !important; }
+    #main-canvas .hover\:text-white:hover, body > aside .hover\:text-white:hover,
+    body > header .hover\:text-white:hover, [id$="-modal"] .hover\:text-white:hover { color: #2E2115 !important; }
+    /* ...but over video / dark preview areas, pastel text stays bright */
+    #main-canvas .aspect-video .text-red-300, #main-canvas .aspect-\[9\/16\] .text-red-300,
+    [id$="-modal"] .aspect-video .text-red-300 { color: #FCA5A5 !important; }
+    #main-canvas .aspect-video .text-emerald-300, #main-canvas .aspect-\[9\/16\] .text-emerald-300,
+    [id$="-modal"] .aspect-video .text-emerald-300 { color: #6EE7B7 !important; }
+    #main-canvas .aspect-video .text-amber-200, #main-canvas .aspect-\[9\/16\] .text-amber-200,
+    [id$="-modal"] .aspect-video .text-amber-200 { color: #FDE68A !important; }
+    #main-canvas .aspect-video .text-amber-300, #main-canvas .aspect-\[9\/16\] .text-amber-300,
+    #main-canvas .aspect-video .text-amber-400, #main-canvas .aspect-\[9\/16\] .text-amber-400,
+    [id$="-modal"] .aspect-video .text-amber-300 { color: #FCD34D !important; }
+    #main-canvas .aspect-video .text-violet-300, #main-canvas .aspect-\[9\/16\] .text-violet-300,
+    [id$="-modal"] .aspect-video .text-violet-300 { color: #E3CFA3 !important; }
+    #main-canvas .aspect-video .text-blue-300, #main-canvas .aspect-\[9\/16\] .text-blue-300,
+    [id$="-modal"] .aspect-video .text-blue-300 { color: #93C5FD !important; }
+    #main-canvas .aspect-video .text-yellow-300, #main-canvas .aspect-\[9\/16\] .text-yellow-300,
+    [id$="-modal"] .aspect-video .text-yellow-300 { color: #FDE047 !important; }
     /* ===== Button Effects — lift, warm glow, sheen sweep, tactile press ===== */
     button, a[download] {
       transition: transform .18s ease, box-shadow .25s ease, filter .2s ease,
