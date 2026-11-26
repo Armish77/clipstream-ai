@@ -1648,7 +1648,7 @@ async function startClipping() {
       captionLang: chosenLang, captionStyle: chosenStyle, framingStyle: framingChoice
     });
     pendingUploadFile = null;
-    const data = await res.json();
+    const data = await safeReadJson(res);
     clearInterval(interval);
 
     if (!res.ok || data.error) {
@@ -1680,6 +1680,12 @@ async function startClipping() {
   }
 }
 
+async function safeReadJson(res) {
+  const txt = await res.text();
+  try { return JSON.parse(txt); }
+  catch { return { _nonJson: true, error: res.status >= 500 ? 'Server is restarting or busy. Please retry in a few seconds.' : `Unexpected response (${res.status})` }; }
+}
+
 async function requestEpisodeClips(file, url, settings) {
   if (file) {
     // HTTP headers only accept a limited character set. Keep uploads usable
@@ -1693,14 +1699,16 @@ async function requestEpisodeClips(file, url, settings) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, ...settings, async: true })
   });
-  const initData = await initRes.json();
+  const initData = await safeReadJson(initRes);
   if (!initRes.ok || !initData.jobId) {
     return { ok: initRes.ok, status: initRes.status, json: async () => initData };
   }
   for (let i = 0; i < 240; i++) {
     await new Promise(r => setTimeout(r, 2500));
     const pollRes = await fetch(`/api/jobs/${encodeURIComponent(initData.jobId)}`);
-    const job = await pollRes.json();
+    if (pollRes.status === 502 || pollRes.status === 503 || pollRes.status === 504) continue;
+    const job = await safeReadJson(pollRes);
+    if (job._nonJson) continue;
     if (job.status === 'done') return { ok: true, status: 200, json: async () => job.result };
     if (job.status === 'error') return { ok: false, status: 422, json: async () => ({ error: job.error || 'Processing failed.' }) };
   }
@@ -1787,7 +1795,7 @@ document.getElementById('podcast-form').addEventListener('submit', async event =
       captionStyle: document.getElementById('podcast-style').value,
       framingStyle: 'podcast'
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!res.ok || data.error) throw new Error(data.error || 'Could not process the episode.');
     podcastGrid.replaceChildren();
     for (const clip of data.clips) renderPodcastCard(clip);
@@ -2343,7 +2351,7 @@ async function uploadReactionTake() {
   msg.textContent = 'Uploading your reaction…';
   try {
     const res = await fetch('/api/reaction-upload', { method: 'POST', headers: { 'Content-Type': type }, body: blob });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!data.id) throw new Error(data.error || 'upload failed');
     if (!clipExtras[reacIdx]) clipExtras[reacIdx] = {};
     clipExtras[reacIdx].reactionId = data.id;
@@ -2518,7 +2526,7 @@ async function uploadCookiesFile(input) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content })
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!res.ok) throw new Error(data.error || 'Could not save cookies.txt');
     applyCookiesStatus(true);
     const errCard = document.getElementById('error-card');
@@ -2534,7 +2542,7 @@ async function uploadCookiesFile(input) {
 async function refreshSystemHealth() {
   try {
     const res = await fetch('/api/health');
-    const data = await res.json();
+    const data = await safeReadJson(res);
     applyCookiesStatus(Boolean(data.cookiesConfigured));
     const pill = document.getElementById('engine-status-pill');
     if (pill && data.ok) {
@@ -3130,7 +3138,7 @@ async function startAutoClip() {
         bufferMin: 20, decideMode: 'both', mustClipMin: 30, triggerWords: 'clip it, clip that',
       }),
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!res.ok || data.error) {
       if (/not live/i.test(data.error || '')) {
         // Not live yet: hand it to Auto-Watch so recording starts by itself.
@@ -3186,7 +3194,7 @@ async function startLive() {
         transcribePeaks: true
       })
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not start live clipping.'); return; }
     liveSession = data.session;
     document.getElementById('live-panel')?.classList.remove('hidden');
@@ -3212,7 +3220,7 @@ async function stopLive() {
   if (!liveSession) return;
   try {
     const res = await fetch('/api/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id }) });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (data.session) liveSession = data.session;
   } catch { /* keep local state */ }
   setLivePill(false);
@@ -3276,7 +3284,7 @@ async function pollLive() {
   try {
     const statusUrl = liveSession ? `/api/live/status?sessionId=${encodeURIComponent(liveSession.id)}` : '/api/live/status';
     const res = await fetch(statusUrl);
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (data.session) {
       liveSession = data.session;
       setLivePill(liveSession.status === 'recording');
@@ -3471,7 +3479,7 @@ let allLiveClipsCache = [];
 async function loadAllLiveClips() {
   try {
     const res = await fetch('/api/live/clips');
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (data.clips && Array.isArray(data.clips)) {
       allLiveClipsCache = data.clips;
       renderLiveClips(liveSession?.clips);
@@ -3522,7 +3530,7 @@ const escReq = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<
 async function loadWatch() {
   try {
     const res = await fetch('/api/live/watch');
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!data.success) return;
     const box = document.getElementById('watch-list');
     if (!box) return;
@@ -3544,7 +3552,7 @@ async function addWatchChannel() {
   if (!url) { showLiveError('Paste a channel link to watch.'); return; }
   try {
     const res = await fetch('/api/live/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not add that channel.'); return; }
     document.getElementById('watch-url').value = '';
     loadWatch();
@@ -3556,7 +3564,7 @@ let creatorsCache = [];
 async function loadCreators() {
   try {
     const res = await fetch('/api/live/creators');
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!data.success) return;
     creatorsCache = data.creators;
     renderCreators();
@@ -3703,7 +3711,7 @@ async function removeWatchChannel(id) {
 async function loadRequests() {
   try {
     const res = await fetch('/api/live/requests');
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (data.success) renderRequests(data);
   } catch { /* panel just keeps its last state */ }
 }
@@ -3753,7 +3761,7 @@ async function addPaidRequest() {
         sessionId: liveSession?.id || null
       })
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not add the request.'); return; }
     document.getElementById('req-name').value = '';
     document.getElementById('req-amount').value = '';
@@ -3778,7 +3786,7 @@ async function reqMakeClip(id, btn) {
   btn.disabled = true; btn.innerHTML = 'Making clip…';
   try {
     const res = await fetch('/api/live/requests/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, walletId: getWalletId() }) });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not make the sponsored clip.'); return; }
     if (typeof data.credits === 'number') applyWalletToUi(data);
@@ -3806,7 +3814,7 @@ async function makeStreamRecap(btn) {
   btn.disabled = true; btn.innerHTML = 'Building recap…';
   try {
     const res = await fetch('/api/live/recap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, walletId: getWalletId() }) });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (!res.ok || data.error) { showLiveError(data.error || 'Could not build the recap.'); return; }
     if (typeof data.credits === 'number') applyWalletToUi(data);
@@ -3819,7 +3827,7 @@ async function makePeakClip(peakId) {
   if (!liveSession) return;
   try {
     const res = await fetch('/api/live/clip-peak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, peakId, walletId: getWalletId() }) });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (typeof data.credits === 'number') applyWalletToUi(data);
   } catch { /* poll will show status */ }
@@ -3844,7 +3852,7 @@ async function manualLiveClip(seconds) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: liveSession.id, seconds, walletId: getWalletId() })
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (typeof data.credits === 'number') applyWalletToUi(data);
     if (!res.ok || data.error) showLiveError(data.error || 'Could not create that clip yet.');
@@ -4398,7 +4406,7 @@ async function renderMyClips() {
   if (!liveBox || !vodBox) return;
   try {
     const res = await fetch('/api/live/clips');
-    const data = await res.json();
+    const data = await safeReadJson(res);
     liveBox.innerHTML = (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs text-zinc-500">No live clips yet. Start a live session to create some.</p>';
   } catch { liveBox.innerHTML = '<p class="text-xs text-zinc-500">Could not load live clips.</p>'; }
   vodBox.innerHTML = generatedClips.length ? generatedClips.map((clip, idx) => `
@@ -4529,7 +4537,7 @@ async function restoreWalletCredits() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ recoveryCode: code })
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (!res.ok) throw new Error(data.error || 'Could not restore credits.');
     applyWalletUpdate(data);
     document.getElementById('restore-code-input').value = '';
