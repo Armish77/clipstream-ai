@@ -1629,19 +1629,21 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
   const run = async (args, timeout) => {
-    const baseFlags = ['--ignore-config', '--no-plugin-dirs', '--js-runtimes', `node:${process.execPath}`];
+    const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`];
     try {
       return await runOnce([...baseFlags, ...cookieArgs, ...args], timeout);
     } catch (err) {
+      console.warn('[yt-dlp] primary attempt failed:', err.message.slice(-300));
       if (/Requested format is not available|Only images are available|not a bot|sign in to confirm|pass cookies/i.test(err.message)) {
         const relaxedArgs = args.map((a, idx) => (idx > 0 && args[idx - 1] === '-f') ? 'bv*+ba/b/best' : a);
         const attempts = [
           ...(cookieArgs.length ? [[...baseFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs]] : []),
+          [...baseFlags, '--extractor-args', 'youtube:player_client=mweb,web_embedded', ...relaxedArgs],
           [...baseFlags, '--extractor-args', 'youtube:player_client=android_vr,ios', ...relaxedArgs],
           [...baseFlags, '--extractor-args', 'youtube:player_client=tv,web_safari', ...relaxedArgs],
         ];
         for (const attempt of attempts) {
-          try { return await runOnce(attempt, timeout); } catch { /* try next fallback */ }
+          try { return await runOnce(attempt, timeout); } catch (e2) { console.warn('[yt-dlp] fallback failed:', e2.message.slice(-200)); }
         }
       }
       if (/not a bot|sign in to confirm|pass cookies/i.test(err.message))
@@ -2276,6 +2278,7 @@ const server = http.createServer((req, res) => {
       ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
       driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
       cookiesConfigured: hasCookies,
+      potProvider: Boolean(potProc) || fs.existsSync('/opt/bgutil/server/build/main.js'),
     });
     return;
   }
@@ -3239,6 +3242,29 @@ function spendCreditOr402(res, walletId, reason) {
 });
 
 const PORT = process.env.PORT || 3001;
+let potProc = null;
+function startPotProvider() {
+  const potEntry = '/opt/bgutil/server/build/main.js';
+  if (!fs.existsSync(potEntry)) return;
+  try {
+    potProc = spawn(process.execPath, [potEntry, '--host', '127.0.0.1', '--port', '4416'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    potProc.stdout?.on('data', d => console.log('[bgutil-pot]', String(d).trim()));
+    potProc.stderr?.on('data', d => console.warn('[bgutil-pot]', String(d).trim()));
+    potProc.on('exit', code => {
+      console.warn(`[bgutil-pot] exited with code ${code}; restarting in 5s...`);
+      potProc = null;
+      setTimeout(startPotProvider, 5000).unref();
+    });
+    console.log('🛡️ PO Token provider started on 127.0.0.1:4416');
+  } catch (err) {
+    console.warn('Could not start bgutil PO Token provider:', err.message);
+  }
+}
+startPotProvider();
+
 setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
 setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
 setInterval(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } } }, 6 * 3600 * 1000);
@@ -3246,6 +3272,7 @@ server.listen(PORT, () => console.log(`🚀 ClipStream AI Engine live on http://
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
+    try { potProc?.kill(); } catch {}
     live.shutdown();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();

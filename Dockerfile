@@ -1,10 +1,11 @@
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    git \
     python3 \
     python3-pip \
     python3-opencv \
@@ -15,10 +16,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV CLIPSTREAM_PYTHON=/usr/bin/python3
 
-RUN pip3 install --no-cache-dir --break-system-packages \
+RUN pip3 install --no-cache-dir --break-system-packages --upgrade \
     "yt-dlp[default]" \
+    bgutil-ytdlp-pot-provider \
     numpy \
     opencv-python-headless
+
+RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
+    && cd /opt/bgutil/server \
+    && npm ci --no-audit --no-fund \
+    && npx tsc \
+    && npm prune --omit=dev
 
 WORKDIR /app
 

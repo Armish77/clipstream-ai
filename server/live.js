@@ -128,7 +128,13 @@ async function runYtDlp(args, timeout = 90000) {
     return (await execFileP(bin, ['-m', 'yt_dlp', ...baseFlags, ...cookieArgs, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
   } catch (err) {
     if (/not a bot|sign in to confirm|pass cookies|Requested format is not available/i.test(err.message)) {
-      for (const extra of [['--extractor-args', 'youtube:player_client=android_vr,ios'], ['--extractor-args', 'youtube:player_client=tv,web_safari']]) {
+      const fallbacks = [
+        ...(cookieArgs.length ? [[...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web']] : []),
+        ['--extractor-args', 'youtube:player_client=mweb,web_embedded'],
+        ['--extractor-args', 'youtube:player_client=android_vr,ios'],
+        ['--extractor-args', 'youtube:player_client=tv,web_safari']
+      ];
+      for (const extra of fallbacks) {
         try {
           return (await execFileP(bin, ['-m', 'yt_dlp', ...baseFlags, ...extra, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
         } catch { /* try next fallback */ }
