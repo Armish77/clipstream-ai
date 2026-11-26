@@ -209,6 +209,33 @@ export function createBillingManager(dataDir) {
     };
   }
 
+  // Holds exist only while this server process is rendering. A restart drops
+  // the unfinished work and its holds without changing the persisted balance.
+  const holds = new Map();
+  function reserveExport(rawId, reason) {
+    if (!isEnforced()) return { release() {}, commit: () => ({ credits: null }) };
+    const { walletId, credits } = getOrCreateWallet(rawId);
+    const count = holds.get(walletId) || 0;
+    if (credits <= count) return null;
+    holds.set(walletId, count + 1);
+    let active = true;
+    function release() {
+      if (!active) return;
+      active = false;
+      const left = holds.get(walletId) - 1;
+      if (left) holds.set(walletId, left);
+      else holds.delete(walletId);
+    }
+    return { release, commit() {
+      if (!active) throw new Error('Export credit reservation already closed.');
+      try {
+        const result = consumeCredit(walletId, reason);
+        if (!result.allowed) throw new Error('Could not settle export credit.');
+        return result;
+      } finally { release(); }
+    } };
+  }
+
   function consumeCredit(rawWalletId, reason = 'Clip export') {
     if (!isEnforced()) return { allowed: true, credits: null, enforced: false };
     const wallet = getOrCreateWallet(rawWalletId);
@@ -238,6 +265,6 @@ export function createBillingManager(dataDir) {
     restoreWallet,
     createOrder,
     verifyAndCredit,
-    consumeCredit,
+    reserveExport,
   };
 }

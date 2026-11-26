@@ -2725,34 +2725,31 @@ const server = http.createServer((req, res) => {
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
-function spendCreditOr402(res, walletId, reason) {
-  const check = billing.consumeCredit(walletId, reason);
-  if (!check.allowed) {
-    sendJson(res, 402, {
-      error: 'You have 0 export credits remaining. Buy a Credit Pack to continue.',
-      code: 'INSUFFICIENT_CREDITS',
-      credits: 0,
-    });
-    return null;
+  async function serveLiveExport(res, walletId, reason, render) {
+    const hold = billing.reserveExport(walletId, reason);
+    if (!hold) return sendJson(res, 402, { error: 'No export credit available.', code: 'INSUFFICIENT_CREDITS' });
+    try {
+      const result = await render();
+      const clip = result.clip;
+      if (clip?.status !== 'ready' || !clip.downloadUrl || !clip.filename ||
+          !fs.statSync(path.join(EXPORTS_DIR, clip.filename)).size) {
+        throw new Error(clip?.error || 'Export did not produce a clip.');
+      }
+      const { credits, recoveryCode } = hold.commit();
+      sendJson(res, 200, { success: true, ...result, credits, recoveryCode });
+    } catch (err) { sendJson(res, 422, { error: err.message }); }
+    finally { hold.release(); }
   }
-  return check;
-}
 
   if (url.pathname === '/api/live/clip' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      const creditCheck = spendCreditOr402(res, payload.walletId, 'Live clip');
-      if (!creditCheck) return;
-      try { sendJson(res, 200, { success: true, clip: await live.manualClip(payload.sessionId, payload.seconds), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
-      catch (err) { sendJson(res, 422, { error: err.message }); }
+      return serveLiveExport(res, payload.walletId, 'Live clip', async () => ({ clip: await live.manualClip(payload.sessionId, payload.seconds) }));
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/live/clip-peak' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      const creditCheck = spendCreditOr402(res, payload.walletId, 'Live peak clip');
-      if (!creditCheck) return;
-      try { sendJson(res, 200, { success: true, clip: await live.clipPeak(payload.sessionId, payload.peakId), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
-      catch (err) { sendJson(res, 422, { error: err.message }); }
+      return serveLiveExport(res, payload.walletId, 'Live peak clip', async () => ({ clip: await live.clipPeak(payload.sessionId, payload.peakId) }));
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
@@ -2825,10 +2822,7 @@ function spendCreditOr402(res, walletId, reason) {
   }
   if (url.pathname === '/api/live/recap' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      const creditCheck = spendCreditOr402(res, payload.walletId, 'Live stream recap');
-      if (!creditCheck) return;
-      try { sendJson(res, 200, { success: true, clip: await live.makeRecap(payload.sessionId), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
-      catch (err) { sendJson(res, 422, { error: err.message }); }
+      return serveLiveExport(res, payload.walletId, 'Live stream recap', async () => ({ clip: await live.makeRecap(payload.sessionId) }));
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
@@ -2853,10 +2847,7 @@ function spendCreditOr402(res, walletId, reason) {
   }
   if (url.pathname === '/api/live/requests/clip' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      const creditCheck = spendCreditOr402(res, payload.walletId, 'Sponsored live clip');
-      if (!creditCheck) return;
-      try { sendJson(res, 200, { success: true, ...(await live.clipRequest(payload.id)), credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }); }
-      catch (err) { sendJson(res, 422, { error: err.message }); }
+      return serveLiveExport(res, payload.walletId, 'Sponsored live clip', () => live.clipRequest(payload.id));
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
@@ -3071,6 +3062,7 @@ function spendCreditOr402(res, walletId, reason) {
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
+      let hold;
       try {
         const p = JSON.parse(body || '{}');
         const startTime = Number(p.startTime);
@@ -3096,14 +3088,14 @@ function spendCreditOr402(res, walletId, reason) {
           return;
         }
 
-        const creditCheck = billing.consumeCredit(p.walletId, 'VOD clip export');
-        if (!creditCheck.allowed) {
+        hold = billing.reserveExport(p.walletId, 'VOD clip export');
+        if (!hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));
           return;
         }
 
-        const exportId = Date.now();
+        const exportId = Date.now() + '-' + randomBytes(4).toString('hex');
         const filename = `viral-clip-${exportId}.mp4`;
         const outputPath = path.join(EXPORTS_DIR, filename);
         const assPath = path.join(EXPORTS_DIR, `sub-${exportId}.ass`);
@@ -3223,7 +3215,8 @@ function spendCreditOr402(res, walletId, reason) {
         ffmpegArgs.push('-t', String(duration), ...getH264EncoderArgs(EXPORT_BITRATE, template === 'podcast'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
-        execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, async (err) => {
+        const err = await new Promise(resolve => execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, resolve));
+        {
           // Clean up temp srt
           try { if (fs.existsSync(assPath)) fs.unlinkSync(assPath); } catch {}
           try { if (stickerPath && fs.existsSync(stickerPath)) fs.unlinkSync(stickerPath); } catch {}
@@ -3245,15 +3238,17 @@ function spendCreditOr402(res, walletId, reason) {
             try { await applyMusicBed(outputPath, musicStyle); musicApplied = true; }
             catch (e) { console.warn('Music bed failed; export kept without it:', e.message); }
           }
+          if (!fs.statSync(outputPath).size) throw new Error('Export produced an empty file.');
+          const creditCheck = hold.commit();
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); } catch (e) { driveError = e.message; console.warn('Drive clip sync:', e.message); }
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }));
-        });
+        }
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
-      }
+      } finally { hold?.release(); }
     });
     return;
   }
