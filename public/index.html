@@ -4786,14 +4786,10 @@ refreshAuth();
       <button type="button" onclick="closeAdModal()" class="text-xs text-zinc-400 hover:text-white px-2 py-1 font-bold">✕</button>
     </div>
 
-    <!-- Ad Creative Slot (drop Google AdSense / VAST / sponsor creative here) -->
-    <div id="ad-slot" class="rounded-2xl border border-[#E3CFA3]/20 bg-gradient-to-br from-[#231C14] to-[#120F0B] p-5 text-center space-y-3">
-      <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#D3B078] to-[#B98A56] text-[#18120B] font-extrabold text-sm flex items-center justify-center mx-auto shadow-lg">
-        AD
-      </div>
-      <div class="space-y-1">
-        <div class="text-sm font-bold text-[#FFFDF8]">ViraCut Studio — Zero-Cost Creator Engine</div>
-        <p class="text-[11px] text-[#B8A99A]">Auto-reframing, karaoke captions &amp; instant 9:16 HD exports powered by creator support.</p>
+    <!-- Ad Creative Slot (Adsterra Native Banner — free-tier only) -->
+    <div id="ad-slot" class="rounded-2xl border border-[#E3CFA3]/20 bg-gradient-to-br from-[#231C14] to-[#120F0B] p-4 text-center space-y-3">
+      <div id="container-1ebcae2a651d24d6e2413734875c0fce" class="min-h-[96px] w-full overflow-hidden rounded-xl flex items-center justify-center text-[11px] text-[#B8A99A]">
+        Loading sponsored offer…
       </div>
       <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
         <div id="ad-progress-bar" class="h-full w-0 bg-gradient-to-r from-[#D3B078] to-[#B98A56] transition-all duration-300"></div>
@@ -4816,6 +4812,28 @@ refreshAuth();
 let adChallengeId = null;
 let adTimerInterval = null;
 let adPendingCallback = null;
+let adsterraNativeLoaded = false;
+let adsterraSocialLoaded = false;
+
+function ensureAdsterraNativeLoaded() {
+  if (adsterraNativeLoaded || window.isPaidUser || currentUser?.isAdmin) return;
+  adsterraNativeLoaded = true;
+  const s = document.createElement('script');
+  s.async = true;
+  s.setAttribute('fetchpriority', 'high');
+  s.setAttribute('data-cfasync', 'false');
+  s.src = 'https://bauval.org/21/1ebcae2a651d24d6e2413734875c0fce';
+  document.head.appendChild(s);
+}
+
+function ensureAdsterraSocialBarLoaded() {
+  if (adsterraSocialLoaded || window.isPaidUser || currentUser?.isAdmin) return;
+  adsterraSocialLoaded = true;
+  const s = document.createElement('script');
+  s.setAttribute('data-cfasync', 'false');
+  s.src = 'https://bauval.org/14/c11815021ae0876db1fbbac1c7a1f3be';
+  document.body.appendChild(s);
+}
 
 function getValidAdToken() {
   try {
@@ -4827,6 +4845,7 @@ function getValidAdToken() {
 
 function syncWatermarkBadges() {
   const isPaid = !!window.isPaidUser || !!currentUser?.isAdmin;
+  if (!isPaid) ensureAdsterraSocialBarLoaded();
   document.querySelectorAll('[id^="wm-row-"]').forEach(row => {
     row.classList.toggle('hidden', isPaid);
     row.classList.toggle('flex', !isPaid);
@@ -4860,6 +4879,7 @@ async function openAdModal(onUnlocked = null) {
   if (!modal) return;
   errEl?.classList.add('hidden');
   modal.classList.remove('hidden');
+  ensureAdsterraNativeLoaded();
   if (bar) bar.style.width = '0%';
   if (btn) { btn.disabled = true; btn.textContent = 'Please wait 15s…'; }
   if (txt) txt.textContent = '15s remaining…';
