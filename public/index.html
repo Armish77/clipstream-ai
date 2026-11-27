@@ -4320,6 +4320,16 @@ async function renderMyClips() {
       </button>
     </div>
 
+    <div class="rounded-xl border border-white/10 bg-black/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="text-xs font-bold text-white">Invite a Creator → Both Get +5 Free Credits</div>
+        <div class="text-[11px] text-zinc-400">Share your invite link in Discord, WhatsApp, or YouTube comments.</div>
+      </div>
+      <button type="button" id="copy-ref-btn" onclick="copyReferralLink()" class="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition shrink-0">
+        Copy Invite Link
+      </button>
+    </div>
+
     <div id="credit-packs-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
 
     <div class="pt-3 border-t border-white/10 flex flex-wrap items-center gap-2 text-xs">
@@ -4887,7 +4897,10 @@ function getValidAdToken() {
 
 function syncWatermarkBadges() {
   const isPaid = !!window.isPaidUser || !!currentUser?.isAdmin;
-  if (!isPaid) ensureAdsterraSocialBarLoaded();
+  // Zero-friction first visit: only load Social Bar after user has generated clips
+  if (!isPaid && typeof generatedClips !== 'undefined' && generatedClips.length > 0) {
+    ensureAdsterraSocialBarLoaded();
+  }
   document.querySelectorAll('[id^="wm-row-"]').forEach(row => {
     row.classList.toggle('hidden', isPaid);
     row.classList.toggle('flex', !isPaid);
@@ -4929,6 +4942,7 @@ async function openAdModal(onUnlocked = null, opts = {}) {
   errEl?.classList.add('hidden');
   modal.classList.remove('hidden');
   ensureAdsterraNativeLoaded();
+  ensureAdsterraSocialBarLoaded();
   if (bar) bar.style.width = '0%';
   if (btn) { btn.disabled = true; btn.textContent = 'Please wait 15s…'; }
   if (txt) txt.textContent = '15s remaining…';
@@ -5017,6 +5031,49 @@ function startAdForCredit() {
     claimLabel: 'Claim +1 Credit & Continue'
   });
 }
+
+function copyReferralLink() {
+  const link = `${window.location.origin}/?ref=${encodeURIComponent(getWalletId())}`;
+  navigator.clipboard?.writeText(link).then(() => {
+    const btn = document.getElementById('copy-ref-btn');
+    if (btn) {
+      btn.textContent = 'Copied Invite Link ✓';
+      setTimeout(() => { btn.textContent = 'Copy Invite Link'; }, 2000);
+    }
+  }).catch(() => prompt('Copy your invite link:', link));
+}
+
+(function initReferralCapture() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('ref');
+    if (ref && ref.trim()) {
+      localStorage.setItem('viracut_pending_ref', ref.trim());
+      params.delete('ref');
+      const clean = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (clean ? `?${clean}` : ''));
+    }
+    const pending = localStorage.getItem('viracut_pending_ref');
+    if (pending) {
+      setTimeout(async () => {
+        try {
+          const r = await fetch('/api/referral/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ walletId: getWalletId(), referrerId: pending })
+          });
+          const d = await r.json();
+          if (d.claimed) {
+            localStorage.removeItem('viracut_pending_ref');
+            applyWalletUpdate(d);
+          } else if (d.reason === 'Referral already claimed.') {
+            localStorage.removeItem('viracut_pending_ref');
+          }
+        } catch {}
+      }, 1500);
+    }
+  } catch {}
+})();
 </script>
 </body>
 </html>

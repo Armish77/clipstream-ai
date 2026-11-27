@@ -2714,7 +2714,7 @@ function formatAssTime(sec) {
 }
 function appendWatermarkToAss(assText, durationSec) {
   const end = formatAssTime(durationSec);
-  const line = `Dialogue: 5,0:00:00.00,${end},Default,,0,36,36,,{\\an9\\fnArial\\fs30\\b1\\1c&HFFFFFF&\\3c&H000000&\\bord1.5\\shad0\\alpha&H70&}ViraCut.ai`;
+  const line = `Dialogue: 5,0:00:00.00,${end},Default,,0,36,36,,{\\an9\\fnArial\\fs28\\b1\\1c&HFFFFFF&\\3c&H000000&\\bord1.5\\shad0\\alpha&H68&}viracut.dpdns.org`;
   return `${assText.trimEnd()}\n${line}\n`;
 }
 
@@ -2758,6 +2758,16 @@ function appendWatermarkToAss(assText, durationSec) {
       if (usedAdTokens.size > 5000) usedAdTokens.clear();
       usedAdTokens.add(adToken);
       sendJson(res, 200, { ok: true, ...updated });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
+  if (url.pathname === '/api/referral/claim' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      const sessUser = auth.getSessionUser(req);
+      const walletId = sessUser?.walletId || payload?.walletId;
+      const result = billing.claimReferral(walletId, payload?.referrerId);
+      sendJson(res, 200, result);
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }

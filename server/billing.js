@@ -321,6 +321,52 @@ export function createBillingManager(dataDir, persister = null) {
     };
   }
 
+  function claimReferral(rawNewWalletId, rawReferrerId) {
+    const newId = sanitizeWalletId(rawNewWalletId);
+    const refId = sanitizeWalletId(rawReferrerId);
+    if (!rawReferrerId || newId === refId) {
+      return { claimed: false, reason: 'Invalid referral.' };
+    }
+    const store = loadStore();
+    if (!store.wallets[refId]) {
+      return { claimed: false, reason: 'Referrer not found.' };
+    }
+    if (!store.wallets[newId]) {
+      store.wallets[newId] = {
+        credits: FREE_STARTER_CREDITS,
+        nonce: randomBytes(4).toString('hex'),
+        updatedAt: new Date().toISOString(),
+        history: [{ type: 'bonus', credits: FREE_STARTER_CREDITS, note: 'Free starter credits', at: new Date().toISOString() }],
+      };
+    }
+    const nw = store.wallets[newId];
+    if (nw.referredBy) {
+      return { claimed: false, reason: 'Referral already claimed.' };
+    }
+    const rw = store.wallets[refId];
+    const now = new Date().toISOString();
+    nw.referredBy = refId;
+    nw.credits = (nw.credits || 0) + 5;
+    nw.nonce = randomBytes(4).toString('hex');
+    nw.updatedAt = now;
+    nw.history = [{ type: 'referral', credits: 5, note: 'Joined via creator invite (+5 credits)', at: now }, ...(nw.history || []).slice(0, 19)];
+
+    rw.credits = (rw.credits || 0) + 5;
+    rw.referralsCount = (rw.referralsCount || 0) + 1;
+    rw.nonce = randomBytes(4).toString('hex');
+    rw.updatedAt = now;
+    rw.history = [{ type: 'referral', credits: 5, note: 'Friend joined via your invite (+5 credits)', at: now }, ...(rw.history || []).slice(0, 19)];
+
+    saveStore(store);
+    return {
+      claimed: true,
+      bonus: 5,
+      walletId: newId,
+      credits: nw.credits,
+      recoveryCode: signRecoveryCode(newId, nw.credits, nw.nonce),
+    };
+  }
+
   return {
     packs: CREDIT_PACKS,
     isGatewayConfigured,
@@ -333,5 +379,6 @@ export function createBillingManager(dataDir, persister = null) {
     reserveExport,
     grantCredits,
     grantAdCredit,
+    claimReferral,
   };
 }
