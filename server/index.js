@@ -2447,6 +2447,7 @@ const server = http.createServer((req, res) => {
       cookiesConfigured: hasCookies,
       potProvider: Boolean(potProc) || fs.existsSync('/opt/bgutil/server/build/main.js'),
       ghWorker: Boolean((process.env.GH_FETCH_TOKEN || '').trim()),
+      warp: warpState === 'on',
     });
     return;
   }
@@ -3758,6 +3759,8 @@ function appendWatermarkToAss(assText, durationSec) {
 
 const PORT = process.env.PORT || 3001;
 let potProc = null;
+let warpState = 'off';
+let warpProc = null;
 function startPotProvider() {
   const potEntry = '/opt/bgutil/server/build/main.js';
   if (!fs.existsSync(potEntry)) return;
@@ -3779,6 +3782,71 @@ function startPotProvider() {
   }
 }
 startPotProvider();
+
+// Cloudflare WARP egress (added 2026-11-27): YouTube refuses this server's
+// datacenter address, so yt-dlp requests can leave through Cloudflare's free
+// WARP consumer network instead. warp-plus is a single userspace binary
+// (shipped in the Docker image at /opt/warp/warp-plus) that registers its
+// own free WARP identity and exposes a SOCKS5 proxy on 127.0.0.1:40000.
+// Fully best-effort: binary missing (local dev) or tunnel down = fetching
+// behaves exactly as before. When the tunnel verifies (Cloudflare trace
+// reports warp=on), YTDLP_PROXY is pointed at it unless an operator proxy
+// is already configured.
+let warpRestarts = 0;
+function checkWarpEgress() {
+  return new Promise(resolve => {
+    const py = process.env.CLIPSTREAM_PYTHON || 'python3';
+    const code = "import socks, socket, urllib.request\nsocks.set_default_proxy(socks.SOCKS5, '127.0.0.1', 40000, rdns=True)\nsocket.socket = socks.socksocket\nprint(urllib.request.urlopen('https://www.cloudflare.com/cdn-cgi/trace', timeout=12).read().decode())";
+    execFile(py, ['-c', code], { timeout: 20000, windowsHide: true }, (err, stdout) => {
+      resolve(!err && /warp=on/.test(stdout || ''));
+    });
+  });
+}
+function startWarp() {
+  const bin = '/opt/warp/warp-plus';
+  if (!fs.existsSync(bin)) return;
+  try {
+    const warpDir = path.join(DATA_DIR, 'warp');
+    fs.mkdirSync(warpDir, { recursive: true });
+    warpProc = spawn(bin, ['-b', '127.0.0.1:40000', '--cache-dir', warpDir], {
+      cwd: warpDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    warpProc.stdout?.on('data', d => console.log('[warp]', String(d).trim().slice(0, 300)));
+    warpProc.stderr?.on('data', d => console.warn('[warp]', String(d).trim().slice(0, 300)));
+    warpProc.on('exit', code => {
+      console.warn(`[warp] exited with code ${code}`);
+      warpProc = null;
+      if (warpState === 'on') {
+        warpState = 'off';
+        if ((process.env.YTDLP_PROXY || '') === 'socks5h://127.0.0.1:40000') delete process.env.YTDLP_PROXY;
+      }
+      if (warpRestarts < 6) { warpRestarts += 1; setTimeout(startWarp, 10000).unref(); }
+    });
+    console.log('[warp] egress starting on 127.0.0.1:40000');
+    (async () => {
+      for (let i = 0; i < 30 && warpState !== 'on'; i += 1) {
+        await new Promise(r => setTimeout(r, 4000));
+        if (!warpProc) return;
+        if (await checkWarpEgress()) {
+          warpState = 'on';
+          if (!(process.env.YTDLP_PROXY || '').trim()) {
+            process.env.YTDLP_PROXY = 'socks5h://127.0.0.1:40000';
+            console.log('[warp] egress active - yt-dlp now routes via Cloudflare WARP');
+          } else {
+            console.log('[warp] egress active - operator proxy already set, YTDLP_PROXY untouched');
+          }
+          return;
+        }
+      }
+      if (warpState !== 'on') console.warn('[warp] egress did not come up; fetching continues without it');
+    })().catch(err => console.warn('[warp] check failed:', err.message));
+  } catch (err) {
+    console.warn('Could not start WARP egress:', err.message);
+  }
+}
+startWarp();
 
 await persister.init([
   'users.json',

@@ -20,6 +20,7 @@ RUN pip3 install --no-cache-dir --break-system-packages --upgrade --pre \
     "yt-dlp[default]" \
     yt-dlp-ejs \
     bgutil-ytdlp-pot-provider \
+    PySocks \
     numpy \
     opencv-python-headless
 
@@ -28,6 +29,13 @@ RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.
     && npm ci --no-audit --no-fund \
     && npx tsc \
     && npm prune --omit=dev
+
+# Cloudflare WARP egress client (single userspace binary, no TUN needed):
+# registers a free WARP identity at runtime and serves SOCKS5 on
+# 127.0.0.1:40000 so yt-dlp can leave via Cloudflare's consumer network.
+RUN mkdir -p /opt/warp \
+    && python3 -c "import urllib.request, zipfile, io; data = urllib.request.urlopen('https://github.com/bepass-org/warp-plus/releases/download/v1.2.5/warp-plus_linux-amd64.zip').read(); zipfile.ZipFile(io.BytesIO(data)).extractall('/opt/warp')" \
+    && chmod +x /opt/warp/warp-plus
 
 WORKDIR /app
 
