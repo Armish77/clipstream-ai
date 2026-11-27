@@ -4,7 +4,7 @@ import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
 import { exec, execFile, execSync } from 'child_process';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
@@ -2668,6 +2668,70 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+const adChallenges = new Map();
+const AD_WAIT_MS = 15000;
+function getAdSecret() {
+  return process.env.AUTH_SECRET || process.env.BILLING_SECRET || process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || 'viracut-ad-secret';
+}
+function signAdToken() {
+  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + 30 * 60 * 1000, n: randomBytes(6).toString('hex') })).toString('base64url');
+  const sig = createHmac('sha256', getAdSecret()).update(payload).digest('base64url').slice(0, 24);
+  return `${payload}.${sig}`;
+}
+function verifyAdToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return false;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return false;
+  const expected = createHmac('sha256', getAdSecret()).update(payload).digest('base64url').slice(0, 24);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return Date.now() <= Number(data?.exp || 0);
+  } catch {
+    return false;
+  }
+}
+function formatAssTime(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = (s % 60).toFixed(2).padStart(5, '0');
+  return `${h}:${String(m).padStart(2, '0')}:${rem}`;
+}
+function appendWatermarkToAss(assText, durationSec) {
+  const end = formatAssTime(durationSec);
+  const line = `Dialogue: 5,0:00:00.00,${end},Default,,0,36,36,,{\\an9\\fnArial\\fs30\\b1\\1c&HFFFFFF&\\3c&H000000&\\bord1.5\\shad0\\alpha&H70&}ViraCut.ai`;
+  return `${assText.trimEnd()}\n${line}\n`;
+}
+
+  // ── Rewarded Ad Unlock (Watermark Removal) ────────────────────────────────
+  if (url.pathname === '/api/ad-start' && req.method === 'POST') {
+    const now = Date.now();
+    for (const [k, v] of adChallenges.entries()) {
+      if (now - v > 10 * 60 * 1000) adChallenges.delete(k);
+    }
+    const challengeId = randomBytes(12).toString('hex');
+    adChallenges.set(challengeId, now);
+    sendJson(res, 200, { challengeId, waitMs: AD_WAIT_MS });
+    return;
+  }
+  if (url.pathname === '/api/ad-unlock' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      const id = String(payload?.challengeId || '');
+      const startedAt = adChallenges.get(id);
+      if (!startedAt) throw new Error('Ad session expired. Please watch the ad again.');
+      if (Date.now() - startedAt < AD_WAIT_MS - 1200) {
+        throw new Error('Please finish watching the 15s ad before unlocking.');
+      }
+      adChallenges.delete(id);
+      const adToken = signAdToken();
+      sendJson(res, 200, { ok: true, adToken, expiresInSec: 1800 });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
   // ── Razorpay Credit Packs Billing ─────────────────────────────────────────
   if (url.pathname === '/api/billing/config' && req.method === 'GET') {
     sendJson(res, 200, {
@@ -3399,6 +3463,13 @@ const server = http.createServer((req, res) => {
         }
 
         const sessUser2 = auth.getSessionUser(req);
+        const adUnlocked = Boolean(p.removeWatermark && verifyAdToken(p.adToken));
+        if (p.removeWatermark && !sessUser2?.isAdmin && !adUnlocked) {
+          res.writeHead(402, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the ViraCut watermark.', code: 'WATERMARK_AD_REQUIRED' }));
+          return;
+        }
+        const addWatermark = !sessUser2?.isAdmin && !adUnlocked;
         hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(sessUser2?.walletId || p.walletId, 'VOD clip export');
         if (!hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
@@ -3481,7 +3552,9 @@ const server = http.createServer((req, res) => {
         }).filter(c => c.text);
         // Put context-fit captions over the lower edge of the full-frame panel.
         const captionPlacement = template === 'podcast' ? 'podcast-heading' : 'bottom';
-        fs.writeFileSync(assPath, buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), p.hookTitle || '', hookColor, captionPlacement), 'utf8');
+        let assText = buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), p.hookTitle || '', hookColor, captionPlacement);
+        if (addWatermark) assText = appendWatermarkToAss(assText, duration);
+        fs.writeFileSync(assPath, assText, 'utf8');
         const ffmpegArgs = ['-y', '-accurate_seek', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo];
         // The filler loops forever, so bound it on input AND output: unbound,
         // the vstack framesync kept generating frames past the clip window
