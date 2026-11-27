@@ -16,6 +16,17 @@ import { buildPeakCutAss } from './captions.js';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 
+// Process safety net (added 2026-11-27): jobs live in memory, so one stray
+// async error anywhere (a timer, a background sync, a fire-and-forget
+// promise) would otherwise crash the whole server and wipe every running
+// job when Render restarts it. Log the error and keep serving instead.
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled rejection (server kept alive):', err && err.message ? err.message : err);
+});
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception (server kept alive):', err && err.message ? err.message : err);
+});
+
 // Lower background process priority so CPU fan stays quiet
 try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
 
