@@ -1815,21 +1815,19 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     }
     console.warn('[yt-dlp] primary attempt failed:', activeErr.message.slice(-300));
     if (!proxyDisabled && normProxy && proxyErrorRe.test(activeErr.message)) {
-      // Proxied mode (2026-11-27): do NOT fall back to a direct connection on a
-      // tunnel error - from a datacenter host, direct is a guaranteed bot wall.
-      // Keep the proxy and let the client-chain attempts below run through it.
-      // The first tunnel error is usually one player client (tv/android) whose
-      // API calls go to a Google API host the proxy denies, while web clients
-      // keep every call on www.youtube.com and pass.
-      console.warn('[yt-dlp] proxy/tunnel error; keeping proxy, will try web clients:', activeErr.message.slice(-300));
+      proxyDisabled = true;
+      console.warn('[yt-dlp] proxy/tunnel error detected, falling back to direct (no-proxy):', activeErr.message.slice(-300));
+      activeFlags = commonFlags;
+      try {
+        return await runOnce([...activeFlags, ...cookieArgs, ...args], timeout);
+      } catch (directErr) {
+        console.warn('[yt-dlp] direct (no-proxy) attempt failed:', directErr.message.slice(-300));
+        activeErr = directErr;
+      }
     }
-    if (/Requested format is not available|Only images are available|not a bot|sign in to confirm|pass cookies/i.test(activeErr.message) || (normProxy && proxyErrorRe.test(activeErr.message))) {
+    if (/Requested format is not available|Only images are available|not a bot|sign in to confirm|pass cookies/i.test(activeErr.message)) {
       const relaxedArgs = args.map((a, idx) => (idx > 0 && args[idx - 1] === '-f') ? 'bv*+ba/b/best' : a);
-      const attempts = normProxy ? [
-        ...(cookieArgs.length ? [[...activeFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=web_safari,mweb,web', ...relaxedArgs]] : []),
-        [...activeFlags, '--extractor-args', 'youtube:player_client=mweb,web', ...relaxedArgs],
-        [...activeFlags, '--extractor-args', 'youtube:player_client=web', ...relaxedArgs],
-      ] : [
+      const attempts = [
         ...(cookieArgs.length ? [[...activeFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs]] : []),
         [...activeFlags, '--extractor-args', 'youtube:player_client=mweb,web', ...relaxedArgs],
         [...activeFlags, '--extractor-args', 'youtube:player_client=android_vr,ios', ...relaxedArgs],
