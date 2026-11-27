@@ -1802,31 +1802,47 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   })();
   const proxyArgs = normProxy ? ['--proxy', normProxy, '--no-check-certificates'] : [];
   const potArgs = potProc ? ['--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416'] : [];
+  const proxyErrorRe = /Unable to connect to proxy|Tunnel connection failed|ProxyError/i;
+  let proxyDisabled = false;
   const run = async (args, timeout) => {
-    const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github', ...proxyArgs, ...potArgs];
+    const commonFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github', ...potArgs];
+    let activeFlags = (!proxyDisabled && proxyArgs.length) ? [...commonFlags, ...proxyArgs] : commonFlags;
+    let activeErr;
     try {
-      return await runOnce([...baseFlags, ...cookieArgs, ...args], timeout);
+      return await runOnce([...activeFlags, ...cookieArgs, ...args], timeout);
     } catch (err) {
-      console.warn('[yt-dlp] primary attempt failed:', err.message.slice(-300));
-      if (/Requested format is not available|Only images are available|not a bot|sign in to confirm|pass cookies/i.test(err.message)) {
-        const relaxedArgs = args.map((a, idx) => (idx > 0 && args[idx - 1] === '-f') ? 'bv*+ba/b/best' : a);
-        const attempts = [
-          ...(cookieArgs.length ? [[...baseFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs]] : []),
-          [...baseFlags, '--extractor-args', 'youtube:player_client=mweb,web', ...relaxedArgs],
-          [...baseFlags, '--extractor-args', 'youtube:player_client=android_vr,ios', ...relaxedArgs],
-          [...baseFlags, '--extractor-args', 'youtube:player_client=tv,web_safari', ...relaxedArgs],
-        ];
-        for (const attempt of attempts) {
-          try { return await runOnce(attempt, timeout); } catch (e2) { console.warn('[yt-dlp] fallback failed:', e2.message.slice(-200)); }
-        }
-      }
-      if (/not a bot|sign in to confirm|pass cookies/i.test(err.message)) {
-        const botwall = new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
-        botwall.code = 'YT_BOTWALL';
-        throw botwall;
-      }
-      throw err;
+      activeErr = err;
     }
+    console.warn('[yt-dlp] primary attempt failed:', activeErr.message.slice(-300));
+    if (!proxyDisabled && normProxy && proxyErrorRe.test(activeErr.message)) {
+      proxyDisabled = true;
+      console.warn('[yt-dlp] proxy/tunnel error detected, falling back to direct (no-proxy):', activeErr.message.slice(-300));
+      activeFlags = commonFlags;
+      try {
+        return await runOnce([...activeFlags, ...cookieArgs, ...args], timeout);
+      } catch (directErr) {
+        console.warn('[yt-dlp] direct (no-proxy) attempt failed:', directErr.message.slice(-300));
+        activeErr = directErr;
+      }
+    }
+    if (/Requested format is not available|Only images are available|not a bot|sign in to confirm|pass cookies/i.test(activeErr.message)) {
+      const relaxedArgs = args.map((a, idx) => (idx > 0 && args[idx - 1] === '-f') ? 'bv*+ba/b/best' : a);
+      const attempts = [
+        ...(cookieArgs.length ? [[...activeFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs]] : []),
+        [...activeFlags, '--extractor-args', 'youtube:player_client=mweb,web', ...relaxedArgs],
+        [...activeFlags, '--extractor-args', 'youtube:player_client=android_vr,ios', ...relaxedArgs],
+        [...activeFlags, '--extractor-args', 'youtube:player_client=tv,web_safari', ...relaxedArgs],
+      ];
+      for (const attempt of attempts) {
+        try { return await runOnce(attempt, timeout); } catch (e2) { console.warn('[yt-dlp] fallback failed:', e2.message.slice(-200)); }
+      }
+    }
+    if (/not a bot|sign in to confirm|pass cookies/i.test(activeErr.message)) {
+      const botwall = new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
+      botwall.code = 'YT_BOTWALL';
+      throw botwall;
+    }
+    throw activeErr;
   };
   const maxH = (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 720 : 1080;
   const formatArgs = ['-f', `bv*[height<=${maxH}][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=${maxH}]+ba/b[height<=${maxH}]/bv*+ba/b/best`, '-S', 'res,fps,vcodec:h264,acodec:m4a'];
