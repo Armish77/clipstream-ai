@@ -1785,6 +1785,31 @@ async function fetchViaGitHubWorker(inputUrl, outputPath) {
     return null;
   }
 }
+// ── pytubefix fetch worker ──────────────────────────────────────────────────
+// Last-resort fallback: pytubefix (a different download library) talks to
+// YouTube with a different request pattern than yt-dlp; when a proxy refuses
+// one pattern, the other may still pass. Routes through YTDLP_PROXY when set.
+// Returns { title, duration } like fetchYouTubeViaPiped, or null on failure.
+async function fetchViaPytubeFix(inputUrl, outputPath) {
+  try {
+    const script = path.join(__dirname, 'fetch_pytube.py');
+    if (!fs.existsSync(script)) return null;
+    let proxy = String(process.env.YTDLP_PROXY || '').replace(/\s+/g, '');
+    if (proxy && !/^[a-z][a-z0-9+.-]*:\/\//i.test(proxy)) proxy = `http://${proxy}`;
+    if (proxy) { try { new URL(proxy); } catch { proxy = ''; } }
+    const args = proxy ? [inputUrl, outputPath, proxy] : [inputUrl, outputPath];
+    const res = await runPythonJson(script, args, 300000);
+    if (res && res.ok && fs.existsSync(outputPath) && fs.statSync(outputPath).size >= 50000) {
+      console.log(`[pytubefix] delivered the video (client ${res.client || '?'})`);
+      return { title: res.title || 'YouTube Video', duration: Number(res.duration) || 0 };
+    }
+    console.warn('[pytubefix] failed:', (res && res.error) || 'no result');
+    return null;
+  } catch (err) {
+    console.warn('[pytubefix] error:', err.message || err);
+    return null;
+  }
+}
 
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const parsed = new URL(inputUrl);
@@ -1900,6 +1925,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
       if (isYouTube && fallbackId) {
         pipedMeta = await fetchYouTubeViaPiped(fallbackId, cachedPath);
         if (!pipedMeta) pipedMeta = await fetchViaGitHubWorker(inputUrl, cachedPath);
+        if (!pipedMeta) pipedMeta = await fetchViaPytubeFix(inputUrl, cachedPath);
         if (pipedMeta) {
           info = [fallbackId, pipedMeta.title, pipedMeta.duration || (await probeDurationSeconds(cachedPath).catch(() => 0))].join('\n');
         } else {
@@ -1954,6 +1980,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
     } catch (err) {
       let pipedOk = (!cached && isYouTube && actualId) ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
       if (!pipedOk && !cached && isYouTube) pipedOk = await fetchViaGitHubWorker(inputUrl, finalVideo);
+      if (!pipedOk && !cached && isYouTube) pipedOk = await fetchViaPytubeFix(inputUrl, finalVideo);
       if (!cached && !pipedOk) throw err;
       if (cached && !pipedOk) console.warn('Higher-resolution download unavailable; using the cached source.');
     } finally {
