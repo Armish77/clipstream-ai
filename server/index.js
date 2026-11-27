@@ -14,7 +14,9 @@ import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
 import { createPersister } from './persist.js';
 import { buildPeakCutAss } from './captions.js';
-import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider } from './acquisition.js';
+import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
+import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
+import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 
@@ -81,6 +83,10 @@ const persister = createPersister(DATA_DIR);
 const billing = createBillingManager(DATA_DIR, persister);
 const auth = createAuthManager(DATA_DIR, persister);
 const USE_ACQUISITION_SERVICE = process.env.USE_ACQUISITION_SERVICE !== '0';
+// Shared SSRF/DNS-rebinding gate for every URL a client can hand the server
+// (the acquisition service builds its own instance; this one guards the
+// request handlers that run even when that service is disabled).
+const sourceValidator = new SourceValidator();
 const ACQUISITION_QUOTA_FILE = path.join(DATA_DIR, 'acquisition-quota.json');
 // Prefer H.264 (AVC1) at the source. YouTube usually ranks its AV1 rendition
 // highest inside MP4, so `[ext=mp4]` alone downloads AV1 and the
@@ -109,6 +115,23 @@ const acquisitionService = new VideoAcquisitionService({
     requireAudio: false,
   },
 });
+// Split acquisition (2026-11-27): when ACQUISITION_REMOTE_URL is set, the
+// download can run on another free host whose egress YouTube accepts, while
+// this instance keeps the UI, Whisper and ffmpeg. ACQUISITION_PROVIDER=remote
+// makes it the default leg; the local yt-dlp legs stay registered as the
+// fallback, so a dead remote service degrades instead of breaking jobs.
+if (process.env.ACQUISITION_REMOTE_URL) {
+  acquisitionService.providers.register(
+    'remote',
+    new RemoteAcquisitionProvider({
+      baseUrl: process.env.ACQUISITION_REMOTE_URL,
+      token: process.env.ACQUISITION_REMOTE_TOKEN || '',
+      timeoutMs: Number(process.env.ACQUISITION_TIMEOUT_MS || 300000) || 300000,
+      maxFileSizeBytes: Number(process.env.ACQUISITION_MAX_FILE_BYTES || 500 * 1024 * 1024) || (500 * 1024 * 1024),
+    }),
+  );
+  console.log(`[acquisition] remote provider registered: ${process.env.ACQUISITION_REMOTE_URL}`);
+}
 if (process.env.LOW_MEMORY === '1') {
   acquisitionService.providers.register(
     'ytdlp_lowmem',
@@ -1368,13 +1391,9 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'f
   return { graph: `crop=w=${cropWidth}:h=${height}:x=(iw-${cropWidth})/2:y=0,scale=1080:1920:flags=lanczos`, mode: 'center fallback', complex: false };
 }
 
-// How many clips a video of this length should produce: roughly one per
-// six minutes, never fewer than 3, never more than 10. A fixed large count
-// dilutes the peaks — fewer, better-chosen moments each earn their place
-// (user direction, 2026-11-17).
-function targetClipCount(duration) {
-  return Math.max(3, Math.min(10, Math.round((Number(duration) || 0) / 360)));
-}
+// targetClipCount() lives in ./clip-planning.js: one clip per six minutes,
+// floored at 3 and capped at 10, then capped again by the number of
+// non-overlapping slots the duration can actually hold (2026-11-27).
 
 // ─── Semantic Narrative Intelligence: Deep Semantic Viral Moments ────────────
 // Analyzes the full script and dialogues to identify highest-retention hooks
@@ -1421,7 +1440,8 @@ function analyzeLocalNarrativeMoments(duration, rawCues, limit = 3) {
   windows.sort((a, b) => b.score - a.score);
   const chosen = [];
   for (const w of windows) {
-    const clash = chosen.some(x => (Math.min(x.end, w.end) - Math.max(x.start, w.start)) > (w.end - w.start) * 0.1 || Math.abs(x.start - w.start) < 30);
+    const minGap = minimumStartSeparation(w.end - w.start);
+    const clash = chosen.some(x => (Math.min(x.end, w.end) - Math.max(x.start, w.start)) > (w.end - w.start) * 0.1 || Math.abs(x.start - w.start) < minGap);
     if (!clash) chosen.push(w);
     if (chosen.length === limit) break;
   }
@@ -2038,6 +2058,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
             acqResult = await acquisitionService.acquire(inputUrl, {
               jobId: scopedJobId,
               proxyUrl: normProxy || undefined,
+              provider: process.env.ACQUISITION_PROVIDER || undefined,
             });
           } catch (primaryAcqErr) {
             const canLowMemFallback = process.env.LOW_MEMORY === '1'
@@ -2308,18 +2329,28 @@ async function computeHeatMap(videoInfo, chatInfo) {
   const speech = norm(speechRaw);
   const chat = norm(chatRaw);
 
+  // Weights only apply to signals this source actually has (2026-11-27).
+  // A free-tier short clip has no loudness series and no chat replay; the
+  // fixed 0.70/0.30 weighting then capped heat at 0.30, below the old 0.50
+  // peak threshold, and the graph came back empty for a perfectly valid
+  // source. Missing signals hand their weight to the ones present.
+  const weights = heatWeights({
+    hasChat,
+    hasLoudness: loud.some(v => v > 0),
+    hasSpeech: speechRaw.some(v => v > 0),
+  });
+
   const series = [];
   for (let i = 0; i < n; i++) {
-    const heat = hasChat
-      ? 0.45 * loud[i] + 0.35 * chat[i] + 0.20 * speech[i]
-      : 0.70 * loud[i] + 0.30 * speech[i];
+    const heat = weights.loud * loud[i] + weights.chat * chat[i] + weights.speech * speech[i];
     series.push({ t: i * bucketSec, heat: r2(heat), loud: r2(loud[i]), chat: r2(chat[i]), speech: r2(speech[i]) });
   }
 
+  const threshold = heatPeakThreshold(Math.max(...series.map(s => s.heat), 0));
   const candidates = [];
   for (let i = 0; i < n; i++) {
     const h = series[i].heat;
-    if (h < 0.5) continue;
+    if (h < threshold) continue;
     if (i > 0 && series[i - 1].heat > h) continue;
     if (i < n - 1 && series[i + 1].heat > h) continue;
     candidates.push({ t: series[i].t, heat: h });
@@ -3519,6 +3550,20 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
 
+        // Validate the URL before any job starts, not only inside the
+        // acquisition service (2026-11-27). Every leg that can touch the
+        // network - the acquisition service, the legacy inline yt-dlp path
+        // when USE_ACQUISITION_SERVICE=0, Piped and the GitHub fetch worker -
+        // receives this same string, so the SSRF/DNS-rebinding gate has to
+        // sit in front of all of them, or disabling the service disables the
+        // check with it.
+        try {
+          await sourceValidator.validate(inputUrl);
+        } catch (validationErr) {
+          if (validationErr instanceof AcquisitionError) throw validationErr;
+          throw new AcquisitionError(ERROR_CODES.INVALID_URL, validationErr.message, { cause: validationErr });
+        }
+
         const sessUser = auth.getSessionUser(req);
         const acqUserId = sessUser?.id || 'anon';
         const jobId = `job_${randomBytes(6).toString('hex')}`;
@@ -3807,6 +3852,11 @@ function appendWatermarkToAss(assText, durationSec) {
           try { silencePlan = await planSilenceRemoval(inputVideo, startTime, duration, timedCaptions); }
           catch (e) { console.warn('Silence removal skipped:', e.message); }
         }
+        // Declared before the aspect-ratio block: that block reads it, and
+        // with `const` further down it was a temporal-dead-zone reference, so
+        // every 1:1 or 16:9 export threw "Cannot access 'hasFiller' before
+        // initialization" and returned a 500 (fixed 2026-11-27).
+        const hasFiller = template === 'gameplay' || template === 'podcast';
         const aspectRatio = ['9:16', '1:1', '16:9'].includes(p.aspectRatio) ? p.aspectRatio : '9:16';
         if (aspectRatio === '1:1' && !hasFiller) {
           framing = { graph: 'scale=1080:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1080,setsar=1', mode: 'square 1:1', complex: false };
@@ -3829,7 +3879,6 @@ function appendWatermarkToAss(assText, durationSec) {
         // The filler loops forever, so bound it on input AND output: unbound,
         // the vstack framesync kept generating frames past the clip window
         // (a 16s test rendered 17+ minutes before the timeout killed it).
-        const hasFiller = template === 'gameplay' || template === 'podcast';
         if (hasFiller) ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop(template === 'podcast' ? '1080x960' : '1080x740', framing.gameplayKey));
         if (logoPath) ffmpegArgs.push('-i', logoPath);
         const logoIdx = hasFiller ? 2 : 1;
@@ -3878,7 +3927,18 @@ function appendWatermarkToAss(assText, durationSec) {
         } else {
           ffmpegArgs.push('-vf', `${framing.graph},${assFilterArg(assPath)}`, '-map', '0:v:0', '-map', '0:a?', '-af', 'aresample=async=1,asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11');
         }
-        ffmpegArgs.push('-t', String(duration), ...getH264EncoderArgs(EXPORT_BITRATE, template === 'podcast'), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputPath);
+        // Delivery profile (2026-11-27): resolution, rate control, preset and
+        // the 30 fps cap come from one object instead of one hardcoded
+        // encoder call, so "standard" cannot mean 60 fps H.264 at 8.9 Mbps
+        // again. `quality` is optional; absent means the host default.
+        const exportProfile = resolveExportProfile(p.quality, process.env);
+        console.log(`[export] profile=${exportProfile.name} (crf ${exportProfile.crf}, ${exportProfile.width}x${exportProfile.height}@${exportProfile.fps}, requested ${p.quality || 'auto'})`);
+        ffmpegArgs.push(
+          '-t', String(duration),
+          ...buildVideoEncodeArgs(exportProfile, { nvenc: canUseNvenc(), constantBitrate: template === 'podcast' }),
+          ...outputSizeArgs(exportProfile),
+          '-c:a', 'aac', '-b:a', exportProfile.audioBitrate, '-movflags', '+faststart', outputPath,
+        );
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
         const err = await new Promise(resolve => execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, resolve));
@@ -3909,7 +3969,7 @@ function appendWatermarkToAss(assText, durationSec) {
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); } catch (e) { driveError = e.message; console.warn('Drive clip sync:', e.message); }
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }));
+          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }));
         }
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });

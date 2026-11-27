@@ -1,6 +1,7 @@
 import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
+import { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -19,6 +20,7 @@ export const ERROR_CODES = Object.freeze({
   QUOTA_EXHAUSTED: 'QUOTA_EXHAUSTED',
   TIMEOUT: 'TIMEOUT',
   FFPROBE_FAILED: 'FFPROBE_FAILED',
+  PROVIDER_UNAVAILABLE: 'PROVIDER_UNAVAILABLE',
 });
 
 export class AcquisitionError extends Error {
@@ -779,6 +781,127 @@ export class YtdlpProvider {
         extractor: metadata.extractor || null,
         formatId: metadata.format_id || null,
         viaProxy: effectiveProxy,
+      },
+    };
+  }
+}
+
+/**
+ * Downloads through a remote ViraCut acquisition service instead of running
+ * yt-dlp here.
+ *
+ * Why this exists (2026-11-27): YouTube blocks some datacenter ASNs and
+ * allows others, and a free host's egress ASN cannot be chosen. Splitting
+ * "fetch the media" from "render the clips" lets the app run on the host
+ * with the UI and the CPU it needs while the download happens on a host
+ * whose egress YouTube accepts - without a paid proxy, a cookie rotation or
+ * a laptop in the loop. `scripts/acquisition-service.mjs` is the matching
+ * server side; this class is the client.
+ *
+ * The transfer is streamed straight to disk with a byte cap, so a misbehaving
+ * or oversized remote response cannot exhaust local storage or memory.
+ */
+export class RemoteAcquisitionProvider {
+  constructor(options = {}) {
+    this.name = 'remote';
+    this.baseUrl = String(options.baseUrl || process.env.ACQUISITION_REMOTE_URL || '').replace(/\/+$/, '');
+    this.token = options.token || process.env.ACQUISITION_REMOTE_TOKEN || '';
+    this.timeoutMs = options.timeoutMs ?? 300_000;
+    this.maxFileSizeBytes = options.maxFileSizeBytes ?? 500 * 1024 * 1024;
+    this.fetchImpl = options.fetchImpl || globalThis.fetch;
+  }
+
+  supports() {
+    return Boolean(this.baseUrl);
+  }
+
+  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes }) {
+    if (!this.baseUrl) {
+      throw new AcquisitionError(ERROR_CODES.PROVIDER_UNAVAILABLE, 'No remote acquisition service configured');
+    }
+    const cap = Number(maxFileSizeBytes) || this.maxFileSizeBytes;
+    const target = path.join(jobDir, 'source.mp4');
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    let response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}/acquire`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        },
+        body: JSON.stringify({ url: sourceUrl, maxBytes: cap }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      const aborted = err?.name === 'AbortError';
+      throw new AcquisitionError(
+        aborted ? ERROR_CODES.TIMEOUT : ERROR_CODES.PROXY_ERROR,
+        `Remote acquisition request failed: ${err.message}`,
+        { retryable: true, cause: err, diagnostics: { provider: this.name } },
+      );
+    }
+
+    if (!response.ok) {
+      clearTimeout(timer);
+      const detail = await response.text().catch(() => '');
+      const classified = ErrorClassifier.classify(detail, { statusCode: response.status });
+      throw new AcquisitionError(classified.code, `Remote acquisition failed (${response.status}): ${detail.slice(0, 400)}`, {
+        retryable: classified.retryable,
+        diagnostics: { provider: this.name, statusCode: response.status },
+      });
+    }
+
+    let written = 0;
+    const stream = createWriteStream(target);
+    try {
+      if (!response.body) throw new Error('Remote acquisition returned an empty body');
+      for await (const chunk of response.body) {
+        written += chunk.length;
+        if (written > cap) {
+          throw new AcquisitionError(
+            ERROR_CODES.QUOTA_EXHAUSTED,
+            `Remote acquisition exceeded the ${cap} byte limit`,
+          );
+        }
+        if (!stream.write(chunk)) {
+          await new Promise((resolve) => stream.once('drain', resolve));
+        }
+      }
+      await new Promise((resolve, reject) => stream.end((err) => (err ? reject(err) : resolve())));
+    } catch (err) {
+      stream.destroy();
+      await fs.rm(target, { force: true }).catch(() => {});
+      if (err instanceof AcquisitionError) throw err;
+      throw new AcquisitionError(ERROR_CODES.PROXY_ERROR, `Remote transfer aborted: ${err.message}`, {
+        retryable: true,
+        cause: err,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const stat = await fs.stat(target);
+    if (stat.size <= 0) {
+      await fs.rm(target, { force: true }).catch(() => {});
+      throw new AcquisitionError(ERROR_CODES.FFPROBE_FAILED, 'Remote acquisition produced an empty file');
+    }
+
+    const encodedTitle = response.headers?.get?.('x-source-title') || '';
+    return {
+      jobId,
+      filePath: target,
+      title: encodedTitle ? decodeURIComponent(encodedTitle) : null,
+      diagnostics: {
+        provider: this.name,
+        viaRemote: true,
+        remoteHost: new URL(this.baseUrl).host,
+        elapsedMs: Date.now() - startedAt,
+        bytes: stat.size,
       },
     };
   }

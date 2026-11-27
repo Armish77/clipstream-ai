@@ -19,8 +19,16 @@ ViraCut (repo name `clipstream-ai`) turns long videos, podcast episodes and live
 ```bash
 npm ci                # package-lock.json is the source of truth; do not upgrade deps
 node server/index.js  # http://localhost:3001  (PORT env overrides)
-npm test              # node --test tests/  (23 unit/regression + 2 live E2E)
+npm test              # node --test tests/  (35 tests incl. 2 live E2E that download YouTube)
+npm run probe         # scripts/cloud-probe.mjs: is THIS host allowed to download YouTube?
+npm run bench:export <video> 8 23   # real size/time/peak-RSS per export profile
+npm run acq-service   # scripts/acquisition-service.mjs: remote acquisition microservice
 ```
+
+Read `docs/CLOUD_ARCHITECTURE.md` before changing anything about hosting or acquisition:
+the YouTube block is per-ASN (measured 2026-11-27), not a code path, and the free-tier facts
+(Render 512 MB/0.1 CPU/5 GB egress, Leapcell 3 GB-hours, HF Docker Spaces now paid) are recorded there
+with sources and dates.
 
 External binaries the server shells out to: `ffmpeg`, `ffprobe`, `yt-dlp`, and a Python with
 `faster-whisper` + `opencv-python-headless` 4.x (see `server/asr-requirements.txt`).
@@ -40,11 +48,21 @@ Useful env vars (all optional, never commit values):
 | `CLIPSTREAM_ASR_MODEL` | Whisper model, default `large-v3` (on the PC); `base`/`small` for CPU-only test boxes |
 | `ACQUISITION_*` | max concurrent jobs, max duration, max file bytes, monthly bytes, timeout |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | optional AI engines; without them the local scorer + rules engine run |
+| `ACQUISITION_REMOTE_URL` / `ACQUISITION_REMOTE_TOKEN` | split acquisition: fetch media through `scripts/acquisition-service.mjs` on a host whose egress YouTube accepts |
+| `ACQUISITION_PROVIDER` | `remote` makes the remote leg the default; unset keeps local yt-dlp first |
+| `ACQUISITION_SERVICE_TOKEN` | required by the microservice (it refuses to start without one) |
 
 ## Layout
 
 - `server/index.js` — the whole backend (raw Node HTTP, ESM, no framework). VOD/podcast pipeline,
   exports, Drive OAuth/upload, live engine wiring, health, billing/auth/campaigns.
+- `server/export-profiles.js` — export delivery profiles (high/standard/low): resolution, CRF,
+  preset, 30 fps cap, audio. `POST /api/export-high-res` takes `quality`. Measure with
+  `benchmark/export-profiles.mjs`; do not hand-tune encoder flags at call sites.
+- `server/clip-planning.js` — pure clip-count / heat-map maths (feasible clip slots, start
+  separation, signal renormalisation, peak threshold).
+- `scripts/cloud-probe.mjs` — one-command host verdict (egress ASN, acquisition, encode, peak RSS).
+- `scripts/acquisition-service.mjs` — remote acquisition microservice (`/healthz`, `/identity`, `/acquire`).
 - `server/acquisition.js` — modular acquisition service: `SourceValidator` (SSRF/DNS-rebinding),
   `ErrorClassifier`, `ResourceBudgetManager` (concurrency + monthly quota), `TemporaryStorageManager`,
   `MediaValidator` (ffprobe), `YtdlpProvider`, `ProviderRegistry`, `VideoAcquisitionService`.

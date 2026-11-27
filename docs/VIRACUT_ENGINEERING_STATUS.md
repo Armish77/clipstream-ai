@@ -1,17 +1,52 @@
 # ViraCut — Engineering Status
 
 Living document. Update it in the same commit as any change it describes.
-Last updated: **2026-11-27** (branch `staging/acquisition-v2`, based on `d67392c`).
+Last updated: **2026-11-27** (final mission; branch `staging/acquisition-v2` + integration merge with `main`).
 
 ## Where things stand
 
 | Area | State |
 | --- | --- |
 | Local full pipeline (acquire → captions → select → reframe → render) | **Verified end-to-end on 2026-11-27** against the authorised NASA source |
-| Test suite | **24 / 24 passing** (`npm test`), including 2 live E2E that download real YouTube video |
-| H.264/AVC1 acquisition optimisation | **Done** (selector + low-memory leg), see below |
-| YouTube on Render free | **Still blocked** (IP-level bot wall) — mitigations exist, unverified from here |
-| Zero-cost cloud staging test | **Not performed** — no Render/Leapcell credentials in this environment; production untouched |
+| Test suite | **35 / 35 passing** (`npm test`), including 2 live E2E that download real YouTube video |
+| H.264/AVC1 acquisition optimisation | **Done** (selector + low-memory leg) |
+| Export size/speed | **Fixed and benchmarked**: 25 MB / 8946 kbps → **7.90 MB / 2872 kbps**, 59.6 s → **14.4 s** |
+| YouTube acquisition mechanism | **Diagnosed: per-ASN reputation**, not code. Cookieless datacenter download works here (2.7 s) |
+| Split acquisition (remote microservice) | **Implemented + tested locally** (`scripts/acquisition-service.mjs` + `RemoteAcquisitionProvider`) |
+| AI (model) clip selection | **Still unverified** — no `GEMINI_API_KEY`/`GROQ_API_KEY` in this environment; local scorer verified |
+| Zero-cost cloud staging deploy | **Not performed** — no Render/Leapcell credentials; production untouched. The verdict is in `docs/CLOUD_ARCHITECTURE.md` |
+
+## Final mission (2026-11-27, later session)
+
+Full reasoning, provider facts with sources, capacity model and owner actions live in
+**`docs/CLOUD_ARCHITECTURE.md`**. Summary of what changed in code:
+
+1. **YouTube is blocked per ASN, not per architecture** (measured). Cookieless yt-dlp from this VM's
+   egress (AS36320, datacenter) downloaded in 2.69 s with no proxy, no cookies, no PO token. Render's
+   AWS range is rejected; this range is not. New `npm run probe` (`scripts/cloud-probe.mjs`) answers
+   "is this host allowed?" in one command and emits a JSON report (egress ASN, acquisition result and
+   failure class, format, 6 s encode with wall time and peak RSS).
+2. **Split acquisition architecture** (the zero-cost way around a blocked app host):
+   `scripts/acquisition-service.mjs` serves `/healthz`, `/identity` and `/acquire` (Bearer-token auth,
+   SSRF gate, byte cap, per-request temp dir); `RemoteAcquisitionProvider` streams the media to disk
+   with a hard cap. Enabled by `ACQUISITION_REMOTE_URL` + `ACQUISITION_PROVIDER=remote`; unset means
+   today's local behaviour.
+3. **Export quality profiles** (`server/export-profiles.js`): high / standard / low, one decision for
+   resolution + CRF + preset + thread count + **30 fps cap** + audio; `POST /api/export-high-res`
+   accepts `quality` and echoes `qualityProfile`. Benchmarks in §4 of the architecture doc.
+4. **Real bug fixed:** `hasFiller` was read before its `const` declaration in the export handler, so
+   **every 1:1 and 16:9 export returned 500** with a TDZ error.
+5. **Clip count + heat map on short sources** (`server/clip-planning.js`): the target is now capped by
+   feasible non-overlapping slots (77 s → 2, not 3), start separation scales with window length, and
+   heat weights renormalise over the signals a source actually has. The previously empty heat map now
+   returns 8 buckets with a peak at 20 s (max heat 0.74).
+6. **Security:** `/api/process-video` now validates the URL with `SourceValidator` *before* any job
+   starts, so disabling the acquisition service no longer disables the SSRF gate; the microservice
+   applies the same gate (verified: `http://127.0.0.1:8080/healthz` → 400).
+7. **`main` merged into the work branch** (fast-forwardable, no conflicts) so the pytubefix fallback
+   leg ships together with these changes.
+
+## Previous session (earlier on 2026-11-27)
 
 ## Completed in this session
 
@@ -105,24 +140,22 @@ Test suite (`npm test`): `tests 24 | pass 24 | fail 0`, ~13 s, including
 
 ## Unfinished / blocked
 
-1. **YouTube on Render** (the original blocker). From this environment YouTube acquisition *works*
-   (both E2E tests downloaded `jNQXAC9IVRw`), which points at Render's egress IP, not the code.
-   In-repo mitigations, none of them verifiable here:
-   - bgutil PO-token provider (`ENABLE_POT_PROVIDER`), Cloudflare WARP egress (`ENABLE_WARP`),
-   - GitHub Actions fetch worker (`GH_FETCH_TOKEN` + `.github/workflows/fetch-worker.yml`),
-   - Piped instances, and on `main` a `server/fetch_pytube.py` leg.
-   Each needs its own credential/hosted component; none is a paid service. **A deploy is required to
-   prove any of them** — do not claim they work from local results.
-2. **Cloud staging test** — not done. No Render or Leapcell credentials exist in this environment and
-   production must not be modified without the owner's approval. This machine is not Render, so
-   nothing here is evidence about Render.
-3. **Leapcell** — still an unresolved alternative; no migration attempted (not verified beneficial).
-4. **Clip count on short sources** — a 76.8 s source produced 1 clip while `targetClipCount` computes
-   3. Worth a look, but it is picker behaviour for very short videos, not a regression.
-5. **Heat map on very short sources** — empty for the 76.8 s clip run; needs a re-check once the
-   bucket logic is reviewed (the graph is meaningful for VOD-length sources).
-6. **`main` is one commit ahead of this branch** (`3153bae`, pytubefix fallback leg). Rebase before
-   merging so the two YouTube fallbacks live together.
+1. **YouTube on Render** — mechanism now understood (per-ASN reputation, see
+   `docs/CLOUD_ARCHITECTURE.md` §1). In-repo mitigations: bgutil PO-token provider (`ENABLE_POT_PROVIDER`),
+   Cloudflare WARP egress (`ENABLE_WARP`), GitHub Actions fetch worker (`GH_FETCH_TOKEN` +
+   `.github/workflows/fetch-worker.yml`), Piped instances, `server/fetch_pytube.py`, and the new
+   remote-acquisition split. Only the split is exercised locally; **none is proven on a cloud host**.
+   A deploy is required — do not claim otherwise.
+2. **Cloud staging test** — not done: no Render or Leapcell credentials here, and production must not
+   be modified without approval. Nothing on this VM is evidence about Render.
+3. **Leapcell egress ASN** — unknown until the owner runs the two commands in §7 of the architecture
+   doc. Free-tier limits otherwise rule it out as an app host (3 GB-hours, no background CPU).
+4. **Practical ₹0 capacity** — the free tiers cannot sustain podcast-length clipping; that is a
+   hosting-economics limit, stated precisely in §2 of the architecture doc. Needs an owner decision
+   (card at Oracle, never charged, or ~$7/month Render).
+5. **AI clip selection** — no provider key available, so model-based selection remains unverified.
+   The local scorer is verified and is labelled truthfully in `selectionEngine`.
+6. **`main`/staging sync** — merged into the work branch; merging into `main` is still the owner's call.
 
 ## How to reproduce this verification
 
