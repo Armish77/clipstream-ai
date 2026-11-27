@@ -98,10 +98,14 @@ export function createBillingManager(dataDir, persister = null) {
       saveStore(store);
     }
     const w = store.wallets[walletId];
+    const today = new Date().toISOString().slice(0, 10);
+    const adCreditsToday = w.adCreditsDate === today ? (Number(w.adCreditsToday) || 0) : 0;
     return {
       walletId,
       credits: w.credits,
       isPaid: Boolean(w.isPaid || (w.history || []).some(h => h.type === 'purchase')),
+      adCreditsToday,
+      adCreditsRemainingToday: Math.max(0, 3 - adCreditsToday),
       history: (w.history || []).slice(0, 10),
       recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
     };
@@ -285,6 +289,38 @@ export function createBillingManager(dataDir, persister = null) {
     return { walletId: wallet.walletId, credits: w.credits, history: w.history.slice(0, 10), recoveryCode: signRecoveryCode(wallet.walletId, w.credits, w.nonce) };
   }
 
+  function grantAdCredit(rawWalletId) {
+    const wallet = getOrCreateWallet(rawWalletId);
+    const store = loadStore();
+    const w = store.wallets[wallet.walletId];
+    const today = new Date().toISOString().slice(0, 10);
+    if (w.adCreditsDate !== today) {
+      w.adCreditsDate = today;
+      w.adCreditsToday = 0;
+    }
+    if ((Number(w.adCreditsToday) || 0) >= 3) {
+      throw new Error('Daily limit reached (3/3 ad credits today). Come back tomorrow or buy a Credit Pack.');
+    }
+    w.credits = (w.credits || 0) + 1;
+    w.adCreditsToday = (Number(w.adCreditsToday) || 0) + 1;
+    w.nonce = randomBytes(4).toString('hex');
+    w.updatedAt = new Date().toISOString();
+    w.history = [
+      { type: 'ad_reward', credits: 1, note: 'Watched 15s ad (+1 credit)', at: new Date().toISOString() },
+      ...(w.history || []).slice(0, 19),
+    ];
+    saveStore(store);
+    return {
+      walletId: wallet.walletId,
+      credits: w.credits,
+      isPaid: Boolean(w.isPaid || (w.history || []).some(h => h.type === 'purchase')),
+      adCreditsToday: w.adCreditsToday,
+      adCreditsRemainingToday: Math.max(0, 3 - w.adCreditsToday),
+      history: w.history.slice(0, 10),
+      recoveryCode: signRecoveryCode(wallet.walletId, w.credits, w.nonce),
+    };
+  }
+
   return {
     packs: CREDIT_PACKS,
     isGatewayConfigured,
@@ -295,5 +331,7 @@ export function createBillingManager(dataDir, persister = null) {
     createOrder,
     verifyAndCredit,
     reserveExport,
+    grantCredits,
+    grantAdCredit,
   };
 }

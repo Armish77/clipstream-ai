@@ -4310,6 +4310,16 @@ async function renderMyClips() {
 
     <div id="billing-gateway-note" class="hidden p-3 rounded-xl bg-amber-950/40 border border-amber-500/30 text-amber-200 text-xs"></div>
 
+    <div id="ad-reward-credit-box" class="hidden rounded-xl border border-[#D3B078]/30 bg-gradient-to-r from-[#231C14] to-[#17130E] p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="text-xs font-bold text-[#F3D9A4]">Need 1 more export right now?</div>
+        <div id="ad-credit-limit-note" class="text-[11px] text-[#B8A99A]">Watch a 15s sponsored ad to earn +1 free export credit (up to 3/day).</div>
+      </div>
+      <button type="button" id="watch-ad-credit-btn" onclick="startAdForCredit()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-[#D3B078] to-[#B98A56] hover:brightness-105 disabled:opacity-45 text-[#18120B] text-xs font-extrabold transition shrink-0">
+        Watch 15s Ad → +1 Free Credit
+      </button>
+    </div>
+
     <div id="credit-packs-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
 
     <div class="pt-3 border-t border-white/10 flex flex-wrap items-center gap-2 text-xs">
@@ -4342,6 +4352,19 @@ function applyWalletUpdate(w) {
   if (modalBal && typeof w.credits === 'number') modalBal.textContent = `${w.credits} Credit${w.credits === 1 ? '' : 's'}`;
   if (recInput && (w.recoveryCode || localStorage.getItem('viracut_recovery_code'))) {
     recInput.value = w.recoveryCode || localStorage.getItem('viracut_recovery_code') || '';
+  }
+  const adBox = document.getElementById('ad-reward-credit-box');
+  const adLimitNote = document.getElementById('ad-credit-limit-note');
+  const adCreditBtn = document.getElementById('watch-ad-credit-btn');
+  const isPaid = !!window.isPaidUser || !!currentUser?.isAdmin;
+  if (adBox) adBox.classList.toggle('hidden', isPaid);
+  if (!isPaid && typeof w.adCreditsRemainingToday === 'number') {
+    const rem = w.adCreditsRemainingToday;
+    if (adLimitNote) adLimitNote.textContent = `Watch a 15s ad to earn +1 free export credit (${rem} of 3 left today).`;
+    if (adCreditBtn) {
+      adCreditBtn.disabled = rem <= 0;
+      adCreditBtn.textContent = rem <= 0 ? 'Daily Limit Reached (3/3)' : 'Watch 15s Ad → +1 Free Credit';
+    }
   }
   if (typeof syncWatermarkBadges === 'function') syncWatermarkBadges();
 }
@@ -4777,13 +4800,31 @@ refreshAuth();
   <div class="bg-[#151311] text-[#FFFDF8] border border-[#E3CFA3]/25 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
     <div class="flex items-start justify-between gap-3">
       <div>
-        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#D3B078]/15 border border-[#D3B078]/30 text-[#F3D9A4] text-[10px] font-bold uppercase tracking-wider mb-1">
+        <div id="ad-modal-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#D3B078]/15 border border-[#D3B078]/30 text-[#F3D9A4] text-[10px] font-bold uppercase tracking-wider mb-1">
           Sponsored · Watermark Removal
         </div>
-        <h3 class="text-lg font-extrabold tracking-tight" style="color:#FFFDF8">Watch 15s Ad to Remove Watermark</h3>
-        <p class="text-xs text-[#B8A99A] mt-0.5">Unlocks clean, watermark-free 9:16 HD exports for 30 minutes.</p>
+        <h3 id="ad-modal-title" class="text-lg font-extrabold tracking-tight" style="color:#FFFDF8">Watch 15s Ad to Remove Watermark</h3>
+        <p id="ad-modal-subtitle" class="text-xs text-[#B8A99A] mt-0.5">Unlocks clean, watermark-free 9:16 HD exports for 30 minutes.</p>
       </div>
       <button type="button" onclick="closeAdModal()" class="text-xs text-zinc-400 hover:text-white px-2 py-1 font-bold">✕</button>
+    </div>
+
+    <!-- Before / After Watermark Value Comparison -->
+    <div class="grid grid-cols-2 gap-2 text-[11px]">
+      <div class="rounded-xl border border-white/10 bg-black/40 p-2.5 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-zinc-400 font-bold">Free Default</div>
+          <div class="text-zinc-200 font-semibold mt-0.5">ViraCut.ai watermark</div>
+        </div>
+        <span class="px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 font-mono text-[9px] shrink-0">ViraCut.ai</span>
+      </div>
+      <div class="rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-2.5 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">Unlocked (30m)</div>
+          <div class="text-emerald-100 font-semibold mt-0.5">Clean 9:16 HD</div>
+        </div>
+        <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[9px] shrink-0">No Logo ✓</span>
+      </div>
     </div>
 
     <!-- Ad Creative Slot (Adsterra Native Banner — free-tier only) -->
@@ -4812,6 +4853,7 @@ refreshAuth();
 let adChallengeId = null;
 let adTimerInterval = null;
 let adPendingCallback = null;
+let adClaimLabel = 'Remove Watermark & Continue';
 let adsterraNativeLoaded = false;
 let adsterraSocialLoaded = false;
 
@@ -4869,8 +4911,15 @@ function onWatermarkToggle(idx) {
   }
 }
 
-async function openAdModal(onUnlocked = null) {
+async function openAdModal(onUnlocked = null, opts = {}) {
   adPendingCallback = typeof onUnlocked === 'function' ? onUnlocked : null;
+  adClaimLabel = opts.claimLabel || 'Remove Watermark & Continue';
+  const badgeEl = document.getElementById('ad-modal-badge');
+  const titleEl = document.getElementById('ad-modal-title');
+  const subEl = document.getElementById('ad-modal-subtitle');
+  if (badgeEl) badgeEl.textContent = opts.badge || 'Sponsored · Watermark Removal';
+  if (titleEl) titleEl.textContent = opts.title || 'Watch 15s Ad to Remove Watermark';
+  if (subEl) subEl.textContent = opts.subtitle || 'Unlocks clean, watermark-free 9:16 HD exports for 30 minutes.';
   const modal = document.getElementById('ad-modal');
   const bar = document.getElementById('ad-progress-bar');
   const txt = document.getElementById('ad-countdown-text');
@@ -4901,7 +4950,7 @@ async function openAdModal(onUnlocked = null) {
       } else {
         clearInterval(adTimerInterval);
         if (txt) txt.textContent = 'Ad complete ✓';
-        if (btn) { btn.disabled = false; btn.textContent = 'Remove Watermark & Continue'; }
+        if (btn) { btn.disabled = false; btn.textContent = adClaimLabel; }
       }
     }, 1000);
   } catch (err) {
@@ -4935,11 +4984,38 @@ async function claimAdUnlock() {
     syncWatermarkBadges();
     const cb = adPendingCallback;
     closeAdModal();
-    if (cb) cb();
+    if (cb) cb(d.adToken);
   } catch (err) {
     if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
     if (btn) { btn.disabled = false; btn.textContent = 'Retry Unlock'; }
   }
+}
+
+function startAdForCredit() {
+  if (window.isPaidUser || currentUser?.isAdmin) return;
+  closeCreditsModal();
+  openAdModal(async (adToken) => {
+    try {
+      const res = await fetch('/api/ad-reward-credit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adToken, walletId: getWalletId() })
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not claim ad credit.');
+      applyWalletUpdate(data);
+      openCreditsModal();
+      const note = document.getElementById('ad-credit-limit-note');
+      if (note) note.textContent = `+1 Credit added! (${data.adCreditsRemainingToday ?? 0} of 3 free ad credits left today)`;
+    } catch (err) {
+      alert(err.message);
+    }
+  }, {
+    badge: 'Sponsored · Free Export Credit',
+    title: 'Watch 15s Ad for +1 Free Credit',
+    subtitle: 'Earns +1 HD export credit immediately (up to 3/day) + 30 min watermark-free.',
+    claimLabel: 'Claim +1 Credit & Continue'
+  });
 }
 </script>
 </body>

@@ -2680,6 +2680,7 @@ const server = http.createServer((req, res) => {
   }
 
 const adChallenges = new Map();
+const usedAdTokens = new Set();
 const AD_WAIT_MS = 15000;
 function getAdSecret() {
   return process.env.AUTH_SECRET || process.env.BILLING_SECRET || process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || 'viracut-ad-secret';
@@ -2739,6 +2740,24 @@ function appendWatermarkToAss(assText, durationSec) {
       adChallenges.delete(id);
       const adToken = signAdToken();
       sendJson(res, 200, { ok: true, adToken, expiresInSec: 1800 });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/ad-reward-credit' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      const adToken = String(payload?.adToken || '').trim();
+      if (!verifyAdToken(adToken)) {
+        throw new Error('Invalid or expired ad token. Please watch the 15s ad again.');
+      }
+      if (usedAdTokens.has(adToken)) {
+        throw new Error('This ad reward has already been claimed.');
+      }
+      const sessUser = auth.getSessionUser(req);
+      const effectiveWalletId = sessUser?.walletId || payload?.walletId;
+      const updated = billing.grantAdCredit(effectiveWalletId);
+      if (usedAdTokens.size > 5000) usedAdTokens.clear();
+      usedAdTokens.add(adToken);
+      sendJson(res, 200, { ok: true, ...updated });
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
