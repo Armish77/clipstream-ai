@@ -4353,6 +4353,7 @@ function getWalletId() {
 function applyWalletUpdate(w) {
   if (!w) return;
   if (typeof w.isPaid === 'boolean') window.isPaidUser = w.isPaid;
+  if (w.planName !== undefined) window.currentPlanName = w.planName || null;
   if (w.walletId) localStorage.setItem('viracut_wallet_id', w.walletId);
   if (w.recoveryCode) localStorage.setItem('viracut_recovery_code', w.recoveryCode);
   const label = document.getElementById('credits-balance-label');
@@ -4377,6 +4378,7 @@ function applyWalletUpdate(w) {
     }
   }
   if (typeof syncWatermarkBadges === 'function') syncWatermarkBadges();
+  if (typeof renderAuthSidebar === 'function') renderAuthSidebar();
 }
 async function refreshBilling() {
   try {
@@ -4689,12 +4691,20 @@ function renderAuthSidebar() {
   if (navAdmin) navAdmin.classList.toggle('hidden', !currentUser?.isAdmin);
   if (!card) return;
   if (!currentUser) {
+    card.className = 'bg-[#161620] border border-white/10 rounded-xl p-3';
     card.innerHTML = `<button type="button" onclick="openAuthModal()" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Sign in / Sign up</button>`;
     return;
   }
+  const isPaid = !!window.isPaidUser;
+  const isGolden = currentUser.isAdmin || isPaid;
+  card.className = isGolden
+    ? 'bg-gradient-to-br from-[#2B2010] via-[#1E170D] to-[#15110A] border border-[#D3B078]/60 rounded-xl p-3 shadow-lg shadow-amber-900/20'
+    : 'bg-[#161620] border border-white/10 rounded-xl p-3';
   const badge = currentUser.isAdmin
     ? `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Founder &amp; CEO</span>`
-    : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300">Creator</span>`;
+    : isPaid
+      ? `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">${escapeHtml(window.currentPlanName || 'Paid Plan')}</span>`
+      : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 border border-white/15">Free</span>`;
   card.innerHTML = `
     <div class="flex items-center justify-between gap-2">
       <div class="min-w-0">
@@ -4764,6 +4774,8 @@ async function submitAuthForm(e) {
 async function logoutUser() {
   await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
   currentUser = null;
+  window.isPaidUser = false;
+  window.currentPlanName = null;
   renderAuthSidebar();
   if (currentPage === 'admin') goToPage('vod');
   refreshBilling();

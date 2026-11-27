@@ -100,10 +100,13 @@ export function createBillingManager(dataDir, persister = null) {
     const w = store.wallets[walletId];
     const today = new Date().toISOString().slice(0, 10);
     const adCreditsToday = w.adCreditsDate === today ? (Number(w.adCreditsToday) || 0) : 0;
+    const isPaid = Boolean(w.isPaid || (w.history || []).some(h => h.type === 'purchase'));
+    const planName = w.planName || (w.history || []).find(h => h.type === 'purchase')?.note || null;
     return {
       walletId,
       credits: w.credits,
-      isPaid: Boolean(w.isPaid || (w.history || []).some(h => h.type === 'purchase')),
+      isPaid,
+      planName,
       adCreditsToday,
       adCreditsRemainingToday: Math.max(0, 3 - adCreditsToday),
       history: (w.history || []).slice(0, 10),
@@ -209,6 +212,7 @@ export function createBillingManager(dataDir, persister = null) {
     const w = store.wallets[walletId];
     w.credits += pack.credits;
     w.isPaid = true;
+    w.planName = pack.name;
     w.nonce = randomBytes(4).toString('hex');
     w.updatedAt = new Date().toISOString();
     w.history = [
@@ -222,6 +226,7 @@ export function createBillingManager(dataDir, persister = null) {
       walletId,
       credits: w.credits,
       isPaid: true,
+      planName: w.planName,
       history: w.history.slice(0, 10),
       recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
     };
