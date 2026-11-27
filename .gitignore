@@ -11,3 +11,5 @@ __pycache__/
 clipstream-ai/
 peakcut*.html
 /dist/
+
+.local-backup/

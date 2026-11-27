@@ -650,9 +650,17 @@ export class YtdlpProvider {
     this.timeoutMs = options.timeoutMs ?? 120_000;
     this.poToken = options.poToken || process.env.YTDLP_PO_TOKEN || null;
     this.proxyUrl = options.proxyUrl || process.env.YTDLP_PROXY_URL || null;
+    // Ask YouTube for H.264 (AVC1) video directly instead of its AV1/VP9
+    // default. AV1 is often offered in an MP4 container with the highest
+    // bitrate, so a plain `[ext=mp4]` selector silently picks it and
+    // fetchRealVideoAndCaptions then has to re-encode the whole file to H.264
+    // (8 Mbps x264) before the browser will preview it - slow, memory-heavy,
+    // and lossy on a 512 MB Render instance. `vcodec^=avc1` keeps the source
+    // already H.264, so the codec-normalisation pass is skipped. The later
+    // alternatives keep working for sources that have no AVC1 stream.
     this.formatSelector =
       options.formatSelector ||
-      'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+      'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
     this.execFileFn = options.execFile || execFile;
   }
 

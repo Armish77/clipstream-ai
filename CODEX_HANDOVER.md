@@ -25,7 +25,7 @@ You are taking over development of **ClipStream AI**, a working local web app ow
 ## The VOD pipeline (all real, end-to-end)
 
 1. Input: YouTube/Twitch/Kick/Drive/Dropbox/Loom/Rumble/direct video links, or an uploaded MP4/MOV/WebM (up to 2 GB).
-2. Download with yt-dlp (≤1080p). Prefer the video's own caption track; otherwise local Whisper via `asr_worker.py`.
+2. Download with yt-dlp (≤720p in the acquisition service, ≤1080p on the legacy path), **asking for H.264/AVC1 first** (`vcodec^=avc1`) so the file arrives in the codec the preview and export need — a plain `[ext=mp4]` selector silently downloads YouTube's AV1 rendition and forces an 8 Mbps AV1→H.264 re-encode of the whole file. Prefer the video's own caption track; otherwise local Whisper via `asr_worker.py`. Duration comes from the acquisition probe / ffprobe when yt-dlp prints none (direct links), because clip count and heat-map buckets are derived from it.
 3. Moment selection: Gemini (`GEMINI_API_KEY`, model `gemini-2.5-flash`) if configured, else a local transcript + loudness scorer. Clip count scales with duration: `targetClipCount = clamp(round(duration/360), 3, 10)`. Picker windows anchor on sentence boundaries; laughter/reaction-only windows are down-scored so clips don't all start on a laugh; each clip's start extends back to the previous sentence (≤8s) for context.
 4. Chat-spike moments (from `chatspikes.js`) merge in as extra clips starting 20s before the spike, badged CHAT SPIKE.
 5. Per clip: karaoke captions, face-aware framing, Viral Score (Hook 40% / Pacing 35% / Engagement 25%), best-frame thumbnail (plus 16:9 and 1:1 versions), and a **Heat score**.
@@ -120,3 +120,13 @@ For VODs, the first word preceding an inline YouTube VTT timestamp begins at the
 VOD, podcast and live sources now resolve anonymously. Cookie upload and challenge retries were removed. YouTube VODs with a usable cached MP4 reuse that file before network lookup. New restricted sources require an accessible media source.
 
 Podcast processing returns a playable 360×640 MP4 preview with the same game and shot composition used for export. Local VOD and podcast URL processing share cached Whisper transcripts per source version and language. Live exports use the same trimmed source that Whisper transcribes.
+
+### Acquisition codec, duration and Whisper dependencies (2026-11-27)
+
+The acquisition service now requests **AVC1 (H.264) first** at 720p and in the 480p/360p low-memory leg; the MP4 / merged / single-file falls back are unchanged so sources without an AVC1 stream still download. Measured with yt-dlp 2026.11.23 on two videos: the old selector picked `av01.0.05M.08` (AV1) where available, the new one picks `avc1.4D401F`; on the NASA test video both select the same AVC1 stream, so nothing regressed. This removes the 8 Mbps AV1→H.264 re-encode that ran on every AV1 source (the heaviest step on a 512 MB Render instance).
+
+`videoInfo.duration` no longer falls back to 0 for direct links: the acquisition service's probed `durationSec` is used, then ffprobe on the cached file. Before this, an archive.org/direct MP4 produced `totalDuration: 0`, one clip and an empty heat map; after it, a 76.8 s source reports 76.8 s, one 23.04 s clip with 83 karaoke cues, a 1080×1920 H.264/AAC export at 8.9 Mbps validated by ffprobe.
+
+`server/asr-requirements.txt` pins `av<19` and `opencv-python-headless<5`. faster-whisper calls `av.open(..., metadata_errors="ignore")`, which PyAV 19 removed, so a fresh install made every transcription fail with `open() got an unexpected keyword argument 'metadata_errors'`; OpenCV 5 removed `cv2.CascadeClassifier`, which `face_worker.py` needs.
+
+`npm test` runs `node --test tests/` (24 tests; the two E2E tests download a real YouTube video and render a real 1080×1920 clip). Full evidence and open items: `docs/VIRACUT_ENGINEERING_STATUS.md`; working rules for agents: `AGENTS.md`.

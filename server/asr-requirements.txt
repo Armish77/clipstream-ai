@@ -1,2 +1,9 @@
-faster-whisper>=1.0.0
+faster-whisper>=1.0.0,<2
+# faster-whisper decodes audio with av.open(..., metadata_errors="ignore").
+# PyAV 19 removed that keyword, so a fresh install that pulls the latest av
+# makes every transcription fail with
+#   "open() got an unexpected keyword argument 'metadata_errors'"
+# (verified 2026-11-27: av 19.0.2 fails, av 18.0.0/17/16/15 accept it).
+av<19
+# face_worker.py uses cv2.CascadeClassifier, which OpenCV 5 removed.
 opencv-python-headless>=4.10.0,<5

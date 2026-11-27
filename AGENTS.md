@@ -1,0 +1,77 @@
+# AGENTS.md — ViraCut (clipstream-ai)
+
+Instructions for any coding agent (Codex, Antigravity, Muse, Buffy) picking up this repo.
+Read this file, then `docs/VIRACUT_ENGINEERING_STATUS.md`, then `CODEX_HANDOVER.md`.
+`CODEX_HANDOVER.md` is the long product/feature brief; this file is how to work on the code.
+
+## What this is
+
+ViraCut (repo name `clipstream-ai`) turns long videos, podcast episodes and live streams into
+9:16 (1080×1920) clips with word-by-word karaoke captions, English or Roman Hinglish.
+
+- GitHub (private): `github.com/Armish77/clipstream-ai`
+- Production: `https://viracut.dpdns.org/` (Render, Docker, free plan)
+- Owner PC path: `C:\Users\armis\.gemini\antigravity\scratch\clipstream-ai`
+- Python env on the PC: `C:\clipper\.venv` (set via `CLIPSTREAM_PYTHON`)
+
+## Run it
+
+```bash
+npm ci                # package-lock.json is the source of truth; do not upgrade deps
+node server/index.js  # http://localhost:3001  (PORT env overrides)
+npm test              # node --test tests/  (23 unit/regression + 2 live E2E)
+```
+
+External binaries the server shells out to: `ffmpeg`, `ffprobe`, `yt-dlp`, and a Python with
+`faster-whisper` + `opencv-python-headless` 4.x (see `server/asr-requirements.txt`).
+Without ffmpeg/yt-dlp the tests that cover acquisition fail; nothing else in the repo needs
+network access.
+
+Useful env vars (all optional, never commit values):
+
+| Var | Meaning |
+| --- | --- |
+| `PORT` | HTTP port (3001 locally, 7860 in the container) |
+| `USE_ACQUISITION_SERVICE` | `0` disables `server/acquisition.js` and falls back to the legacy inline yt-dlp path |
+| `LOW_MEMORY` | `1` on the free Render instance: registers the 480p/360p provider and a failed ≤720p download retries low-res |
+| `YTDLP_PATH` | path to the yt-dlp binary |
+| `YTDLP_PROXY` / `YTDLP_PROXY_URL` | optional egress proxy (paid; not part of the zero-cost plan) |
+| `CLIPSTREAM_PYTHON` | Python that has faster-whisper installed |
+| `CLIPSTREAM_ASR_MODEL` | Whisper model, default `large-v3` (on the PC); `base`/`small` for CPU-only test boxes |
+| `ACQUISITION_*` | max concurrent jobs, max duration, max file bytes, monthly bytes, timeout |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | optional AI engines; without them the local scorer + rules engine run |
+
+## Layout
+
+- `server/index.js` — the whole backend (raw Node HTTP, ESM, no framework). VOD/podcast pipeline,
+  exports, Drive OAuth/upload, live engine wiring, health, billing/auth/campaigns.
+- `server/acquisition.js` — modular acquisition service: `SourceValidator` (SSRF/DNS-rebinding),
+  `ErrorClassifier`, `ResourceBudgetManager` (concurrency + monthly quota), `TemporaryStorageManager`,
+  `MediaValidator` (ffprobe), `YtdlpProvider`, `ProviderRegistry`, `VideoAcquisitionService`.
+- `server/live.js` — live clipping engine. `server/chatspikes.js`, `server/peakcut-live-brain.js`,
+  `server/asr_worker.py`, `server/face_worker.py`, `server/mcp.js`, `server/{auth,billing,campaigns,persist,adskip,captions}.js`.
+- `public/index.html` — the entire UI in one file (Tailwind CDN + CSS variables, "Studio Violet" theme).
+- `tests/` — `node:test` suites. `scripts/` — build + Windows helpers. `src/` — dead Vite scaffold, ignore.
+- `data/` — runtime JSON state; git-ignored, never hard-delete.
+
+## Rules (non-negotiable)
+
+1. **Never print, commit or paste secrets.** `.env`, `data/`, cookies and tokens stay local.
+2. **Do not touch production** (merge to `main`, DNS, paid services) without the owner's explicit approval.
+   Work on a branch; `staging/acquisition-v2` is the current work branch.
+3. **No paid APIs/proxies/hosting** in the pipeline; the free path must keep working.
+4. **Preserve the design identity** ("Studio Violet" tokens) and existing features.
+5. **Verify before claiming.** A command that ran is not a feature that works. State clearly what was
+   and was not verified, with real numbers.
+6. **Keep `CODEX_HANDOVER.md` and `docs/VIRACUT_ENGINEERING_STATUS.md` true in the same commit** as the change.
+7. Caption engine rules (cue grouping, single-pass silence removal, `CAPTION_LEAD_SECONDS`,
+   no export zoom) are documented in `CODEX_HANDOVER.md` — respect them.
+
+## Current known failure modes
+
+- YouTube blocks the Render free instance's IP ("Sign in to confirm you're not a bot"). The code paths
+  that exist for that: PO token provider, Cloudflare WARP egress, GitHub Actions fetch worker, Piped.
+  Only a real deploy can prove them; they need their own credentials.
+- Fresh Python installs break transcription when PyAV 19 is installed — `av<19` is pinned in
+  `server/asr-requirements.txt` for this reason.
+- `server/face_worker.py` needs OpenCV 4.x (`cv2.CascadeClassifier` was removed in 5).

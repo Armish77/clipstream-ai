@@ -203,7 +203,7 @@ describe('Regression: Render memory restrictions & concurrent jobs', () => {
 
   it('registers ytdlp_lowmem with 480p/360p format selector under LOW_MEMORY=1', () => {
     const LOW_MEM_FALLBACK_FORMAT =
-      'bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=360]+ba/b[height<=360]/b';
+      'bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=360]+ba/b[height<=360]/b';
     const service = new VideoAcquisitionService();
 
     const prevLowMem = process.env.LOW_MEMORY;
@@ -229,10 +229,34 @@ describe('Regression: Render memory restrictions & concurrent jobs', () => {
       assert.equal(args[fIdx + 1], LOW_MEM_FALLBACK_FORMAT);
       assert.ok(args[fIdx + 1].includes('height<=480'));
       assert.ok(args[fIdx + 1].includes('height<=360'));
+      // The low-memory leg must also ask for H.264 first, otherwise the 8 Mbps
+      // AV1->H.264 re-encode is exactly what runs out of memory.
+      assert.equal(args[fIdx + 1].split('/')[0], 'bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]');
     } finally {
       if (prevLowMem === undefined) delete process.env.LOW_MEMORY;
       else process.env.LOW_MEMORY = prevLowMem;
     }
+  });
+});
+
+describe('Acquisition codec: H.264/AVC1-first format selection', () => {
+  it('requests AVC1 video first so the AV1->H.264 re-encode is skipped', () => {
+    const provider = new YtdlpProvider();
+    const args = provider.buildArgs({
+      sourceUrl: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+      outputTemplate: 'source.%(ext)s',
+    });
+    const selector = args[args.indexOf('-f') + 1];
+    const legs = selector.split('/');
+
+    // First leg: H.264 video + m4a audio, capped at 720p.
+    assert.equal(legs[0], 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]');
+    // Later legs still exist, so sources without an AVC1 stream keep working.
+    assert.ok(legs.some((leg) => leg.includes('[ext=mp4]') && !leg.includes('avc1')));
+    assert.ok(legs.includes('bv*+ba'), 'merged best video+audio fallback kept');
+    assert.equal(legs[legs.length - 1], 'b', 'single-file best fallback kept');
+    assert.ok(args.includes('--merge-output-format'));
+    assert.equal(args[args.indexOf('--merge-output-format') + 1], 'mp4');
   });
 });
 

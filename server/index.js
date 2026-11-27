@@ -82,8 +82,14 @@ const billing = createBillingManager(DATA_DIR, persister);
 const auth = createAuthManager(DATA_DIR, persister);
 const USE_ACQUISITION_SERVICE = process.env.USE_ACQUISITION_SERVICE !== '0';
 const ACQUISITION_QUOTA_FILE = path.join(DATA_DIR, 'acquisition-quota.json');
-const DEFAULT_ACQUISITION_FORMAT = 'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
-const LOW_MEM_FALLBACK_FORMAT = 'bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=360]+ba/b[height<=360]/b';
+// Prefer H.264 (AVC1) at the source. YouTube usually ranks its AV1 rendition
+// highest inside MP4, so `[ext=mp4]` alone downloads AV1 and the
+// codec-normalisation step below then re-encodes the entire file to H.264 at
+// 8 Mbps - the slowest, most memory-hungry part of acquisition on the 512 MB
+// Render free instance. With `vcodec^=avc1` first, the downloaded file is
+// already the codec the preview and export need, so that pass is skipped.
+const DEFAULT_ACQUISITION_FORMAT = 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+const LOW_MEM_FALLBACK_FORMAT = 'bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=360]+ba/b[height<=360]/b';
 const acquisitionService = new VideoAcquisitionService({
   storageOptions: {
     baseDir: path.join(DATA_DIR, 'tmp-acquisition'),
@@ -1980,7 +1986,13 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
   const lines = info.split(/\r?\n/);
   const actualId = (lines[0] || fallbackId).replace(/[^\w-]/g, '').slice(0, 120) || fallbackId;
   const title = lines[1] || 'Video';
-  const duration = Number(lines[2]) || 0;
+  // A direct link (archive.org, Drive, a plain .mp4) or a cache hit can leave
+  // the metadata call without a usable duration. It must not stay 0: the clip
+  // count and the heat-map buckets are both derived from it.
+  let duration = Number(lines[2]) || 0;
+  if (!(duration > 0) && fs.existsSync(cachedPath)) {
+    duration = await probeDurationSeconds(cachedPath).catch(() => 0);
+  }
   const finalVideo = path.join(DOWNLOADS_DIR, `${actualId}.mp4`);
   const subtitlePrefix = path.join(DOWNLOADS_DIR, actualId);
   // Subtitles already fetched alongside metadata above when available.
@@ -2040,6 +2052,9 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
             });
           }
           persistAcquisitionQuota();
+          // The acquisition service already probed the file; use that duration
+          // instead of relying on yt-dlp's printed metadata.
+          if (!(duration > 0) && Number(acqResult.durationSec) > 0) duration = Number(acqResult.durationSec);
           await fs.promises.copyFile(acqResult.filePath, pending);
           fs.renameSync(pending, finalVideo);
         } finally {
@@ -2086,6 +2101,10 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     }
   } catch (probeErr) {
     console.warn('Video codec verification warning:', probeErr.message);
+  }
+  if (!(duration > 0)) {
+    duration = await probeDurationSeconds(finalVideo).catch(() => 0);
+    if (duration > 0) console.log(`[duration] probed ${duration.toFixed(2)}s from ${path.basename(finalVideo)}`);
   }
   let transcriptSource = 'downloaded captions';
   if (!rawCues.some(c => c.words?.length)) {
