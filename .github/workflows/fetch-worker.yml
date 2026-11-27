@@ -1,12 +1,18 @@
 name: Fetch Worker
 
-# ViraCut fetch worker v2: downloads a video with yt-dlp on GitHub's machines
+# ViraCut fetch worker v3: downloads a video with yt-dlp on GitHub's machines
 # and hands it back to the site as a private release asset. The server
 # triggers this through the GitHub API when YouTube refuses the server's
 # own IP address, then downloads the asset and deletes the release.
-# v2: if the repo has a YOUTUBE_COOKIES_B64 secret (base64 of a cookies.txt
-# exported from the owner's browser), the runner fetches AS the owner,
-# which passes YouTube's bot check far more often than a bare IP.
+# v3 fixes, from the run #6 log:
+#  1. The release step crashed with "not a git repository" - gh had no repo
+#     context. GH_REPO env now names the repo explicitly.
+#  2. Cookies alone were still refused, so the runner now also runs the
+#     bgutil PO-token provider (same toolkit the hosted app uses) and
+#     yt-dlp picks it up automatically on port 4416.
+# The cookies step uses the repo secret YOUTUBE_COOKIES_B64 (base64 of a
+# cookies.txt exported from the owner's browser); without it the runner
+# falls back to anonymous + PO token.
 on:
   workflow_dispatch:
     inputs:
@@ -27,10 +33,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Install yt-dlp
+      - name: Install yt-dlp and the PO-token plugin
         run: |
-          python3 -m pip install --quiet yt-dlp
+          python3 -m pip install --quiet yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
           yt-dlp --version
+
+      - name: Start the PO-token provider server
+        run: |
+          mkdir -p "$HOME/bgutil" && cd "$HOME/bgutil"
+          npm install --silent bgutil-ytdlp-pot-provider || echo "PO server package install failed - continuing without it"
+          if [ -f node_modules/bgutil-ytdlp-pot-provider/server/build/main.js ]; then
+            nohup node node_modules/bgutil-ytdlp-pot-provider/server/build/main.js > po-server.log 2>&1 &
+            sleep 3
+            curl -s --max-time 5 http://127.0.0.1:4416/ping && echo " <- PO server is up" || echo "PO server did not answer - continuing without it"
+          else
+            echo "PO server build not found - continuing without it"
+          fi
 
       - name: Write cookies if the secret exists
         env:
@@ -80,6 +98,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           JOB_KEY: ${{ inputs.job_key }}
         run: |
           TAG="fetch-$JOB_KEY"
