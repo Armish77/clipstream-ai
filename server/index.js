@@ -3463,14 +3463,16 @@ function appendWatermarkToAss(assText, durationSec) {
         }
 
         const sessUser2 = auth.getSessionUser(req);
+        const effectiveWalletId = sessUser2?.walletId || p.walletId;
+        const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
         const adUnlocked = Boolean(p.removeWatermark && verifyAdToken(p.adToken));
-        if (p.removeWatermark && !sessUser2?.isAdmin && !adUnlocked) {
+        if (p.removeWatermark && !isPaidUser && !adUnlocked) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the ViraCut watermark.', code: 'WATERMARK_AD_REQUIRED' }));
           return;
         }
-        const addWatermark = !sessUser2?.isAdmin && !adUnlocked;
-        hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(sessUser2?.walletId || p.walletId, 'VOD clip export');
+        const addWatermark = !isPaidUser && !adUnlocked;
+        hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(effectiveWalletId, 'VOD clip export');
         if (!hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));

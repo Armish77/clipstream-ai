@@ -79,6 +79,12 @@ export function createBillingManager(dataDir, persister = null) {
     return { walletId: sanitizeWalletId(data.w), credits: Math.floor(Number(data.c)), nonce: String(data.n || '') };
   }
 
+  function isPaidWallet(rawId) {
+    const walletId = sanitizeWalletId(rawId);
+    const w = loadStore().wallets[walletId];
+    return Boolean(w?.isPaid || (w?.history || []).some(h => h.type === 'purchase'));
+  }
+
   function getOrCreateWallet(rawId) {
     const walletId = sanitizeWalletId(rawId);
     const store = loadStore();
@@ -95,6 +101,7 @@ export function createBillingManager(dataDir, persister = null) {
     return {
       walletId,
       credits: w.credits,
+      isPaid: Boolean(w.isPaid || (w.history || []).some(h => h.type === 'purchase')),
       history: (w.history || []).slice(0, 10),
       recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
     };
@@ -197,6 +204,7 @@ export function createBillingManager(dataDir, persister = null) {
     }
     const w = store.wallets[walletId];
     w.credits += pack.credits;
+    w.isPaid = true;
     w.nonce = randomBytes(4).toString('hex');
     w.updatedAt = new Date().toISOString();
     w.history = [
@@ -209,6 +217,7 @@ export function createBillingManager(dataDir, persister = null) {
     return {
       walletId,
       credits: w.credits,
+      isPaid: true,
       history: w.history.slice(0, 10),
       recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
     };
@@ -281,6 +290,7 @@ export function createBillingManager(dataDir, persister = null) {
     isGatewayConfigured,
     isEnforced,
     getOrCreateWallet,
+    isPaidWallet,
     restoreWallet,
     createOrder,
     verifyAndCredit,
