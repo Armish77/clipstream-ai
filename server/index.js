@@ -9,6 +9,7 @@ import https from 'https';
 import { createLiveManager } from './live.js';
 import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
+import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
 import { buildPeakCutAss } from './captions.js';
 import { Readable } from 'stream';
@@ -2409,8 +2410,14 @@ function readJsonBody(req) {
 }
 
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
+const getCampaigns = createCampaignFeed();
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if (url.pathname === '/api/campaigns' && req.method === 'GET') {
+    getCampaigns().then(data => sendJson(res, 200, data)).catch(error => sendJson(res, 503, { error: error.message }));
+    return;
+  }
 
   if ((url.pathname === '/healthz' || url.pathname === '/api/health') && req.method === 'GET') {
     const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
