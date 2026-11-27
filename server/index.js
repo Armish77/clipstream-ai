@@ -1,9 +1,10 @@
 import http from 'http';
+import net from 'net';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
-import { exec, execFile, execSync } from 'child_process';
+import { exec, execFile, execSync, spawn } from 'child_process';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
@@ -13,6 +14,7 @@ import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
 import { createPersister } from './persist.js';
 import { buildPeakCutAss } from './captions.js';
+import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider } from './acquisition.js';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 
@@ -78,6 +80,68 @@ try {
 const persister = createPersister(DATA_DIR);
 const billing = createBillingManager(DATA_DIR, persister);
 const auth = createAuthManager(DATA_DIR, persister);
+const USE_ACQUISITION_SERVICE = process.env.USE_ACQUISITION_SERVICE !== '0';
+const ACQUISITION_QUOTA_FILE = path.join(DATA_DIR, 'acquisition-quota.json');
+const DEFAULT_ACQUISITION_FORMAT = 'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+const LOW_MEM_FALLBACK_FORMAT = 'bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=360]+ba/b[height<=360]/b';
+const acquisitionService = new VideoAcquisitionService({
+  storageOptions: {
+    baseDir: path.join(DATA_DIR, 'tmp-acquisition'),
+  },
+  budgetOptions: {
+    maxConcurrentJobs: Math.max(1, Number(process.env.ACQUISITION_MAX_CONCURRENT || 2) || 2),
+    maxDurationSec: Number(process.env.ACQUISITION_MAX_DURATION_SEC || 7200) || 7200,
+    maxFileSizeBytes: Number(process.env.ACQUISITION_MAX_FILE_BYTES || 500 * 1024 * 1024) || (500 * 1024 * 1024),
+    maxMonthlyBytes: Number(process.env.ACQUISITION_MAX_MONTHLY_BYTES || 10 * 1024 * 1024 * 1024) || (10 * 1024 * 1024 * 1024),
+  },
+  ytdlpOptions: {
+    ytdlpPath: process.env.YTDLP_PATH || 'yt-dlp',
+    timeoutMs: Number(process.env.ACQUISITION_TIMEOUT_MS || 300000) || 300000,
+    formatSelector: DEFAULT_ACQUISITION_FORMAT,
+  },
+  mediaValidatorOptions: {
+    requireAudio: false,
+  },
+});
+if (process.env.LOW_MEMORY === '1') {
+  acquisitionService.providers.register(
+    'ytdlp_lowmem',
+    new YtdlpProvider({
+      ytdlpPath: process.env.YTDLP_PATH || 'yt-dlp',
+      timeoutMs: Number(process.env.ACQUISITION_TIMEOUT_MS || 300000) || 300000,
+      formatSelector: LOW_MEM_FALLBACK_FORMAT,
+    }),
+  );
+}
+function loadAcquisitionQuota() {
+  try {
+    if (!fs.existsSync(ACQUISITION_QUOTA_FILE)) return;
+    const saved = JSON.parse(fs.readFileSync(ACQUISITION_QUOTA_FILE, 'utf8'));
+    const currentKey = acquisitionService.budget._getMonthKey();
+    if (saved && saved.currentMonthKey === currentKey && Number.isFinite(Number(saved.monthlyBytesUsed))) {
+      acquisitionService.budget.currentMonthKey = currentKey;
+      acquisitionService.budget.monthlyBytesUsed = Math.max(0, Number(saved.monthlyBytesUsed));
+    }
+  } catch (err) {
+    console.warn('[acquisition] Could not load quota file:', err.message);
+  }
+}
+function persistAcquisitionQuota() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    const stats = acquisitionService.budget.getStats();
+    const payload = {
+      currentMonthKey: stats.currentMonthKey,
+      monthlyBytesUsed: stats.monthlyBytesUsed,
+      maxMonthlyBytes: stats.maxMonthlyBytes,
+      updatedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(ACQUISITION_QUOTA_FILE, JSON.stringify(payload, null, 2), 'utf8');
+    persister.sync('acquisition-quota.json', payload);
+  } catch (err) {
+    console.warn('[acquisition] Could not persist quota file:', err.message);
+  }
+}
 const oauthStates = new Map();
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
@@ -92,7 +156,7 @@ const BOTWALL_RE = /not a bot|sign in to confirm|pass cookies|requires sign-in|c
 const BOTWALL_PUBLIC_MESSAGE = 'YouTube is not releasing this video right now, even after automatic retries. Please try again later, or upload the video file instead \u2014 uploads always work.';
 const BOTWALL_WAIT_MESSAGE = 'YouTube is busy right now \u2014 no action needed. We are retrying automatically in the background, and your clips will appear here as soon as it clears.';
 function isBotwallError(err) {
-  return !!err && (err.code === 'YT_BOTWALL' || BOTWALL_RE.test(String(err.message || '')));
+  return !!err && (err.code === 'YT_BOTWALL' || err.code === ERROR_CODES.BOTWALL || BOTWALL_RE.test(String(err.message || '')));
 }
 function publicErrorMessage(err) {
   return isBotwallError(err) ? BOTWALL_PUBLIC_MESSAGE : String((err && err.message) || 'Processing failed.');
@@ -1786,7 +1850,10 @@ async function fetchViaGitHubWorker(inputUrl, outputPath) {
   }
 }
 
-async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
+async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', options = {}) {
+  if (USE_ACQUISITION_SERVICE) {
+    await acquisitionService.validator.validate(inputUrl);
+  }
   const parsed = new URL(inputUrl);
   const host = parsed.hostname.toLowerCase();
   // v4: any public HTTPS link yt-dlp can read is welcome (YouTube, Twitch,
@@ -1949,9 +2016,49 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   if (!cached || upgrade) {
     const pending = path.join(DOWNLOADS_DIR, `source-${randomBytes(8).toString('hex')}.mp4`);
     try {
-      await run([...formatArgs, '--no-progress', '--socket-timeout', '30', '--retries', '3', '--merge-output-format', 'mp4', '--no-playlist', '-o', pending, inputUrl], 3600000);
-      fs.renameSync(pending, finalVideo);
+      if (USE_ACQUISITION_SERVICE) {
+        const userScope = String(options.userId || 'anon').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 32) || 'anon';
+        const jobScope = String(options.jobId || randomBytes(6).toString('hex')).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48);
+        const scopedJobId = `${userScope}_${jobScope}`;
+        let acqResult = null;
+        try {
+          try {
+            acqResult = await acquisitionService.acquire(inputUrl, {
+              jobId: scopedJobId,
+              proxyUrl: normProxy || undefined,
+            });
+          } catch (primaryAcqErr) {
+            const canLowMemFallback = process.env.LOW_MEMORY === '1'
+              && primaryAcqErr instanceof AcquisitionError
+              && primaryAcqErr.code === ERROR_CODES.UNSUPPORTED;
+            if (!canLowMemFallback) throw primaryAcqErr;
+            console.warn('[acquisition] <=720p failed under LOW_MEMORY=1; retrying with 480p/360p fallback');
+            acqResult = await acquisitionService.acquire(inputUrl, {
+              jobId: `${scopedJobId}_lm`,
+              provider: 'ytdlp_lowmem',
+              proxyUrl: normProxy || undefined,
+            });
+          }
+          persistAcquisitionQuota();
+          await fs.promises.copyFile(acqResult.filePath, pending);
+          fs.renameSync(pending, finalVideo);
+        } finally {
+          if (acqResult?.jobId) {
+            await acquisitionService.cleanup(acqResult.jobId).catch(() => {});
+          }
+        }
+      } else {
+        await run([...formatArgs, '--no-progress', '--socket-timeout', '30', '--retries', '3', '--merge-output-format', 'mp4', '--no-playlist', '-o', pending, inputUrl], 3600000);
+        fs.renameSync(pending, finalVideo);
+      }
     } catch (err) {
+      if (err instanceof AcquisitionError && (
+        err.code === ERROR_CODES.SSRF_BLOCKED ||
+        err.code === ERROR_CODES.INVALID_URL ||
+        err.code === ERROR_CODES.QUOTA_EXHAUSTED
+      )) {
+        throw err;
+      }
       let pipedOk = (!cached && isYouTube && actualId) ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
       if (!pipedOk && !cached && isYouTube) pipedOk = await fetchViaGitHubWorker(inputUrl, finalVideo);
       if (!cached && !pipedOk) throw err;
@@ -2495,21 +2602,53 @@ const server = http.createServer((req, res) => {
   }
 
   if ((url.pathname === '/healthz' || url.pathname === '/api/health') && req.method === 'GET') {
-    const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
-    const hasCookies = fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20;
-    const groqActive = Boolean(process.env.GROQ_API_KEY);
-    sendJson(res, 200, {
-      ok: true,
-      brand: 'ViraCut',
-      cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
-      asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
-      ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
-      driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
-      cookiesConfigured: hasCookies,
-      potProvider: Boolean(potProc) || fs.existsSync('/opt/bgutil/server/build/main.js'),
-      ghWorker: Boolean((process.env.GH_FETCH_TOKEN || '').trim()),
-      warp: warpState === 'on',
-    });
+    (async () => {
+      const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
+      const hasCookies = fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20;
+      const groqActive = Boolean(process.env.GROQ_API_KEY);
+      const [potReachable, warpReachable] = await Promise.all([
+        potState.configured && potState.installed ? probePotProvider(1000) : Promise.resolve(false),
+        warpStateObj.configured && warpStateObj.installed ? probeTcpPort('127.0.0.1', 40000, 1000) : Promise.resolve(false),
+      ]);
+      potState.reachable = potReachable;
+      potState.healthy = potReachable && potState.status === 'running';
+      warpStateObj.reachable = warpReachable;
+      warpStateObj.healthy = warpReachable && warpState === 'on' && warpStateObj.status === 'running';
+      sendJson(res, 200, {
+        ok: true,
+        brand: 'ViraCut',
+        cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
+        asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
+        ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
+        driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
+        cookiesConfigured: hasCookies,
+        potProvider: potState.healthy,
+        ghWorker: Boolean((process.env.GH_FETCH_TOKEN || '').trim()),
+        warp: warpStateObj.healthy,
+        subsystems: {
+          potProvider: {
+            configured: potState.configured,
+            installed: potState.installed,
+            status: potState.status,
+            reachable: potState.reachable,
+            healthy: potState.healthy,
+            error: potState.error,
+          },
+          warp: {
+            configured: warpStateObj.configured,
+            installed: warpStateObj.installed,
+            status: warpStateObj.status,
+            reachable: warpStateObj.reachable,
+            healthy: warpStateObj.healthy,
+            error: warpStateObj.error,
+          },
+          acquisition: {
+            enabled: USE_ACQUISITION_SERVICE,
+            providers: acquisitionService.providers.list(),
+          },
+        },
+      });
+    })().catch(err => sendJson(res, 500, { ok: false, error: err.message }));
     return;
   }
 
@@ -3361,8 +3500,11 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
 
+        const sessUser = auth.getSessionUser(req);
+        const acqUserId = sessUser?.id || 'anon';
+        const jobId = `job_${randomBytes(6).toString('hex')}`;
         const runJob = async () => {
-          const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang);
+          const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang, { userId: acqUserId, jobId });
           if (videoInfo.downloadFailed || !videoInfo.videoUrl) {
             throw new Error('Could not download video. Please check URL.');
           }
@@ -3383,8 +3525,7 @@ function appendWatermarkToAss(assText, durationSec) {
         };
 
         if (payload.async) {
-          const jobId = `job_${randomBytes(6).toString('hex')}`;
-          const entry = { jobId, status: 'running', createdAt: Date.now() };
+          const entry = { jobId, userId: acqUserId, status: 'running', createdAt: Date.now() };
           processJobs.set(jobId, entry);
           let ttlTimer = setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
           sendJson(res, 202, { jobId, status: 'running' });
@@ -3418,7 +3559,13 @@ function appendWatermarkToAss(assText, durationSec) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(result));
       } catch (err) {
-        const clientError = /public HTTPS|usable transcript|captions|duration/i.test(err.message);
+        const isAcqClientErr = err instanceof AcquisitionError && (
+          err.code === ERROR_CODES.INVALID_URL ||
+          err.code === ERROR_CODES.SSRF_BLOCKED ||
+          err.code === ERROR_CODES.QUOTA_EXHAUSTED ||
+          err.code === ERROR_CODES.UNSUPPORTED
+        );
+        const clientError = isAcqClientErr || /public HTTPS|usable transcript|captions|duration/i.test(err.message);
         res.writeHead(clientError ? 422 : 500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: publicErrorMessage(err) }));
       }
@@ -3819,40 +3966,161 @@ function appendWatermarkToAss(assText, durationSec) {
 });
 
 const PORT = process.env.PORT || 3001;
+const POT_ENTRY = '/opt/bgutil/server/build/main.js';
+const WARP_BIN = '/opt/warp/warp-plus';
 let potProc = null;
+let potRestarts = 0;
+const potState = {
+  configured: process.env.ENABLE_POT_PROVIDER === '1',
+  installed: fs.existsSync(POT_ENTRY),
+  status: 'stopped',
+  reachable: false,
+  healthy: false,
+  pid: null,
+  error: null,
+};
 let warpState = 'off';
 let warpProc = null;
+const warpStateObj = {
+  configured: process.env.ENABLE_WARP === '1',
+  installed: fs.existsSync(WARP_BIN),
+  status: 'stopped',
+  reachable: false,
+  healthy: false,
+  pid: null,
+  error: null,
+};
+
+function sanitizeDiagError(err) {
+  return String((err && err.message) || err || 'unknown error')
+    .replace(/https?:\/\/[^@\s]+@/gi, 'http://***@')
+    .slice(0, 240);
+}
+
+function probePotProvider(timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port: 4416, path: '/ping', timeout: timeoutMs }, (res) => {
+      res.resume();
+      resolve(res.statusCode >= 200 && res.statusCode < 500);
+    });
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+  });
+}
+
+function probeTcpPort(host, port, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
 function startPotProvider() {
-  const potEntry = '/opt/bgutil/server/build/main.js';
-  if (!fs.existsSync(potEntry)) return;
+  potState.configured = process.env.ENABLE_POT_PROVIDER === '1';
+  potState.installed = fs.existsSync(POT_ENTRY);
+  if (!potState.configured) {
+    potState.status = 'stopped';
+    potState.reachable = false;
+    potState.healthy = false;
+    potState.error = null;
+    return;
+  }
+  if (!potState.installed) {
+    potState.status = 'failed';
+    potState.reachable = false;
+    potState.healthy = false;
+    potState.error = 'bgutil PO Token provider entry not installed';
+    console.warn('[bgutil-pot]', JSON.stringify({ event: 'startup_failed', reason: 'not_installed', entry: POT_ENTRY }));
+    return;
+  }
   try {
-    potProc = spawn(process.execPath, [potEntry, '--host', '127.0.0.1', '--port', '4416'], {
+    potState.status = 'starting';
+    potState.reachable = false;
+    potState.healthy = false;
+    potState.error = null;
+    const proc = spawn(process.execPath, [POT_ENTRY, '--host', '127.0.0.1', '--port', '4416'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     });
-    potProc.stdout?.on('data', d => console.log('[bgutil-pot]', String(d).trim()));
-    potProc.stderr?.on('data', d => console.warn('[bgutil-pot]', String(d).trim()));
-    potProc.on('exit', code => {
-      console.warn(`[bgutil-pot] exited with code ${code}; restarting in 5s...`);
+    potProc = proc;
+    potState.pid = proc.pid || null;
+    proc.stdout?.on('data', d => console.log('[bgutil-pot]', String(d).trim()));
+    proc.stderr?.on('data', d => console.warn('[bgutil-pot]', String(d).trim()));
+    proc.on('error', (err) => {
+      const msg = sanitizeDiagError(err);
       potProc = null;
-      setTimeout(startPotProvider, 5000).unref();
+      potState.pid = null;
+      potState.status = 'failed';
+      potState.reachable = false;
+      potState.healthy = false;
+      potState.error = msg;
+      console.warn('[bgutil-pot]', JSON.stringify({ event: 'spawn_error', error: msg }));
     });
-    console.log('🛡️ PO Token provider started on 127.0.0.1:4416');
+    proc.on('exit', (code, signal) => {
+      potProc = null;
+      potState.pid = null;
+      potState.reachable = false;
+      potState.healthy = false;
+      potState.status = 'failed';
+      potState.error = `exited (${code ?? signal ?? 'unknown'})`;
+      console.warn('[bgutil-pot]', JSON.stringify({ event: 'process_exit', code, signal, restarts: potRestarts }));
+      if (potRestarts < 6) {
+        potRestarts += 1;
+        setTimeout(startPotProvider, 5000).unref();
+      }
+    });
+    (async () => {
+      for (let i = 0; i < 15; i += 1) {
+        await new Promise(r => setTimeout(r, 1000));
+        if (potProc !== proc) return;
+        if (await probePotProvider(1500)) {
+          potState.status = 'running';
+          potState.reachable = true;
+          potState.healthy = true;
+          potState.error = null;
+          console.log('[bgutil-pot]', JSON.stringify({ event: 'ready', host: '127.0.0.1', port: 4416, pid: potState.pid }));
+          return;
+        }
+      }
+      if (potProc === proc) {
+        potState.status = 'failed';
+        potState.reachable = false;
+        potState.healthy = false;
+        potState.error = 'readiness probe /ping timed out';
+        console.warn('[bgutil-pot]', JSON.stringify({ event: 'probe_timeout', host: '127.0.0.1', port: 4416 }));
+      }
+    })().catch((err) => {
+      potState.status = 'failed';
+      potState.error = sanitizeDiagError(err);
+      console.warn('[bgutil-pot]', JSON.stringify({ event: 'probe_error', error: potState.error }));
+    });
   } catch (err) {
-    console.warn('Could not start bgutil PO Token provider:', err.message);
+    potProc = null;
+    potState.pid = null;
+    potState.status = 'failed';
+    potState.reachable = false;
+    potState.healthy = false;
+    potState.error = sanitizeDiagError(err);
+    console.warn('[bgutil-pot]', JSON.stringify({ event: 'startup_exception', error: potState.error }));
   }
 }
 startPotProvider();
 
-// Cloudflare WARP egress (added 2026-11-27): YouTube refuses this server's
-// datacenter address, so yt-dlp requests can leave through Cloudflare's free
-// WARP consumer network instead. warp-plus is a single userspace binary
-// (shipped in the Docker image at /opt/warp/warp-plus) that registers its
-// own free WARP identity and exposes a SOCKS5 proxy on 127.0.0.1:40000.
-// Fully best-effort: binary missing (local dev) or tunnel down = fetching
-// behaves exactly as before. When the tunnel verifies (Cloudflare trace
-// reports warp=on), YTDLP_PROXY is pointed at it unless an operator proxy
-// is already configured.
+// Cloudflare WARP egress (added 2026-11-27): opt-in via ENABLE_WARP=1.
+// warp-plus is a single userspace binary (shipped in Docker at /opt/warp/warp-plus)
+// that exposes a SOCKS5 proxy on 127.0.0.1:40000. When enabled and verified
+// (TCP reachable + Cloudflare trace reports warp=on), YTDLP_PROXY is pointed at it
+// unless an operator proxy is already configured.
 let warpRestarts = 0;
 function checkWarpEgress() {
   return new Promise(resolve => {
@@ -3864,47 +4132,109 @@ function checkWarpEgress() {
   });
 }
 function startWarp() {
-  const bin = '/opt/warp/warp-plus';
-  if (!fs.existsSync(bin)) return;
+  warpStateObj.configured = process.env.ENABLE_WARP === '1';
+  warpStateObj.installed = fs.existsSync(WARP_BIN);
+  if (!warpStateObj.configured) {
+    warpState = 'off';
+    warpStateObj.status = 'stopped';
+    warpStateObj.reachable = false;
+    warpStateObj.healthy = false;
+    warpStateObj.error = null;
+    return;
+  }
+  if (!warpStateObj.installed) {
+    warpState = 'off';
+    warpStateObj.status = 'failed';
+    warpStateObj.reachable = false;
+    warpStateObj.healthy = false;
+    warpStateObj.error = 'warp-plus binary not installed';
+    console.warn('[warp]', JSON.stringify({ event: 'startup_failed', reason: 'not_installed', bin: WARP_BIN }));
+    return;
+  }
   try {
     const warpDir = path.join(DATA_DIR, 'warp');
     fs.mkdirSync(warpDir, { recursive: true });
-    warpProc = spawn(bin, ['-b', '127.0.0.1:40000', '--cache-dir', warpDir], {
+    warpStateObj.status = 'starting';
+    warpStateObj.reachable = false;
+    warpStateObj.healthy = false;
+    warpStateObj.error = null;
+    const proc = spawn(WARP_BIN, ['-b', '127.0.0.1:40000', '--cache-dir', warpDir], {
       cwd: warpDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     });
-    warpProc.stdout?.on('data', d => console.log('[warp]', String(d).trim().slice(0, 300)));
-    warpProc.stderr?.on('data', d => console.warn('[warp]', String(d).trim().slice(0, 300)));
-    warpProc.on('exit', code => {
-      console.warn(`[warp] exited with code ${code}`);
+    warpProc = proc;
+    warpStateObj.pid = proc.pid || null;
+    proc.stdout?.on('data', d => console.log('[warp]', String(d).trim().slice(0, 300)));
+    proc.stderr?.on('data', d => console.warn('[warp]', String(d).trim().slice(0, 300)));
+    proc.on('error', (err) => {
+      const msg = sanitizeDiagError(err);
       warpProc = null;
+      warpState = 'off';
+      warpStateObj.pid = null;
+      warpStateObj.status = 'failed';
+      warpStateObj.reachable = false;
+      warpStateObj.healthy = false;
+      warpStateObj.error = msg;
+      console.warn('[warp]', JSON.stringify({ event: 'spawn_error', error: msg }));
+    });
+    proc.on('exit', (code, signal) => {
+      warpProc = null;
+      warpStateObj.pid = null;
+      warpStateObj.reachable = false;
+      warpStateObj.healthy = false;
+      warpStateObj.status = 'failed';
+      warpStateObj.error = `exited (${code ?? signal ?? 'unknown'})`;
+      console.warn('[warp]', JSON.stringify({ event: 'process_exit', code, signal, restarts: warpRestarts }));
       if (warpState === 'on') {
         warpState = 'off';
         if ((process.env.YTDLP_PROXY || '') === 'socks5h://127.0.0.1:40000') delete process.env.YTDLP_PROXY;
       }
       if (warpRestarts < 6) { warpRestarts += 1; setTimeout(startWarp, 10000).unref(); }
     });
-    console.log('[warp] egress starting on 127.0.0.1:40000');
+    console.log('[warp]', JSON.stringify({ event: 'starting', host: '127.0.0.1', port: 40000, pid: warpStateObj.pid }));
     (async () => {
       for (let i = 0; i < 30 && warpState !== 'on'; i += 1) {
         await new Promise(r => setTimeout(r, 4000));
-        if (!warpProc) return;
-        if (await checkWarpEgress()) {
+        if (warpProc !== proc) return;
+        const tcpOk = await probeTcpPort('127.0.0.1', 40000, 1500);
+        warpStateObj.reachable = tcpOk;
+        if (tcpOk && await checkWarpEgress()) {
           warpState = 'on';
+          warpStateObj.status = 'running';
+          warpStateObj.reachable = true;
+          warpStateObj.healthy = true;
+          warpStateObj.error = null;
           if (!(process.env.YTDLP_PROXY || '').trim()) {
             process.env.YTDLP_PROXY = 'socks5h://127.0.0.1:40000';
-            console.log('[warp] egress active - yt-dlp now routes via Cloudflare WARP');
+            console.log('[warp]', JSON.stringify({ event: 'ready', proxySet: true }));
           } else {
-            console.log('[warp] egress active - operator proxy already set, YTDLP_PROXY untouched');
+            console.log('[warp]', JSON.stringify({ event: 'ready', proxySet: false, reason: 'operator_proxy_present' }));
           }
           return;
         }
       }
-      if (warpState !== 'on') console.warn('[warp] egress did not come up; fetching continues without it');
-    })().catch(err => console.warn('[warp] check failed:', err.message));
+      if (warpState !== 'on' && warpProc === proc) {
+        warpStateObj.status = 'failed';
+        warpStateObj.healthy = false;
+        warpStateObj.error = warpStateObj.reachable ? 'egress trace check failed' : 'TCP 127.0.0.1:40000 unreachable';
+        console.warn('[warp]', JSON.stringify({ event: 'probe_timeout', reachable: warpStateObj.reachable, error: warpStateObj.error }));
+      }
+    })().catch(err => {
+      warpStateObj.status = 'failed';
+      warpStateObj.healthy = false;
+      warpStateObj.error = sanitizeDiagError(err);
+      console.warn('[warp]', JSON.stringify({ event: 'probe_error', error: warpStateObj.error }));
+    });
   } catch (err) {
-    console.warn('Could not start WARP egress:', err.message);
+    warpProc = null;
+    warpState = 'off';
+    warpStateObj.pid = null;
+    warpStateObj.status = 'failed';
+    warpStateObj.reachable = false;
+    warpStateObj.healthy = false;
+    warpStateObj.error = sanitizeDiagError(err);
+    console.warn('[warp]', JSON.stringify({ event: 'startup_exception', error: warpStateObj.error }));
   }
 }
 startWarp();
@@ -3918,16 +4248,22 @@ await persister.init([
   'google-drive-token.json',
   'auth-secret.key',
   'billing-secret.key',
+  'acquisition-quota.json',
 ]);
+loadAcquisitionQuota();
 
 setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
 setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
-setInterval(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } } }, 6 * 3600 * 1000);
+setInterval(() => {
+  if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } }
+  acquisitionService.sweepExpired(2 * 3600 * 1000).catch(err => console.warn('Acquisition sweep:', err.message));
+}, 6 * 3600 * 1000);
 server.listen(PORT, () => console.log(`🚀 ClipStream AI Engine live on http://localhost:${PORT}`));
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     try { potProc?.kill(); } catch {}
+    try { warpProc?.kill(); } catch {}
     live.shutdown();
     persister.close();
     server.close(() => process.exit(0));

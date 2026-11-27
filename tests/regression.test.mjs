@@ -1,0 +1,376 @@
+import assert from 'node:assert/strict';
+import { execFile as execFileCb, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import {
+  AcquisitionError,
+  ERROR_CODES,
+  ProviderRegistry,
+  ResourceBudgetManager,
+  VideoAcquisitionService,
+  YtdlpProvider,
+} from '../server/acquisition.js';
+
+const execFile = promisify(execFileCb);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+describe('Regression: Missing subprocess / startup failure', () => {
+  it('classifies missing yt-dlp binary (ENOENT) as AcquisitionError(UNSUPPORTED)', async () => {
+    const jobDir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipstream-missing-bin-'));
+    try {
+      const provider = new YtdlpProvider({
+        ytdlpPath: 'nonexistent-ytdlp-binary-clipstream-test',
+        timeoutMs: 5000,
+      });
+
+      await assert.rejects(
+        () =>
+          provider.acquire({
+            jobId: 'missing-bin-job',
+            sourceUrl: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+            jobDir,
+          }),
+        (err) => {
+          assert.ok(err instanceof AcquisitionError);
+          assert.equal(err.code, ERROR_CODES.UNSUPPORTED);
+          assert.equal(err.cause?.code, 'ENOENT');
+          assert.equal(err.diagnostics?.provider, 'ytdlp');
+          return true;
+        },
+      );
+    } finally {
+      await fs.rm(jobDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Regression: Accurate /api/health reporting', () => {
+  it('reports potProvider and warp as stopped/unhealthy when disabled and acquisition enabled', { timeout: 30_000 }, async () => {
+    const testPort = 17861;
+    const child = spawn(process.execPath, ['server/index.js'], {
+      cwd: ROOT_DIR,
+      env: {
+        ...process.env,
+        PORT: String(testPort),
+        ENABLE_POT_PROVIDER: '0',
+        ENABLE_WARP: '0',
+        USE_ACQUISITION_SERVICE: '1',
+        DATABASE_URL: '',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    let stderrLog = '';
+    child.stderr.on('data', (chunk) => {
+      stderrLog += chunk.toString();
+    });
+
+    try {
+      let health = null;
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        if (child.exitCode !== null) {
+          throw new Error(`Test server exited prematurely (${child.exitCode}): ${stderrLog}`);
+        }
+        try {
+          const res = await fetch(`http://127.0.0.1:${testPort}/api/health`);
+          if (res.ok) {
+            health = await res.json();
+            break;
+          }
+        } catch {
+          // Server still starting up
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
+      assert.ok(health, `Timed out waiting for /api/health. stderr: ${stderrLog}`);
+      assert.equal(health.ok, true);
+
+      assert.equal(health.subsystems.potProvider.configured, false);
+      assert.equal(health.subsystems.potProvider.status, 'stopped');
+      assert.equal(health.subsystems.potProvider.reachable, false);
+      assert.equal(health.subsystems.potProvider.healthy, false);
+
+      assert.equal(health.subsystems.warp.configured, false);
+      assert.equal(health.subsystems.warp.status, 'stopped');
+      assert.equal(health.subsystems.warp.reachable, false);
+      assert.equal(health.subsystems.warp.healthy, false);
+
+      assert.equal(health.subsystems.acquisition.enabled, true);
+    } finally {
+      if (child.exitCode === null) {
+        child.kill('SIGTERM');
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            try {
+              child.kill('SIGKILL');
+            } catch {}
+            resolve();
+          }, 3000);
+          child.once('exit', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+    }
+  });
+});
+
+describe('Regression: Acquisition provider unavailable', () => {
+  it('throws AcquisitionError when ProviderRegistry is empty', async () => {
+    const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipstream-empty-reg-'));
+    try {
+      const service = new VideoAcquisitionService({
+        providers: new ProviderRegistry(),
+        storageOptions: { baseDir },
+        validator: {
+          validate: async (u) => ({
+            valid: true,
+            url: u,
+            hostname: 'www.youtube.com',
+            resolvedAddresses: ['142.250.190.78'],
+          }),
+        },
+      });
+
+      await assert.rejects(
+        () => service.acquire('https://www.youtube.com/watch?v=jNQXAC9IVRw'),
+        (err) => err instanceof AcquisitionError && err.code === ERROR_CODES.UNSUPPORTED,
+      );
+    } finally {
+      await fs.rm(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  it('throws AcquisitionError when registered provider fails', async () => {
+    const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipstream-fail-prov-'));
+    try {
+      const registry = new ProviderRegistry();
+      registry.register('failing', {
+        supports: () => true,
+        acquire: async () => {
+          throw new Error('HTTP Error 429: Too Many Requests');
+        },
+      });
+
+      const service = new VideoAcquisitionService({
+        providers: registry,
+        storageOptions: { baseDir },
+        validator: {
+          validate: async (u) => ({
+            valid: true,
+            url: u,
+            hostname: 'www.youtube.com',
+            resolvedAddresses: ['142.250.190.78'],
+          }),
+        },
+      });
+
+      await assert.rejects(
+        () => service.acquire('https://www.youtube.com/watch?v=jNQXAC9IVRw'),
+        (err) => err instanceof AcquisitionError && err.code === ERROR_CODES.BOTWALL && err.retryable === true,
+      );
+    } finally {
+      await fs.rm(baseDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Regression: Render memory restrictions & concurrent jobs', () => {
+  it('enforces maxConcurrentJobs: 1 by rejecting concurrent slot acquisition', () => {
+    const budget = new ResourceBudgetManager({ maxConcurrentJobs: 1 });
+    budget.acquireSlot('render-job-1');
+
+    assert.throws(
+      () => budget.acquireSlot('render-job-2'),
+      (err) => err instanceof AcquisitionError && err.code === ERROR_CODES.QUOTA_EXHAUSTED && err.retryable === true,
+    );
+
+    budget.releaseSlot('render-job-1');
+    budget.acquireSlot('render-job-2');
+    assert.equal(budget.getStats().activeJobs, 1);
+    budget.releaseSlot('render-job-2');
+  });
+
+  it('registers ytdlp_lowmem with 480p/360p format selector under LOW_MEMORY=1', () => {
+    const LOW_MEM_FALLBACK_FORMAT =
+      'bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=360]+ba/b[height<=360]/b';
+    const service = new VideoAcquisitionService();
+
+    const prevLowMem = process.env.LOW_MEMORY;
+    process.env.LOW_MEMORY = '1';
+    try {
+      if (process.env.LOW_MEMORY === '1') {
+        service.providers.register(
+          'ytdlp_lowmem',
+          new YtdlpProvider({
+            formatSelector: LOW_MEM_FALLBACK_FORMAT,
+          }),
+        );
+      }
+
+      const lowMem = service.providers.get('ytdlp_lowmem');
+      assert.ok(lowMem, 'ytdlp_lowmem provider should be registered');
+      const args = lowMem.buildArgs({
+        sourceUrl: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+        outputTemplate: 'source.%(ext)s',
+      });
+      const fIdx = args.indexOf('-f');
+      assert.ok(fIdx !== -1);
+      assert.equal(args[fIdx + 1], LOW_MEM_FALLBACK_FORMAT);
+      assert.ok(args[fIdx + 1].includes('height<=480'));
+      assert.ok(args[fIdx + 1].includes('height<=360'));
+    } finally {
+      if (prevLowMem === undefined) delete process.env.LOW_MEMORY;
+      else process.env.LOW_MEMORY = prevLowMem;
+    }
+  });
+});
+
+describe('Regression: Service restarts (persistent quota tracking)', () => {
+  it('persists and restores monthlyBytesUsed from acquisition-quota.json across restarts', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipstream-quota-'));
+    const quotaFile = path.join(tempDir, 'acquisition-quota.json');
+    try {
+      const initialBudget = new ResourceBudgetManager({ maxMonthlyBytes: 100_000 });
+      initialBudget.recordUsage(42_500);
+      const stats1 = initialBudget.getStats();
+
+      await fs.writeFile(
+        quotaFile,
+        JSON.stringify(
+          {
+            currentMonthKey: stats1.currentMonthKey,
+            monthlyBytesUsed: stats1.monthlyBytesUsed,
+            maxMonthlyBytes: stats1.maxMonthlyBytes,
+            updatedAt: new Date().toISOString(),
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      );
+
+      // Simulate service restart: read quota file from disk into a fresh ResourceBudgetManager
+      const saved = JSON.parse(await fs.readFile(quotaFile, 'utf8'));
+      const restartedBudget = new ResourceBudgetManager({
+        maxMonthlyBytes: saved.maxMonthlyBytes,
+      });
+      if (saved.currentMonthKey === restartedBudget._getMonthKey()) {
+        restartedBudget.monthlyBytesUsed = saved.monthlyBytesUsed;
+      }
+
+      assert.equal(restartedBudget.getStats().monthlyBytesUsed, 42_500);
+      restartedBudget.checkMonthlyBudget(57_500);
+      assert.throws(
+        () => restartedBudget.checkMonthlyBudget(57_501),
+        (err) => err instanceof AcquisitionError && err.code === ERROR_CODES.QUOTA_EXHAUSTED,
+      );
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('E2E: Complete vertical clipping pipeline (9:16 + ASS captions)', () => {
+  it('acquires video, burns ASS captions into 1080x1920 H.264+AAC vertical MP4, and validates with ffprobe', { timeout: 180_000 }, async () => {
+    const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipstream-vertical-e2e-'));
+    const service = new VideoAcquisitionService({
+      storageOptions: { baseDir: path.join(baseDir, 'acq') },
+      budgetOptions: {
+        maxConcurrentJobs: 1,
+        maxDurationSec: 7200,
+        maxFileSizeBytes: 500 * 1024 * 1024,
+      },
+    });
+
+    try {
+      const acquired = await service.acquire('https://www.youtube.com/watch?v=jNQXAC9IVRw');
+      assert.equal(acquired.status, ERROR_CODES.OK);
+      assert.ok(acquired.filePath);
+
+      const assPath = path.join(baseDir, 'captions.ass');
+      const assContent = [
+        '[Script Info]',
+        'ScriptType: v4.00+',
+        'PlayResX: 1080',
+        'PlayResY: 1920',
+        'ScaledBorderAndShadow: yes',
+        '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Default,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,40,40,260,1',
+        '',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:00.00,0:00:18.00,Default,,0,0,0,,Me at the zoo',
+        '',
+      ].join('\n');
+      await fs.writeFile(assPath, assContent, 'utf8');
+
+      const outMp4 = path.join(baseDir, 'vertical_clip.mp4');
+      await execFile(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          acquired.filePath,
+          '-vf',
+          'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,ass=captions.ass',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '23',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-movflags',
+          '+faststart',
+          outMp4,
+        ],
+        { cwd: baseDir, timeout: 120_000, windowsHide: true },
+      );
+
+      const { stdout } = await execFile(
+        'ffprobe',
+        ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', outMp4],
+        { timeout: 15_000, windowsHide: true },
+      );
+
+      const probe = JSON.parse(stdout);
+      const videoStream = (probe.streams || []).find((s) => s.codec_type === 'video');
+      const audioStream = (probe.streams || []).find((s) => s.codec_type === 'audio');
+      const duration = Number(probe.format?.duration ?? videoStream?.duration ?? 0);
+      const width = Number(videoStream?.width || 0);
+      const height = Number(videoStream?.height || 0);
+      const hasAudio = Boolean(audioStream);
+
+      console.log(
+        `[E2E Vertical Clip ffprobe] width=${width}, height=${height}, hasAudio=${hasAudio}, duration=${duration.toFixed(3)}s, videoCodec=${videoStream?.codec_name}, audioCodec=${audioStream?.codec_name}, sizeBytes=${probe.format?.size}`,
+      );
+
+      assert.equal(width, 1080);
+      assert.equal(height, 1920);
+      assert.equal(hasAudio, true);
+      assert.ok(duration >= 15, `Expected duration >= 15s, got ${duration}`);
+
+      await service.cleanup(acquired.jobId);
+    } finally {
+      await fs.rm(baseDir, { recursive: true, force: true });
+    }
+  });
+});
