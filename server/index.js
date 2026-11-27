@@ -1779,12 +1779,28 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const rawProxy = (process.env.YTDLP_PROXY || '').trim();
   const normProxy = (() => {
     if (!rawProxy) return '';
-    if (/^[a-z]+:\/\//i.test(rawProxy)) return rawProxy;
-    const p4 = rawProxy.split(':');
-    if (p4.length === 4) return `http://${encodeURIComponent(p4[2])}:${encodeURIComponent(p4[3])}@${p4[0]}:${p4[1]}`;
-    return `http://${rawProxy}`;
+    // Strip accidental whitespace/newlines/tabs inside proxy strings (e.g. "@ brd.superproxy.io")
+    const cleaned = rawProxy.replace(/^['"]|['"]$/g, '').replace(/\s+/g, '');
+    if (!cleaned) return '';
+    let candidate = '';
+    if (/^[a-z]+:\/\//i.test(cleaned)) {
+      candidate = cleaned;
+    } else {
+      const p4 = cleaned.split(':');
+      if (p4.length === 4 && !cleaned.includes('@')) {
+        candidate = `http://${encodeURIComponent(p4[2])}:${encodeURIComponent(p4[3])}@${p4[0]}:${p4[1]}`;
+      } else {
+        candidate = `http://${cleaned}`;
+      }
+    }
+    try {
+      return new URL(candidate).href.replace(/\/$/, '');
+    } catch {
+      console.warn('[yt-dlp] Invalid YTDLP_PROXY format; ignoring proxy');
+      return '';
+    }
   })();
-  const proxyArgs = normProxy ? ['--proxy', normProxy] : [];
+  const proxyArgs = normProxy ? ['--proxy', normProxy, '--no-check-certificates'] : [];
   const potArgs = potProc ? ['--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416'] : [];
   const run = async (args, timeout) => {
     const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github', ...proxyArgs, ...potArgs];
