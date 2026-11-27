@@ -1638,43 +1638,70 @@ async function transcribeCachedSource(file, language) {
 }
 
 async function fetchYouTubeViaPiped(videoId, outputPath) {
-  const instances = [
-    'https://api.piped.private.coffee',
-    'https://pipedapi.kavin.rocks',
-    'https://pipedapi.adminforge.de',
-  ];
+  const envInstances = (process.env.PIPED_INSTANCES || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const instances = envInstances.length ? envInstances : ['https://api.piped.private.coffee'];
+
+  const byQualityDesc = (a, b) => (parseInt(b.quality, 10) || 0) - (parseInt(a.quality, 10) || 0);
+  const byBitrateDesc = (a, b) => (b.bitrate || 0) - (a.bitrate || 0);
+  const isAvcVideo = v => v.format === 'MPEG_4' || /video\/mp4/i.test(v.mimeType || '') || /avc1/i.test(v.codec || '');
+  const isAacAudio = a => a.format === 'M4A' || /audio\/mp4/i.test(a.mimeType || '') || /mp4a/i.test(a.codec || '');
+
   for (const base of instances) {
+    const pending = `${outputPath}.${randomBytes(6).toString('hex')}.tmp.mp4`;
     try {
       const res = await fetch(`${base}/streams/${videoId}`, { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.warn(`Piped ${base} returned HTTP ${res.status}`);
+        continue;
+      }
       const data = await res.json();
       const videoStreams = (data.videoStreams || []).filter(v => v.url);
       const audioStreams = (data.audioStreams || []).filter(a => a.url);
-      const combinedMp4 = videoStreams
-        .filter(v => !v.videoOnly && String(v.format || '').includes('MPEG'))
-        .sort((a, b) => (parseInt(b.quality, 10) || 0) - (parseInt(a.quality, 10) || 0))[0];
-      const videoOnly = videoStreams
-        .filter(v => v.videoOnly && (parseInt(v.quality, 10) || 0) <= 1080)
-        .sort((a, b) => (parseInt(b.quality, 10) || 0) - (parseInt(a.quality, 10) || 0))[0];
-      const bestAudio = audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
 
-      const pending = `${outputPath}.${randomBytes(6).toString('hex')}.tmp.mp4`;
+      const combinedMp4 = videoStreams
+        .filter(v => !v.videoOnly && (v.format === 'MPEG_4' || /mp4/i.test(v.mimeType || '')))
+        .sort(byQualityDesc)[0];
+      const mp4VideoOnly = videoStreams
+        .filter(v => v.videoOnly && (parseInt(v.quality, 10) || 0) <= 1080 && isAvcVideo(v))
+        .sort(byQualityDesc)[0];
+      const m4aAudio = audioStreams.filter(isAacAudio).sort(byBitrateDesc)[0];
+      const fallbackVideo = videoStreams
+        .filter(v => v.videoOnly && (parseInt(v.quality, 10) || 0) <= 1080)
+        .sort(byQualityDesc)[0];
+      const fallbackAudio = audioStreams.slice().sort(byBitrateDesc)[0];
+
       let ffArgs = null;
       if (combinedMp4) {
         ffArgs = ['-y', '-i', combinedMp4.url, '-c', 'copy', '-movflags', '+faststart', pending];
+      } else if (mp4VideoOnly && m4aAudio) {
+        ffArgs = ['-y', '-i', mp4VideoOnly.url, '-i', m4aAudio.url, '-c', 'copy', '-movflags', '+faststart', pending];
       } else if (data.hls) {
         ffArgs = ['-y', '-i', data.hls, '-c', 'copy', '-movflags', '+faststart', pending];
-      } else if (videoOnly && bestAudio) {
-        ffArgs = ['-y', '-i', videoOnly.url, '-i', bestAudio.url, '-c', 'copy', '-movflags', '+faststart', pending];
+      } else if (fallbackVideo && fallbackAudio) {
+        const vCodec = isAvcVideo(fallbackVideo) ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22'];
+        const aCodec = isAacAudio(fallbackAudio) ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '128k'];
+        ffArgs = ['-y', '-i', fallbackVideo.url, '-i', fallbackAudio.url, ...vCodec, ...aCodec, '-movflags', '+faststart', pending];
       }
-      if (!ffArgs) continue;
+
+      if (!ffArgs) {
+        console.warn(`Piped ${base}: no usable streams for ${videoId}`);
+        continue;
+      }
+
       await new Promise((resolve, reject) => execFile('ffmpeg', ffArgs, { timeout: 600000, windowsHide: true }, err => err ? reject(err) : resolve()));
       if (fs.existsSync(pending) && fs.statSync(pending).size >= 50000) {
         fs.renameSync(pending, outputPath);
         return { title: data.title || 'YouTube Video', duration: Number(data.duration) || 0 };
       }
+      console.warn(`Piped ${base}: output file missing or too small`);
+    } catch (err) {
+      console.warn(`Piped ${base} failed:`, err.message || err);
+    } finally {
       fs.rmSync(pending, { force: true });
-    } catch { /* try next Piped instance */ }
+    }
   }
   return null;
 }
