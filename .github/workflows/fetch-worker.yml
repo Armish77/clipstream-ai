@@ -1,9 +1,12 @@
 name: Fetch Worker
 
-# ViraCut fetch worker: downloads a video with yt-dlp on GitHub's machines
+# ViraCut fetch worker v2: downloads a video with yt-dlp on GitHub's machines
 # and hands it back to the site as a private release asset. The server
 # triggers this through the GitHub API when YouTube refuses the server's
 # own IP address, then downloads the asset and deletes the release.
+# v2: if the repo has a YOUTUBE_COOKIES_B64 secret (base64 of a cookies.txt
+# exported from the owner's browser), the runner fetches AS the owner,
+# which passes YouTube's bot check far more often than a bare IP.
 on:
   workflow_dispatch:
     inputs:
@@ -29,17 +32,29 @@ jobs:
           python3 -m pip install --quiet yt-dlp
           yt-dlp --version
 
+      - name: Write cookies if the secret exists
+        env:
+          YT_COOKIES_B64: ${{ secrets.YOUTUBE_COOKIES_B64 }}
+        run: |
+          if [ -n "$YT_COOKIES_B64" ]; then
+            echo "$YT_COOKIES_B64" | base64 -d > cookies.txt
+            echo "cookies.txt written: $(wc -c < cookies.txt) bytes"
+          else
+            echo "No cookies secret set - fetching anonymously"
+          fi
+
       - name: Download video
         env:
           VIDEO_URL: ${{ inputs.url }}
         run: |
           set -u
           FMT='bv*[height<=720]+ba/b[height<=720]/bv*+ba/b/best'
+          if [ -f cookies.txt ]; then COOKIES=(--cookies cookies.txt); else COOKIES=(); fi
           ok=0
           for client in '' 'youtube:player_client=android_vr,ios' 'youtube:player_client=tv,web_safari,mweb,web'; do
             if [ -n "$client" ]; then EXTRA=(--extractor-args "$client"); else EXTRA=(); fi
             echo "Attempt with client: ${client:-default}"
-            if yt-dlp --no-playlist --no-warnings --retries 3 --socket-timeout 30 -f "$FMT" --merge-output-format mp4 "${EXTRA[@]}" -o video.mp4 "$VIDEO_URL"; then ok=1; break; fi
+            if yt-dlp --no-playlist --no-warnings --retries 3 --socket-timeout 30 -f "$FMT" --merge-output-format mp4 "${COOKIES[@]}" "${EXTRA[@]}" -o video.mp4 "$VIDEO_URL"; then ok=1; break; fi
             rm -f video.mp4
           done
           if [ "$ok" != "1" ]; then echo "ALL_ATTEMPTS_FAILED"; exit 1; fi
