@@ -1787,7 +1787,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english') {
   const proxyArgs = normProxy ? ['--proxy', normProxy] : [];
   const potArgs = potProc ? ['--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416'] : [];
   const run = async (args, timeout) => {
-    const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...proxyArgs, ...potArgs];
+    const baseFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github', ...proxyArgs, ...potArgs];
     try {
       return await runOnce([...baseFlags, ...cookieArgs, ...args], timeout);
     } catch (err) {

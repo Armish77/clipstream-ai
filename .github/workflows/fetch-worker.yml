@@ -40,10 +40,13 @@ jobs:
 
       - name: Start the PO-token provider server
         run: |
-          mkdir -p "$HOME/bgutil" && cd "$HOME/bgutil"
-          npm install --silent bgutil-ytdlp-pot-provider || echo "PO server package install failed - continuing without it"
-          if [ -f node_modules/bgutil-ytdlp-pot-provider/server/build/main.js ]; then
-            nohup node node_modules/bgutil-ytdlp-pot-provider/server/build/main.js > po-server.log 2>&1 &
+          git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git "$HOME/bgutil" \
+            && cd "$HOME/bgutil/server" \
+            && npm ci --no-audit --no-fund \
+            && npx tsc \
+            || echo "PO server build failed - continuing without it"
+          if [ -f "$HOME/bgutil/server/build/main.js" ]; then
+            nohup node "$HOME/bgutil/server/build/main.js" --host 127.0.0.1 --port 4416 > "$HOME/bgutil/po-server.log" 2>&1 &
             sleep 3
             curl -s --max-time 5 http://127.0.0.1:4416/ping && echo " <- PO server is up" || echo "PO server did not answer - continuing without it"
           else
@@ -67,22 +70,46 @@ jobs:
         run: |
           set -u
           FMT='bv*[height<=720]+ba/b[height<=720]/bv*+ba/b/best'
-          if [ -f cookies.txt ]; then COOKIES=(--cookies cookies.txt); else COOKIES=(); fi
+          BASE_FLAGS=(--ignore-config --js-runtimes node --remote-components ejs:github --no-playlist --no-warnings --retries 3 --socket-timeout 30)
+          if curl -sf --max-time 2 http://127.0.0.1:4416/ping >/dev/null; then
+            BASE_FLAGS+=(--extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416")
+          fi
           ok=0
-          for client in '' 'youtube:player_client=android_vr,ios' 'youtube:player_client=tv,web_safari,mweb,web'; do
-            if [ -n "$client" ]; then EXTRA=(--extractor-args "$client"); else EXTRA=(); fi
-            echo "Attempt with client: ${client:-default}"
-            if yt-dlp --no-playlist --no-warnings --retries 3 --socket-timeout 30 -f "$FMT" --merge-output-format mp4 "${COOKIES[@]}" "${EXTRA[@]}" -o video.mp4 "$VIDEO_URL"; then ok=1; break; fi
+          try_fetch() {
+            local use_cookies="$1"
+            local client="$2"
+            local extra=()
+            local cflags=()
+            if [ "$use_cookies" = "1" ] && [ -f cookies.txt ]; then cflags=(--cookies cookies.txt); fi
+            if [ -n "$client" ]; then extra=(--extractor-args "$client"); fi
+            echo "Attempt (cookies=${use_cookies}, client=${client:-default})"
+            if yt-dlp "${BASE_FLAGS[@]}" "${cflags[@]}" -f "$FMT" --merge-output-format mp4 "${extra[@]}" -o video.mp4 "$VIDEO_URL"; then
+              ok=1
+              return 0
+            fi
             rm -f video.mp4
-          done
+            return 1
+          }
+          if [ -f cookies.txt ]; then
+            try_fetch 1 '' || try_fetch 1 'youtube:player_client=tv,web_safari,mweb,web' || true
+          fi
+          if [ "$ok" != "1" ]; then
+            for client in 'youtube:player_client=mweb,web' 'youtube:player_client=android_vr,ios' 'youtube:player_client=tv,web_safari' ''; do
+              if try_fetch 0 "$client"; then break; fi
+            done
+          fi
           if [ "$ok" != "1" ]; then echo "ALL_ATTEMPTS_FAILED"; exit 1; fi
           ls -la video.mp4
           python3 - "$VIDEO_URL" <<'PYEOF'
-          import json, subprocess, sys
+          import json, os, subprocess, sys
           url = sys.argv[1]
           title, duration = 'YouTube Video', 0
           try:
-              out = subprocess.run(['yt-dlp', '--no-playlist', '--skip-download', '--print', '%(title)s', '--print', '%(duration)s', url], capture_output=True, text=True, timeout=120)
+              cmd = ['yt-dlp', '--ignore-config', '--js-runtimes', 'node', '--remote-components', 'ejs:github', '--no-playlist', '--skip-download', '--print', '%(title)s', '--print', '%(duration)s']
+              if os.path.exists('cookies.txt'):
+                  cmd += ['--cookies', 'cookies.txt']
+              cmd.append(url)
+              out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
               lines = (out.stdout or '').strip().splitlines()
               if lines: title = lines[0].strip() or title
               if len(lines) > 1:
