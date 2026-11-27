@@ -279,6 +279,7 @@
     [id$="-modal"] .aspect-video .text-yellow-300 { color: #FDE047 !important; }
     /* Dark sidebar footer cards stay dark in the latte theme — restore their light text */
     #sidebar-auth-card .text-white { color: #FFFFFF !important; }
+    #sidebar-auth-card .text-zinc-300 { color: #F4F4F5 !important; }
     #sidebar-auth-card .text-zinc-400 { color: #A1A1AA !important; }
     #sidebar-auth-card .text-amber-300 { color: #FCD34D !important; }
     #sidebar-auth-card .text-violet-300 { color: #C4B5FD !important; }
@@ -4704,7 +4705,7 @@ function renderAuthSidebar() {
     ? `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Founder &amp; CEO</span>`
     : isPaid
       ? `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">${escapeHtml(window.currentPlanName || 'Paid Plan')}</span>`
-      : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 border border-white/15">Free</span>`;
+      : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/15 text-white border border-white/25" style="color:#FFFFFF">Free</span>`;
   card.innerHTML = `
     <div class="flex items-center justify-between gap-2">
       <div class="min-w-0">
