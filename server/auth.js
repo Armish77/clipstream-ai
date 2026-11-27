@@ -5,7 +5,7 @@ import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from
 export const ADMIN_EMAIL = 'armishkhochikar@gmail.com';
 const COOKIE_NAME = 'vc_session';
 
-export function createAuthManager(dataDir) {
+export function createAuthManager(dataDir, persister = null) {
   const usersFile = path.join(dataDir, 'users.json');
   const secretFile = path.join(dataDir, 'auth-secret.key');
 
@@ -15,9 +15,13 @@ export function createAuthManager(dataDir) {
     if (process.env.RAZORPAY_KEY_SECRET) return process.env.RAZORPAY_KEY_SECRET;
     try {
       if (fs.existsSync(secretFile)) return fs.readFileSync(secretFile, 'utf8').trim();
+      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
+      const gen = envSeed
+        ? createHash('sha256').update(`viracut-auth:${envSeed}`).digest('hex')
+        : randomBytes(32).toString('hex');
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      const gen = randomBytes(32).toString('hex');
       fs.writeFileSync(secretFile, gen, 'utf8');
+      persister?.sync('auth-secret.key', gen);
       return gen;
     } catch {
       return 'viracut-dev-auth-secret';
@@ -39,6 +43,7 @@ export function createAuthManager(dataDir) {
     const tmp = `${usersFile}.${randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(users, null, 2), 'utf8');
     fs.renameSync(tmp, usersFile);
+    persister?.sync('users.json', users);
   }
 
   function normEmail(email) {

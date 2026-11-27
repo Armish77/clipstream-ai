@@ -11,6 +11,7 @@ import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
 import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
+import { createPersister } from './persist.js';
 import { buildPeakCutAss } from './captions.js';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -63,8 +64,9 @@ try {
     fs.writeFileSync(path.join(DATA_DIR, 'cookies.txt'), envCookies, 'utf8');
   }
 } catch {}
-const billing = createBillingManager(DATA_DIR);
-const auth = createAuthManager(DATA_DIR);
+const persister = createPersister(DATA_DIR);
+const billing = createBillingManager(DATA_DIR, persister);
+const auth = createAuthManager(DATA_DIR, persister);
 const oauthStates = new Map();
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
@@ -138,6 +140,7 @@ async function driveAccessToken() {
   if (!response.ok) throw new Error(renewed.error_description || 'Could not refresh Google Drive authorization.');
   const saved = { ...tokens, ...renewed, refresh_token: renewed.refresh_token || tokens.refresh_token, expires_at: Date.now() + Number(renewed.expires_in || 3600) * 1000 };
   fs.writeFileSync(DRIVE_TOKEN_FILE, JSON.stringify(saved, null, 2));
+  persister.sync('google-drive-token.json', saved);
   return saved.access_token;
 }
 
@@ -2785,6 +2788,7 @@ const server = http.createServer((req, res) => {
       try { existingTokens = JSON.parse(fs.readFileSync(DRIVE_TOKEN_FILE, 'utf8')); } catch {}
       const mergedTokens = { ...existingTokens, ...tokens };
       fs.writeFileSync(DRIVE_TOKEN_FILE, JSON.stringify(mergedTokens, null, 2));
+      persister.sync('google-drive-token.json', mergedTokens);
       res.writeHead(302, { Location: '/?drive=connected' }); res.end();
     })().catch(err => { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(`Drive connection failed: ${err.message}`); });
     return;
@@ -3661,6 +3665,17 @@ function startPotProvider() {
 }
 startPotProvider();
 
+await persister.init([
+  'users.json',
+  'wallets.json',
+  'workspaces.json',
+  'brand.json',
+  'schedule.json',
+  'google-drive-token.json',
+  'auth-secret.key',
+  'billing-secret.key',
+]);
+
 setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
 setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
 setInterval(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } } }, 6 * 3600 * 1000);
@@ -3670,6 +3685,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     try { potProc?.kill(); } catch {}
     live.shutdown();
+    persister.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   });

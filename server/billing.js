@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
 export const CREDIT_PACKS = [
   { id: 'starter', name: 'Starter Pack', credits: 25, amountPaise: 9900, priceInr: 99, badge: null, desc: '25 HD vertical clip exports' },
@@ -10,7 +10,7 @@ export const CREDIT_PACKS = [
 
 const FREE_STARTER_CREDITS = Math.max(1, Number(process.env.FREE_STARTER_CREDITS) || 3);
 
-export function createBillingManager(dataDir) {
+export function createBillingManager(dataDir, persister = null) {
   const walletsFile = path.join(dataDir, 'wallets.json');
   const secretSeedFile = path.join(dataDir, 'billing-secret.key');
 
@@ -19,9 +19,13 @@ export function createBillingManager(dataDir) {
     if (process.env.RAZORPAY_KEY_SECRET) return process.env.RAZORPAY_KEY_SECRET;
     try {
       if (fs.existsSync(secretSeedFile)) return fs.readFileSync(secretSeedFile, 'utf8').trim();
+      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
+      const generated = envSeed
+        ? createHash('sha256').update(`viracut-billing:${envSeed}`).digest('hex')
+        : randomBytes(32).toString('hex');
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      const generated = randomBytes(32).toString('hex');
       fs.writeFileSync(secretSeedFile, generated, 'utf8');
+      persister?.sync('billing-secret.key', generated);
       return generated;
     } catch {
       return 'viracut-ephemeral-secret';
@@ -48,6 +52,7 @@ export function createBillingManager(dataDir) {
     const tmp = `${walletsFile}.${randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
     fs.renameSync(tmp, walletsFile);
+    persister?.sync('wallets.json', store);
   }
 
   function sanitizeWalletId(raw) {
