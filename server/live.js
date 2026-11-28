@@ -354,6 +354,7 @@ export function createLiveManager(deps) {
   if (bounds && (!Number.isSafeInteger(bounds.seconds) || bounds.seconds < 1 ||
       !Number.isSafeInteger(bounds.kbps) || bounds.kbps < 1 ||
       !Number.isSafeInteger(bounds.diskBytes) || bounds.diskBytes < 1 ||
+      (bounds.bufferMin !== undefined && (!Number.isSafeInteger(bounds.bufferMin) || bounds.bufferMin < 1 || bounds.bufferMin > 120)) ||
       typeof bounds.reserve !== 'function' || typeof bounds.networkBytes !== 'function' || typeof bounds.validateMediaUrl !== 'function')) throw new Error('Invalid bounded live configuration.');
 
   function publicSession(s) {
@@ -1187,7 +1188,7 @@ export function createLiveManager(deps) {
       transcribePeaks: !!opts.transcribePeaks,
       clipsPerHour: clamp(opts.clipsPerHour, 1, 60, 4),
       minGapMin: clamp(opts.minGapMin, 0, 60, 2),
-      bufferMin: bounds ? DEFAULT_BUFFER_MIN : clamp(opts.bufferMin, 5, 120, DEFAULT_BUFFER_MIN),
+      bufferMin: bounds ? (bounds.bufferMin ?? DEFAULT_BUFFER_MIN) : clamp(opts.bufferMin, 5, 120, DEFAULT_BUFFER_MIN),
       decideMode: opts.decideMode === 'either' ? 'either' : 'both',
       mustClipMin: clamp(opts.mustClipMin, 0, 240, 0),
       triggerWords: String(opts.triggerWords ?? 'clip it, clip that').slice(0, 200),

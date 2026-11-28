@@ -2411,6 +2411,15 @@ const liveBounds = workerMode ? {
   seconds: Number(process.env.VIRACUT_LIVE_SECONDS || 1800),
   kbps: Number(process.env.VIRACUT_LIVE_KBPS || 1500),
   diskBytes: Number(process.env.VIRACUT_LIVE_DISK_BYTES || 320000000),
+  // Staging may shorten the rolling buffer (e.g. 1) so rollover can be proven
+  // inside a small awake/transfer budget. Production default stays 20.
+  bufferMin: (() => {
+    const raw = process.env.VIRACUT_LIVE_BUFFER_MIN;
+    if (raw === undefined || raw === '') return 20;
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < 1 || value > 120) throw new Error('VIRACUT_LIVE_BUFFER_MIN must be an integer between 1 and 120.');
+    return value;
+  })(),
   networkBytes() {
     const base = '/sys/class/net/' + process.env.VIRACUT_LIVE_NETWORK_INTERFACE + '/statistics/';
     const read = name => {

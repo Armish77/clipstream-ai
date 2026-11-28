@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Bootstrap the bounded live worker on a fresh Freestyle Ubuntu VM.
+# Runs detached (apt + npm exceed the exec timeout); writes a ready marker.
+# Mirrors deploy/freestyle/bootstrap.sh's pattern for the acquisition worker.
+set -u
+exec > /var/log/viracut-live-bootstrap.log 2>&1
+echo "bootstrap started $(date -u +%FT%TZ)"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y nodejs npm ffmpeg iproute2 nftables curl python3 python3-pip fonts-dejavu-core
+
+# yt-dlp standalone binary (the app shells out to it; a stale extractor is
+# the most common reason a worker "worked last month").
+curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+chmod a+rx /usr/local/bin/yt-dlp
+
+cd /opt/viracut-live
+npm ci --omit=dev
+
+# Python ASR deps (faster-whisper + OpenCV 4.x). Heavy; failure does not
+# block readiness — bounds/isolation/rollover validation does not depend on
+# transcription, and the worker logs ASR failures per call.
+pip install --break-system-packages -r server/asr-requirements.txt \
+  || echo 'WARNING: ASR python deps failed — transcription will fail soft; bounds validation is unaffected.'
+
+cat > /etc/systemd/system/viracut-live.service <<'UNIT'
+[Unit]
+Description=ViraCut bounded live worker (staging)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/viracut-live
+EnvironmentFile=/etc/viracut-live.env
+ExecStart=/usr/bin/node /opt/viracut-live/server/index.js
+Restart=on-failure
+# Service stop terminates the whole control group: node, ffmpeg and the
+# python workers die together. This is the process-group termination the
+# bounded-live status doc requires for staging.
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable viracut-live.service
+
+touch /root/bootstrap-live.done
+echo "bootstrap done $(date -u +%FT%TZ)"

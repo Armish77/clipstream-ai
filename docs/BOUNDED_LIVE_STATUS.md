@@ -69,3 +69,59 @@ owner-only cancellation, pending-job polling and release of failed-render
 credit holds. Peak cloud CPU/RAM, network isolation and rollover were not tested.
 Staging provisioning requires an available Freestyle account credential and a
 verified remaining account allowance and staging budget enforcement mechanism.
+
+## Addendum — 2026-11-28 (development taken over from Codex at fa4b16f)
+
+Locally verified this session (`tests/live-bounds.test.mjs`, 8 tests, run
+against a controlled fixture dripped over HTTP — no external stream):
+
+- Quota ledger: reservations accumulate and persist; over-capacity,
+  period-mismatch (reconciliation required), missing-ledger and invalid
+  reservations are all refused.
+- Disk cap: a bounded session stops with "Rolling buffer disk limit
+  reached." and its segment directory is removed.
+- Transfer cap: a bounded session stops with "Recorded media byte limit
+  reached." when the interface counters pass kbps x seconds x 1.25.
+- **Buffer rollover is now proven**: with a shortened buffer, segments older
+  than the buffer are deleted while the session keeps recording, and stop
+  removes the segment directory. To make that proof affordable in the cloud,
+  worker mode accepts `VIRACUT_LIVE_BUFFER_MIN` (1-120, default 20) so a
+  staging run can use a 1-minute buffer inside a small transfer budget.
+  Production defaults are unchanged; the unbounded path is untouched.
+
+Staging tooling added under `deploy/freestyle-live/` (syntax-checked and
+reviewed; not yet executed against the account):
+
+- `inspect.mjs` — read-only account audit / orphan inspection. Classifies
+  `viracut-acquisition` as production (preserve), `viracut-live*` as
+  staging, everything else as an orphan candidate that is reported, never
+  deleted.
+- `reconcile.mjs` — provider quota reconciliation gate and ledger seeding.
+  Freestyle exposes no transfer counter (and `cpuTimeSeconds` may read
+  null), so bytes reconcile against the ledger only; awake time reconciles
+  against the VM's `totalRunSeconds`.
+- `isolate.sh` — nftables egress isolation (private/link-local/CGNAT/
+  metadata ranges dropped, remaining IPv6 egress dropped, DNS + public
+  IPv4 allowed) with a probe-based `check`. This is the enforcement behind
+  the `VIRACUT_LIVE_NETWORK_ISOLATED=1` assertion; if the kernel refuses
+  the rules it exits non-zero and the flag must not be set.
+- `rate-limit.sh` — the rate-and-time fallback for transfer enforcement
+  (the combined byte-quota kernel rule was rejected during earlier
+  staging): tc/tbf rate cap, with the byte ceiling enforced by the app's
+  deadline + interface-counter stop. Ingress via ifb is attempted and its
+  result reported, not assumed.
+- `measure.sh` — CPU/RAM/disk/interface sampler producing the resource
+  evidence rollout requires.
+- `deploy-live.mjs` + `bootstrap-live.sh` — isolation-gated provisioning
+  of the staging VM (`viracut-live`, ubuntu-sm, 60 s idle) with a systemd
+  unit using `KillMode=control-group`, so a service stop terminates the
+  whole process group (node, ffmpeg, python).
+
+Still outstanding, all blocked on the same single input — a Freestyle
+account credential (the token value, not the key id) supplied through the
+secure credential flow: the orphan inspection against the live account,
+the on-VM isolation and rate-cap verification, cloud CPU/RAM/disk
+measurements, and the cloud rollover run. Budget for that run: at most 2
+awake VM hours and 1 GB transfer in total, including earlier tests; the
+planned validation session is ~3 minutes and ~35 MB. No production
+changes; main remains cea74b3.

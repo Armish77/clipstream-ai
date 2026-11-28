@@ -1,7 +1,7 @@
 # ViraCut — Engineering Status
 
 Living document. Update it in the same commit as any change it describes.
-Last updated: **2026-11-27** (final mission; branch `staging/acquisition-v2` + integration merge with `main`).
+Last updated: **2026-11-28** (bounded live staging tooling; branch `codex/final-live-production`).
 
 ## Where things stand
 
@@ -16,6 +16,7 @@ Last updated: **2026-11-27** (final mission; branch `staging/acquisition-v2` + i
 | Freestyle Free acquisition worker | **Deployed and verified on the owner's own Free account (2026-11-28)**: `viracut-acquisition` VM (2 vCPU/4 GiB, 60 s idle), `https://viracut-acq.style.dev` live, **6/6 acceptance checks** incl. complete 51 MB and 161 MB MP4s, idle pause→wake measured (`deploy/freestyle/`) |
 | AI (model) clip selection | **Still unverified** — no `GEMINI_API_KEY`/`GROQ_API_KEY` in this environment; local scorer verified |
 | Zero-cost cloud staging deploy | **Not performed** — no Render/Leapcell credentials; production untouched. The verdict is in `docs/CLOUD_ARCHITECTURE.md` |
+| Bounded live worker (`codex/final-live-production`) | Engine, quota ledger and authenticated transport implemented by Codex on top of `cea74b3`. **Locally verified 2026-11-28**: `tests/live-bounds.test.mjs` (8 tests) proves ledger capacity/period enforcement, disk-cap and transfer-cap session stops, **buffer rollover** and stop cleanup against a controlled fixture. Staging tooling in `deploy/freestyle-live/` (orphan inspection, quota reconciliation, isolation-gated provisioning, resource sampler). Cloud staging run still pending the owner's Freestyle credential — see `docs/BOUNDED_LIVE_STATUS.md` |
 
 ## YouTube acquisition scope (2026-11-27, latest session)
 
