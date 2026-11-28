@@ -45,7 +45,21 @@ async function callTool(name, args = {}) {
   switch (name) {
     case 'process_video': return post('/api/process-video', { url: args.url, captionLang: args.captionLang || 'english', captionStyle: args.captionStyle || 'hormozi' });
     case 'list_exports': return { exports: fs.existsSync(EXPORTS_DIR) ? fs.readdirSync(EXPORTS_DIR).filter(f => f.endsWith('.mp4')) : [] };
-    case 'export_clip': return post('/api/export-high-res', args);
+    case 'export_clip': {
+      const init = await post('/api/export-high-res', args);
+      if (!init?.jobId) throw new Error('Could not start HD export.');
+      const headers = init.jobToken ? { 'X-Export-Token': init.jobToken } : {};
+      const deadline = Date.now() + 25 * 60 * 1000;
+      while (Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        const job = await api('/api/export-high-res/' + encodeURIComponent(init.jobId), {
+          headers, signal: AbortSignal.timeout(15000)
+        });
+        if (job.status === 'error') throw new Error(job.error || 'Could not render HD export.');
+        if (job.status === 'done' && job.downloadUrl) return job;
+      }
+      throw new Error('Stopped waiting for HD export.');
+    }
     case 'share_clip': return post('/api/share', { filename: args.filename });
     case 'live_status': return api('/api/live/sessions');
     case 'start_live': return post('/api/live/start', { url: args.url, captionLang: args.captionLang || 'english', sensitivity: args.sensitivity ?? 60 });

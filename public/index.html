@@ -2554,7 +2554,7 @@ function closeReactionRecorder() {
   document.getElementById('reaction-modal').classList.add('hidden');
 }
 
-async function requestClipExport(settings) {
+async function requestClipExport(settings, onProgress) {
   const response = await fetch('/api/export-high-res', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings)
@@ -2564,10 +2564,11 @@ async function requestClipExport(settings) {
   const deadline = Date.now() + 25 * 60 * 1000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 2500));
-    const poll = await fetch(`/api/export-high-res/${encodeURIComponent(data.jobId)}`, { cache: 'no-store' }).catch(() => null);
+    const poll = await fetch(`/api/export-high-res/${encodeURIComponent(data.jobId)}`, { cache: 'no-store', headers: data.jobToken ? { 'X-Export-Token': data.jobToken } : {} }).catch(() => null);
     if (!poll || [502, 503, 504].includes(poll.status)) continue;
     const job = await safeReadJson(poll);
     if (!poll.ok || job.status === 'error') throw new Error(job.error || 'Could not check HD export.');
+    if (Number.isFinite(job.progress)) onProgress?.(Math.max(0, Math.min(100, job.progress)));
     if (job.status === 'done' && job.downloadUrl) return job;
   }
   throw new Error('Stopped waiting for HD export. Check the clip library before retrying.');
@@ -2593,7 +2594,7 @@ async function exportClip(idx) {
     return;
   }
 
-  showExportModal(`Exporting Clip ${idx+1}…`, 'Burning captions · 1080×1920 HD');
+  showExportModal(`Exporting Clip ${idx+1}…`, 'Burning captions · 1080×1920 HD · 0%');
 
   try {
     const data = await requestClipExport({
@@ -2615,6 +2616,9 @@ async function exportClip(idx) {
       walletId: getWalletId(),
       removeWatermark: wantsNoWatermark,
       adToken: adToken || undefined
+    }, progress => {
+      document.getElementById('export-modal-bar').style.width = progress + '%';
+      document.getElementById('export-modal-desc').textContent = 'Burning captions · 1080×1920 HD · ' + progress + '%';
     });
     hideExportModal();
     if (typeof data.credits === 'number') applyWalletUpdate({ walletId: getWalletId(), credits: data.credits, recoveryCode: data.recoveryCode });
@@ -3250,13 +3254,7 @@ function showExportModal(title, desc) {
   document.getElementById('export-modal-desc').textContent = desc;
   document.getElementById('export-modal-bar').style.width = '0%';
   document.getElementById('export-modal').classList.remove('hidden');
-  // Animate bar
-  let p = 0;
-  const id = setInterval(() => {
-    p = Math.min(p + 3, 90);
-    document.getElementById('export-modal-bar').style.width = `${p}%`;
-    if (p >= 90) clearInterval(id);
-  }, 300);
+
 }
 function hideExportModal() {
   document.getElementById('export-modal-bar').style.width = '100%';

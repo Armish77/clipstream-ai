@@ -3591,7 +3591,11 @@ function appendWatermarkToAss(assText, durationSec) {
   if (exportPoll && req.method === 'GET') {
     const job = hdExports.get(exportPoll[1]);
     const owner = auth.getSessionUser(req)?.id || null;
-    if (!job || job.owner !== owner) return sendJson(res, 404, { error: 'Export job not found.' });
+    const token = String(req.headers['x-export-token'] || '');
+    const authorized = job && (job.owner
+      ? job.owner === owner
+      : !owner && /^[a-f0-9]{64}$/.test(token) && timingSafeEqual(Buffer.from(token), Buffer.from(job.token)));
+    if (!authorized) return sendJson(res, 404, { error: 'Export job not found.' });
     res.setHeader('Cache-Control', 'no-store');
     return sendJson(res, 200, job.state);
   }
@@ -3647,10 +3651,12 @@ function appendWatermarkToAss(assText, durationSec) {
         }
 
         const jobId = randomBytes(16).toString('hex');
-        job = { id: jobId, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
+        const jobToken = sessUser2 ? null : randomBytes(32).toString('hex');
+        job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
         hdExports.set(jobId, job);
         hdExportActive = true;
-        sendJson(res, 202, { jobId, status: 'running' });
+        res.setHeader('Cache-Control', 'no-store');
+        sendJson(res, 202, { jobId, jobToken, status: 'running' });
 
         const exportId = Date.now() + '-' + randomBytes(4).toString('hex');
         const filename = `viral-clip-${exportId}.mp4`;
@@ -3835,10 +3841,13 @@ function appendWatermarkToAss(assText, durationSec) {
           if (!fs.statSync(outputPath).size) throw new Error('Export produced an empty file.');
           const creditCheck = hold.commit();
           completed = true;
-          job.state = { status: 'done', progress: 100, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode };
-          void driveUpload(outputPath).catch(error => console.warn('Drive clip sync:', error.message));
+          let driveFile = null, driveError = null;
+          try { driveFile = await driveUpload(outputPath); }
+          catch (error) { driveError = error.message; console.warn('Drive clip sync:', driveError); }
+          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode };
         }
-      } catch {
+      } catch (cause) {
+        if (job) console.error('HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
         const error = 'Could not render this HD clip. No export credit was charged.';
         if (job) job.state = { status: 'error', error };
         else sendJson(res, 400, { error: 'Invalid export request.' });
