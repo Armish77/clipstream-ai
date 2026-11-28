@@ -12,7 +12,7 @@ import { createBillingManager } from './billing.js';
 import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
 import { createPersister } from './persist.js';
-import { buildPeakCutAss } from './captions.js';
+import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
@@ -608,6 +608,7 @@ async function savePodcastGameplay(req) {
 }
 
 const MIME_TYPES = {
+  '.ttf': 'font/ttf',
   '.html': 'text/html',
   '.css': 'text/css',
   '.js': 'application/javascript',
@@ -2034,7 +2035,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
   const output = [];
   for (let i = 0; i < clean.length;) {
     const group = [clean[i++]];
-    while (!group[0].phrase && group.length < 6 && i < clean.length) {
+    while (!group[0].phrase && group.length < 5 && i < clean.length) {
       const last = group.at(-1);
       const next = clean[i];
       if (next.phrase || /[.!?।,;:]$/.test(last.text) || next.start - last.end > 0.35 ||
@@ -2300,7 +2301,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
       endTime: eTime,
       viralScore: null,
       captionText: primaryLine,
-      timedCaptions: timedCaptions,
+      timedCaptions: timedCaptions.map(cue => ({ ...cue, presentation: captionPresentation(cue, captionStyle) })),
       previewMode: 'center fallback',
       captionLang,
       captionStyle,
@@ -2362,9 +2363,9 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
               fs.writeFileSync(subtitlePath, buildKaraokeAss(clip.timedCaptions, false, clip.captionStyle || 'podcast', clip.title, hexToAssColor(loadBrand().color), 'podcast-heading'));
               const small = { ...framing, fps: 24, graph: framing.graph.replaceAll('1080:960', '360:320') };
               const stack = podcastStack(small).replaceAll('1080:960', '360:320');
-              const ass = subtitlePath.replaceAll('\\', '/').replace(':', '\\:');
+              const ass = assFilterArg(subtitlePath);
               await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(sTime), '-t', String(clipDur), '-i', videoInfo.localPath,
-                '-stream_loop', '-1', '-t', String(clipDur), '-i', filler, '-filter_complex', `${stack},ass='${ass}'[preview]`, '-map', '[preview]', '-map', '0:a?',
+                '-stream_loop', '-1', '-t', String(clipDur), '-i', filler, '-filter_complex', `${stack},${ass}[preview]`, '-map', '[preview]', '-map', '0:a?',
                 '-t', String(clipDur), '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-movflags', '+faststart', previewPath],
                 { timeout: 180000, windowsHide: true }, err => err ? reject(err) : resolve()));
               clip.previewUrl = '/exports/' + previewName;
@@ -2405,7 +2406,7 @@ const live = createLiveManager({
   asrWorkerPath: path.join(__dirname, 'asr_worker.py'),
   runPythonJson,
   buildVerticalFilter,
-  buildKaraokeAss,
+  buildKaraokeAss: buildLegacyCaptionAss,
   makeKaraokeCues,
   driveUpload,
   broadcast: broadcastSSE,
@@ -3649,6 +3650,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const rawCaps = silencePlan ? silencePlan.captions : timedCaptions;
         const fillerRe = /^\s*(um+|uh+|uhh+|umm+|err+|hmm+)\s*$/i;
         const captionsForAss = (p.cleanFillers === false) ? rawCaps : rawCaps.map(c => {
+          if (c.layoutText) return c;
           const words = Array.isArray(c.words) ? c.words.filter(w => !fillerRe.test(String(w.text || w.word || ''))) : undefined;
           const text = String(c.text || '').replace(/\b(um+|uh+|uhh+|umm+|err+|hmm+)\b/gi, '').replace(/\s{2,}/g, ' ').trim();
           return { ...c, text: text || c.text, ...(words ? { words } : {}) };
@@ -3783,7 +3785,10 @@ function appendWatermarkToAss(assText, durationSec) {
   // Static file serving
   let safePath = path.normalize(url.pathname).replace(/^(\.\.[\\/\\\\])+/, '');
   if (safePath === '/' || safePath === '\\') safePath = '/index.html';
-  let filePath = path.join(PUBLIC_DIR, safePath);
+  const captionFont = /^\/caption-fonts\/(Poppins-ExtraBold|Anton-Regular)\.ttf$/.exec(url.pathname);
+  let filePath = captionFont
+    ? path.join(__dirname, 'fonts', captionFont[1] + '.ttf')
+    : path.join(PUBLIC_DIR, safePath);
   if (!fs.existsSync(filePath)) {
     if (safePath.includes('exports') || safePath.includes('downloads')) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });

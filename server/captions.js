@@ -75,12 +75,16 @@ function cuesToWords(cues) {
     if (!(cue.end > cue.start)) continue;
     const parts = String(cue.text || '').split(/\s+/).filter(Boolean);
     if (!parts.length) continue;
+    if (cue.activeIndex === -1) {
+      words.push({ w: cleanWord(cue.text), s: Number(cue.start), e: Number(cue.end), phrase: true });
+      continue;
+    }
     const idx = Math.max(0, Math.min(parts.length - 1, Number(cue.activeIndex) || 0));
     const w = cleanWord(parts[idx]);
     if (!w) continue;
     const prev = words[words.length - 1];
     // Merge if same phrase-word stepped slightly, otherwise push new timed word
-    if (prev && prev.w === w && Math.abs(cue.start - prev.e) < 0.03 && (cue.end - prev.s) < 0.15) {
+    if (prev && !prev.phrase && prev.w === w && Math.abs(cue.start - prev.e) < 0.03 && (cue.end - prev.s) < 0.15) {
       prev.e = cue.end;
     } else {
       words.push({ w, s: Number(cue.start), e: Number(cue.end) });
@@ -97,6 +101,12 @@ function groupWords(words, per) {
   const out = [];
   let cur = [];
   for (const w of words) {
+    if (w.phrase) {
+      if (cur.length) out.push(cur);
+      out.push([w]);
+      cur = [];
+      continue;
+    }
     const charSum = cur.reduce((acc, item) => acc + item.w.length, 0) + w.w.length;
     const gap = cur.length ? w.s - cur[cur.length - 1].e : 0;
     const endsSentence = cur.length && /[.?!]$/.test(cur[cur.length - 1].w);
@@ -110,7 +120,7 @@ function groupWords(words, per) {
   return out;
 }
 
-export function buildPeakCutAss(cues, contextFit = false, styleName = 'hormozi', _hookText = '', _hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
+export function buildLegacyCaptionAss(cues, contextFit = false, styleName = 'hormozi', _hookText = '', _hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
   const st = CAPTION_STYLES[styleName] || CAPTION_STYLES.hormozi;
   const isMiddleHeading = contextFit || captionPlacement === 'middle';
   const isPodcastHeading = captionPlacement === 'podcast-heading';
@@ -148,7 +158,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     const g = groups[gi];
     const gStart = Math.max(0, g[0].s);
     const nextGroupStart = gi + 1 < groups.length ? groups[gi + 1][0].s : Infinity;
-    const gEnd = Math.min(g[g.length - 1].e + 0.25, nextGroupStart);
+    const gEnd = Math.min(g[g.length - 1].e + (g[0].phrase ? 0 : 0.25), nextGroupStart);
     if (gEnd - gStart < 0.02) continue;
 
     const texts = g.map(item => {
@@ -188,7 +198,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       const b = i + 1 < g.length ? Math.max(a, g[i + 1].s) : gEnd;
       const anim = st.anim;
 
-      if (anim === 'none') {
+      if (anim === 'none' || w.phrase) {
         events.push(`Dialogue: 1,${tsAss(gStart)},${tsAss(gEnd)},Cap,,0,0,0,,{${pos}\\c&H${st.color}&}${t}`);
         continue;
       }
@@ -219,5 +229,64 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     }
   }
 
+  return head + events.join('\n') + '\n';
+}
+
+const premiumStyles = {
+  viral: { font: 'Poppins ExtraBold', size: 87, active: '64DDFF', upper: true, outline: 5 },
+  premium: { font: 'DejaVu Sans', size: 64, active: 'FFFFFF', upper: false, outline: 3 },
+  dynamic: { font: 'Poppins ExtraBold', size: 80, active: 'ECD49E', upper: false, outline: 5 },
+  modern: { font: 'DejaVu Sans', size: 68, active: 'C8F4FF', upper: false, outline: 4 },
+  gaming: { font: 'Anton', size: 96, active: '8EFF70', upper: true, outline: 6 },
+  hinglish: { font: 'Poppins ExtraBold', size: 78, active: '8BD8FF', upper: false, outline: 5 },
+};
+const aliases = {
+  hormozi: 'viral', bounce: 'dynamic', hype: 'gaming', mrbeast: 'viral',
+  box: 'dynamic', fill: 'modern', neon: 'gaming', twowords: 'dynamic',
+  word: 'dynamic', clean: 'modern', podcast: 'modern', whitecard: 'premium', minimal: 'premium',
+};
+
+export function captionPresentation(cue, styleName, placement = 'bottom') {
+  const key = Object.hasOwn(aliases, styleName) ? aliases[styleName] : styleName;
+  const st = Object.hasOwn(premiumStyles, key) ? premiumStyles[key] : premiumStyles.viral;
+  const text = cleanWord(cue.text);
+  const layout = cleanWord(cue.layoutText) || text;
+  const hindi = /[\u0900-\u097f]/u.test(layout);
+  const font = hindi ? 'Noto Sans Devanagari' : st.font;
+  const words = (st.upper ? layout.toUpperCase() : layout).split(/\s+/).filter(Boolean);
+  const visible = cue.activeIndex === -1 || !cue.layoutText ? words.length : text.split(/\s+/).length;
+  const widths = words.map(word => wordWidth(word, st.size, font));
+  const width = (start, end) => widths.slice(start, end).reduce((sum, n) => sum + n, 0) + Math.max(0, end - start - 1) * st.size * 0.32;
+  let split = words.length;
+  if (words.length > 1 && width(0, split) > 820) {
+    for (let i = 1, best = Infinity; i < words.length; i++) {
+      const max = Math.max(width(0, i), width(i, words.length));
+      if (max < best) { best = max; split = i; }
+    }
+  }
+  const size = Math.max(1, Math.floor(st.size * Math.min(1, 820 / Math.max(1, width(0, split), width(split, words.length)))));
+  const rgb = bgr => '#' + bgr.match(/../g).reverse().join('');
+  return {
+    words, visible, split, size, font, outline: st.outline, color: '#ffffff',
+    highlight: rgb(st.active), active: st.active === 'FFFFFF' ? -1 : Number(cue.activeIndex ?? -1),
+    y: placement === 'podcast-heading' ? 1040 : placement === 'middle' ? 850 : 1510,
+  };
+}
+
+export function buildPeakCutAss(cues, contextFit = false, styleName = 'hormozi', _hookText, _hookColor, placement = 'bottom') {
+  const head = buildLegacyCaptionAss([], contextFit, styleName);
+  const events = [];
+  for (const cue of cues || []) {
+    if (!(cue.end > cue.start) || tsAss(cue.start) === tsAss(cue.end)) continue;
+    const p = captionPresentation(cue, styleName, placement);
+    if (!p.words.length) continue;
+    const bgr = p.highlight.slice(1).match(/../g).reverse().join('');
+    const text = p.words.map((word, i) => {
+      const alpha = i >= p.visible ? '\\alpha&HFF&' : '\\alpha&H00&';
+      const color = i === p.active ? `FFFFFF&\\t(0,90,\\c&H${bgr}&)` : 'FFFFFF&';
+      return (i === p.split ? '\\N' : i ? ' ' : '') + `{${alpha}\\c&H${color}}${word}`;
+    }).join('');
+    events.push(`Dialogue: 0,${tsAss(cue.start)},${tsAss(cue.end)},Cap,,0,0,0,,{\\an5\\pos(540,${p.y})\\fn${p.font}\\fs${p.size}\\bord${p.outline}\\shad0}${text}`);
+  }
   return head + events.join('\n') + '\n';
 }
