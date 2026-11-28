@@ -1,11 +1,11 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-const endpoints = new Set(['sessions', 'status', 'clips', 'start', 'stop', 'clip', 'clip-peak', 'download']);
-const mutations = new Set(['start', 'stop', 'clip', 'clip-peak']);
+const endpoints = new Set(['sessions', 'status', 'clips', 'start', 'stop', 'clip', 'clip-peak', 'download', 'render-job', 'cancel-render']);
+const mutations = new Set(['start', 'stop', 'clip', 'clip-peak', 'cancel-render']);
 const sha = value => createHash('sha256').update(value).digest();
 const id = value => /^[a-z0-9-]{1,100}$/i.test(value || '');
 const safeFilename = value => typeof value === 'string' && /^[\w-]+\.mp4$/.test(value);
@@ -32,6 +32,29 @@ export function createLiveTransport({ mode, token, workerUrl, live, exportsDir, 
   if (endpoint && (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
       endpoint.pathname !== '/' || endpoint.search || endpoint.hash)) throw Error('Remote live requires a fixed HTTPS origin.');
 
+  const jobs = new Map();
+  const call = (pathname, owner, method = 'GET', payload) => fetcher(new URL(pathname, endpoint), {
+    method, redirect: 'error', signal: AbortSignal.timeout(30000),
+    headers: { Authorization: 'Bearer ' + token, 'X-Live-Owner': owner, 'Content-Type': 'application/json' },
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
+  });
+  const publicJob = job => ({ jobId: job.id, status: job.status, ...job.result });
+  function enqueue(owner, render) {
+    if ([...jobs.values()].some(job => job.status === 'running' && (mode === 'worker' || job.owner === owner))) {
+      throw Object.assign(new Error('A live export is already running.'), { status: 429 });
+    }
+    const job = { id: randomUUID(), owner, status: 'running', controller: new AbortController() };
+    jobs.set(job.id, job);
+    void Promise.resolve().then(() => render(job.controller.signal)).then(
+      result => { job.result = result; job.status = 'done'; },
+      () => {
+        job.status = job.controller.signal.aborted ? 'cancelled' : 'error';
+        job.result = { error: job.status === 'cancelled' ? 'Live render cancelled.' : 'Live render failed or worker unavailable.' };
+      },
+    ).finally(() => setTimeout(() => jobs.delete(job.id), 1800000).unref());
+    return publicJob(job);
+  }
+
   return async (req, res, url) => {
     const prefix = '/api/live/';
     const action = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : '';
@@ -51,6 +74,12 @@ export function createLiveTransport({ mode, token, workerUrl, live, exportsDir, 
     let hold;
     try {
       const payload = mutations.has(action) ? await body(req) : null;
+      if (action === 'render-job' || action === 'cancel-render') {
+        const job = jobs.get(payload?.jobId || url.searchParams.get('jobId'));
+        if (!job || job.owner !== owner) return sendJson(res, 404, { error: 'Live render job not found.' }), true;
+        if (action === 'cancel-render' && job.status === 'running') job.controller.abort();
+        return sendJson(res, 200, publicJob(job)), true;
+      }
       const clips = session => live.listClips(session.id);
       if (mode === 'worker') {
         const sessions = live.listSessions().filter(session => live.sessionOwner(session.id) === owner);
@@ -77,25 +106,58 @@ export function createLiveTransport({ mode, token, workerUrl, live, exportsDir, 
         else if (action === 'clips') data = { clips: clips(session) };
         else if (action === 'stop') data = { session: await live.stop(session.id) };
         else {
-          const clip = action === 'clip' ? await live.manualClip(session.id, payload.seconds)
-            : await live.clipPeak(session.id, payload.peakId);
-          if (clip?.status !== 'ready' || !safeFilename(clip.filename) ||
-              !(await fs.promises.stat(path.join(exportsDir, clip.filename))).size) throw Error('Live render failed.');
-          data = { clip };
+          const job = enqueue(owner, async signal => {
+            const clip = action === 'clip' ? await live.manualClip(session.id, payload.seconds, signal)
+              : await live.clipPeak(session.id, payload.peakId, signal);
+            if (clip?.status !== 'ready' || !safeFilename(clip.filename) ||
+                !(await fs.promises.stat(path.join(exportsDir, clip.filename))).size) throw Error('Live render failed.');
+            return { clip };
+          });
+          return sendJson(res, 202, job), true;
         }
         sendJson(res, 200, { success: true, ...data });
         return true;
       }
 
+      const rewrite = clip => {
+        if (safeFilename(clip?.filename) && id(clip.sessionId)) {
+          clip.downloadUrl = '/api/live/download?' + new URLSearchParams({ sessionId: clip.sessionId, filename: clip.filename });
+        }
+      };
       if (action === 'clip' || action === 'clip-peak') {
         hold = user.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(user.walletId, 'Remote live clip');
         if (!hold) return sendJson(res, 402, { error: 'No export credit available.' }), true;
+        const reservation = hold;
+        const job = enqueue(owner, async signal => {
+          let remoteId;
+          try {
+            signal.throwIfAborted();
+            const response = await call(url.pathname, owner, 'POST', payload);
+            let state = await response.json();
+            if (!response.ok) throw Error('Worker did not accept live render.');
+            remoteId = state.jobId;
+            let cancelSent = false;
+            const deadline = Date.now() + 20 * 60 * 1000;
+            while (remoteId && state.status === 'running' && Date.now() < deadline) {
+              if (signal.aborted && !cancelSent) {
+                const cancel = await call('/api/live/cancel-render', owner, 'POST', { jobId: remoteId });
+                if (!cancel.ok) throw Error('Could not cancel worker render.');
+                cancelSent = true;
+              }
+              await new Promise(resolve => setTimeout(resolve, 1500));
+              const poll = await call('/api/live/render-job?' + new URLSearchParams({ jobId: remoteId }), owner);
+              if (!poll.ok) throw Error('Worker render status unavailable.');
+              state = await poll.json();
+            }
+            if (state.clip?.status !== 'ready' || (remoteId && state.status !== 'done')) throw Error('Live render unsuccessful.');
+            rewrite(state.clip);
+            return { clip: state.clip, ...reservation.commit() };
+          } finally { reservation.release(); }
+        });
+        hold = null;
+        return sendJson(res, 202, job), true;
       }
-      const upstream = await fetcher(new URL(url.pathname + url.search, endpoint), {
-        method: req.method, redirect: 'error', signal: AbortSignal.timeout(600000),
-        headers: { 'Authorization': 'Bearer ' + token, 'X-Live-Owner': owner, 'Content-Type': 'application/json' },
-        ...(payload ? { body: JSON.stringify(payload) } : {}),
-      });
+      const upstream = await call(url.pathname + url.search, owner, req.method, payload);
       if (action === 'download' && upstream.ok && upstream.headers.get('content-type') === 'video/mp4') {
         const size = upstream.headers.get('content-length');
         res.writeHead(200, { 'Content-Type': 'video/mp4', ...(size ? { 'Content-Length': size } : {}), 'Cache-Control': 'private, no-store' });
@@ -103,16 +165,10 @@ export function createLiveTransport({ mode, token, workerUrl, live, exportsDir, 
         return true;
       }
       const result = await upstream.json();
-      const rewrite = clip => {
-        if (safeFilename(clip?.filename) && id(clip.sessionId)) {
-          clip.downloadUrl = '/api/live/download?' + new URLSearchParams({ sessionId: clip.sessionId, filename: clip.filename });
-        }
-      };
       rewrite(result.clip);
       result.clips?.forEach(rewrite);
       result.session?.clips?.forEach(rewrite);
       result.sessions?.forEach(session => session.clips?.forEach(rewrite));
-      if (upstream.ok && hold && result.clip?.status === 'ready') Object.assign(result, hold.commit());
       sendJson(res, upstream.status, result);
     } catch (error) {
       if (!res.headersSent) sendJson(res, error.status || 503, { error: error.status ? error.message : 'Live operation failed or timed out.' });

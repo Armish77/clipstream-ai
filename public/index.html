@@ -1014,6 +1014,7 @@
         </h3>
         <p class="text-xs text-zinc-400 mt-0.5">Moments detected and clipped live with word-by-word karaoke captions, styled in 9:16 vertical.</p>
       </div>
+      <div id="live-render-actions" aria-live="polite"></div>
       <button onclick="pollLive()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-300 flex items-center gap-1.5 border border-zinc-700/60 transition">
         <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
         <span>Refresh Clips</span>
@@ -4046,13 +4047,49 @@ async function makeStreamRecap(btn) {
   finally { btn.disabled = false; btn.innerHTML = old; window.lucide?.createIcons(); }
 }
 
+async function readLiveRender(response) {
+  let state = await safeReadJson(response);
+  if (response.status !== 202 || !state.jobId) return state;
+  const jobId = state.jobId;
+  const deadline = Date.now() + 20 * 60 * 1000;
+  const target = document.getElementById('live-render-actions');
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'text-xs text-rose-400 underline';
+  cancel.textContent = 'Cancel live export';
+  cancel.onclick = async () => {
+    cancel.disabled = true;
+    try {
+      const result = await fetch('/api/live/cancel-render', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobId }),
+      });
+      if (!result.ok) throw new Error();
+      cancel.textContent = 'Cancelling…';
+    } catch {
+      cancel.disabled = false;
+      showLiveError('Could not cancel the live export.');
+    }
+  };
+  target?.append(cancel);
+  try {
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      const poll = await fetch('/api/live/render-job?' + new URLSearchParams({ jobId }), { cache: 'no-store' });
+      state = await safeReadJson(poll);
+      if (!poll.ok || state.status !== 'running') return state;
+    }
+    return { error: 'Live export polling timed out.' };
+  } finally { cancel.remove(); }
+}
+
 async function makePeakClip(peakId) {
   if (!liveSession) return;
   try {
     const res = await fetch('/api/live/clip-peak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: liveSession.id, peakId, walletId: getWalletId() }) });
-    const data = await safeReadJson(res);
+    const data = await readLiveRender(res);
     if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (typeof data.credits === 'number') applyWalletToUi(data);
+    if (data.error) showLiveError(data.error);
   } catch { /* poll will show status */ }
   pollLive();
 }
@@ -4075,7 +4112,7 @@ async function manualLiveClip(seconds) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: liveSession.id, seconds, walletId: getWalletId() })
     });
-    const data = await safeReadJson(res);
+    const data = await readLiveRender(res);
     if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
     if (typeof data.credits === 'number') applyWalletToUi(data);
     if (!res.ok || data.error) showLiveError(data.error || 'Could not create that clip yet.');

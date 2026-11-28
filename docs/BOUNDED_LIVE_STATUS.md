@@ -56,6 +56,16 @@ three stream-copy segments (3,006,308 bytes), 2,790,861 HTTP source bytes and a
 Start-to-ready was 9.78 seconds on Windows. Source resolution and framing were
 fixture-injected; no cloud resource result, rollover, or automatic highlight
 result is claimed. Render forwarding and fail-safe credits passed mocked
-loopback tests. Remote live renders currently return synchronously; durable
-async live jobs, range playback and mid-render cancellation need validation
-or implementation before a public rollout.
+loopback tests. Remote live renders return HTTP 202 on both hops. Job status and cancellation
+are owner-scoped. Render holds a credit until the worker confirms a ready clip.
+Cancellation reaches the worker and aborts supported FFmpeg and Python calls.
+Jobs and credit holds are process-local. Restart recovery, range playback,
+automatic provider reconciliation and cloud resource enforcement still require
+validation before rollout.
+
+The async controlled replay produced the same 20-second HD clip in 7.37 seconds.
+This was a local Windows test with offline Whisper. Transport tests verify
+owner-only cancellation, pending-job polling and release of failed-render
+credit holds. Peak cloud CPU/RAM, network isolation and rollover were not tested.
+Staging provisioning requires an available Freestyle account credential and a
+verified remaining account allowance and staging budget enforcement mechanism.

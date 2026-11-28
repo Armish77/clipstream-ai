@@ -213,10 +213,10 @@ if (fs.existsSync(envFile)) {
 
 const PYTHON_EXE = process.env.CLIPSTREAM_PYTHON ||
   (fs.existsSync('C:\\clipper\\.venv\\Scripts\\python.exe') ? 'C:\\clipper\\.venv\\Scripts\\python.exe' : 'python');
-function runPythonJson(scriptPath, args, timeout = 3600000) {
+function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
   return new Promise((resolve, reject) => {
     const cp = execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
-      timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+      timeout, signal, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
     }, (err, stdout, stderr) => {
       if (err) return reject(new Error((stderr || err.message).slice(-2400)));
       try { resolve(JSON.parse(stdout)); }

@@ -23,6 +23,12 @@ test('worker authenticates, isolates sessions and meters private clip delivery',
     sessionOwner: sessionId => sessions.find(s => s.id === sessionId)?.owner,
     listClips: () => clips,
     async start({ owner }) { sessions.push({ id: 's1', owner }); return { id: 's1' }; },
+    async manualClip(_sessionId, _seconds, signal) {
+      return new Promise((resolve, reject) => {
+        if (signal.aborted) return reject(signal.reason);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    },
     async stop(sessionId) { return { id: sessionId, status: 'ended' }; },
   };
   const sendJson = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
@@ -41,6 +47,14 @@ test('worker authenticates, isolates sessions and meters private clip delivery',
     assert.equal((await fetch(base + '/exports/clip.mp4', { headers: headers('owner-a') })).status, 404);
     assert.deepEqual(Buffer.from(await (await fetch(download, { headers: headers('owner-a') })).arrayBuffer()), media);
     assert.equal(JSON.parse(await fs.readFile(ledger, 'utf8')).bytes, media.length);
+    const startedRender = await fetch(base + '/api/live/clip', { method: 'POST', headers: headers('owner-a'), body: '{"sessionId":"s1"}' });
+    assert.equal(startedRender.status, 202);
+    const { jobId } = await startedRender.json();
+    const cancel = owner => fetch(base + '/api/live/cancel-render', { method: 'POST', headers: headers(owner), body: JSON.stringify({jobId}) });
+    assert.equal((await cancel('owner-b')).status, 404);
+    assert.equal((await cancel('owner-a')).status, 200);
+    const state = await (await fetch(base + '/api/live/render-job?jobId=' + jobId, { headers: headers('owner-a') })).json();
+    assert.equal(state.status, 'cancelled');
     const stopped = await fetch(base + '/api/live/stop', { method: 'POST', headers: headers('owner-a'), body: '{"sessionId":"s1"}' });
     assert.equal((await stopped.json()).session.status, 'ended');
   } finally {
@@ -72,10 +86,21 @@ test('control plane forwards authenticated ownership and charges only ready clip
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
     const request = () => fetch('http://127.0.0.1:' + server.address().port + '/api/live/clip',
       { method: 'POST', body: '{"sessionId":"s1","owner":"spoofed"}' });
-    assert.equal((await request()).status, 503);
+    const wait = async (res) => {
+      assert.equal(res.status, 202);
+      const {jobId} = await res.json();
+      for (let i = 0; i < 20; i++) {
+        const state = await (await fetch('http://127.0.0.1:' + server.address().port + '/api/live/render-job?jobId=' + jobId)).json();
+        if (state.status !== 'running') return state;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.fail('job did not finish');
+    };
+    assert.equal((await wait(await request())).status, 'error');
     assert.equal(credits, 0);
     succeed = true;
-    const result = await (await request()).json();
+    const result = await wait(await request());
+    assert.equal(result.status, 'done');
     assert.equal(result.clip.downloadUrl, '/api/live/download?sessionId=s1&filename=clip.mp4');
     assert.equal(credits, 1);
     assert.equal(released, 2);

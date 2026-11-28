@@ -75,8 +75,8 @@ function clamp(n, lo, hi, fallback) {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 }
 
-function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024) {
-  return new Promise((resolve, reject) => execFile(bin, args, { timeout, maxBuffer, windowsHide: true },
+function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024, signal) {
+  return new Promise((resolve, reject) => execFile(bin, args, { timeout, maxBuffer, windowsHide: true, signal },
     (err, stdout, stderr) => err ? reject(new Error((stderr || err.message || '').slice(-1600))) : resolve({ stdout, stderr })));
 }
 
@@ -475,7 +475,7 @@ export function createLiveManager(deps) {
   }
 
   // ── Clip assembly + export (shared by auto-clips and manual clips) ────────
-  async function exportWindowClip(s, { startSec, durationSec, score = null, reason = 'Manual live clip', sponsor = null }) {
+  async function exportWindowClip(s, { startSec, durationSec, score = null, reason = 'Manual live clip', sponsor = null, signal }) {
     const clipId = `liveclip-${s.id}-${Date.now().toString(36)}`;
     const clip = { id: clipId, sessionId: s.id, startSec, duration: durationSec, score, reason, sponsor: sponsor || null,
                    status: 'processing', createdAt: new Date().toISOString(), downloadUrl: null, driveFile: null, driveError: null, error: null };
@@ -485,6 +485,7 @@ export function createLiveManager(deps) {
     const filename = `${clipId}.mp4`;
     const outputPath = path.join(exportsDir, filename);
     try {
+      signal?.throwIfAborted();
       const segments = listSegments(s);
       if (!segments.length) throw new Error('The rolling buffer is empty — wait for the first segment to finish recording.');
       const chosen = segments.filter(seg => segEndAt(s, seg.index) > startSec && segStartAt(s, seg.index) < startSec + durationSec);
@@ -497,14 +498,15 @@ export function createLiveManager(deps) {
         const listFile = path.join(workDir, 'concat.txt');
         fs.writeFileSync(listFile, chosen.map(seg => `file '${path.resolve(seg.filePath).split('\\').join('/').replace(/'/g, "'\\''")}'`).join('\n'));
         const assembled = path.join(workDir, 'assembled.mp4');
-        await execFileP('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', assembled], 300000);
+        await execFileP('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', assembled], 300000, undefined, signal);
         const relStart = startSec - segStartAt(s, chosen[0].index);
         const trimmed = path.join(workDir, 'clip-source.mp4');
-        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000);
+        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000, undefined, signal);
 
         // Real captions only: transcribe this window with the VOD ASR worker.
         let asr = { segments: [] };
-        try { asr = await runPythonJson(asrWorkerPath, [trimmed, s.captionLang || 'hinglish'], 5 * 60 * 1000); } catch (err) { console.warn('[Live ASR Error]:', err.message); }
+        try { asr = await runPythonJson(asrWorkerPath, [trimmed, s.captionLang || 'hinglish'], 5 * 60 * 1000, signal); } catch (err) { console.warn('[Live ASR Error]:', err.message); }
+        signal?.throwIfAborted();
         let cues = [];
         try { cues = await makeKaraokeCues(asr?.segments || [], 0, durationSec, s.captionLang || 'hinglish', { spokenOnly: true, leadSeconds: 0 }); } catch (err) { console.warn('[Live Cues Error]:', err.message); }
         if (sponsor) {
@@ -518,6 +520,7 @@ export function createLiveManager(deps) {
         const requestedFrameLayout = s.frameLayout || 'split';
         try { framing = await buildVerticalFilter(trimmed, 0, durationSec, requestedFrameLayout); }
         catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false }; }
+        signal?.throwIfAborted();
         const args = ['-y', '-i', trimmed];
         if (cues.length > 0) {
           const assPath = path.join(workDir, 'captions.ass');
@@ -535,7 +538,8 @@ export function createLiveManager(deps) {
           else args.push('-vf', framing.graph, '-map', '0:v?', '-map', '0:a?');
         }
         args.push('-af', 'aresample=async=1:first_pts=0,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
-        await execFileP('ffmpeg', args, 600000);
+        await execFileP('ffmpeg', args, 600000, undefined, signal);
+        signal?.throwIfAborted();
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;
         clip.filename = filename;
@@ -547,7 +551,7 @@ export function createLiveManager(deps) {
           .finally(() => { persist(); broadcast('clip_status', { sessionId: s.id, clip }); });
       }
     } catch (err) {
-      clip.status = 'failed';
+      clip.status = signal?.aborted ? 'cancelled' : 'failed';
       clip.error = bounds ? 'Live render failed.' : err.message;
       try { fs.rmSync(outputPath, { force: true }); } catch {}
       broadcast('live_error', { sessionId: s.id, clipId, error: clip.error });
@@ -566,6 +570,7 @@ export function createLiveManager(deps) {
     const reserved = listSegments(s).filter(seg => segEndAt(s, seg.index) > opts.startSec && segStartAt(s, seg.index) < opts.startSec + opts.durationSec);
     for (const { name } of reserved) s.inUse.set(name, (s.inUse.get(name) || 0) + 1);
     const run = s.clipChain.then(async () => {
+      opts.signal?.throwIfAborted();
       const release = deps.tryAcquireRender?.();
       if (deps.tryAcquireRender && !release) throw new Error('Another video is rendering. Try again shortly.');
       try { return await exportWindowClip(s, opts); }
@@ -1250,7 +1255,7 @@ export function createLiveManager(deps) {
     return publicSession(s);
   }
 
-  async function manualClip(sessionId, seconds) {
+  async function manualClip(sessionId, seconds, signal) {
     const s = sessions.get(sessionId);
     if (!s) throw new Error('Live session not found.');
     const secs = clamp(seconds, 15, 90, s.clipSeconds);
@@ -1258,16 +1263,16 @@ export function createLiveManager(deps) {
     if (segments.length < 2) throw new Error('Not enough of the stream has been recorded yet — wait for at least two segments.');
     const totalSec = segStartAt(s, segments.at(-1).index); // start of the last (still-recording) segment, on the true time map
     const startSec = Math.max(0, totalSec - secs);
-    return queueClip(s, { startSec, durationSec: secs, reason: `Manual clip of the last ${secs}s` });
+    return queueClip(s, { startSec, durationSec: secs, signal, reason: `Manual clip of the last ${secs}s` });
   }
 
-  async function clipPeak(sessionId, peakId) {
+  async function clipPeak(sessionId, peakId, signal) {
     const s = sessions.get(sessionId);
     if (!s) throw new Error('Live session not found.');
     const peak = s.peaks.find(p => p.id === peakId);
     if (!peak) throw new Error('Peak not found.');
     peak.status = 'clipping'; persist();
-    const clip = await queueClip(s, { startSec: Math.max(0, peak.at - 5), durationSec: s.clipSeconds, score: peak.score, reason: peak.reason });
+    const clip = await queueClip(s, { startSec: Math.max(0, peak.at - 5), durationSec: s.clipSeconds, score: peak.score, reason: peak.reason, signal });
     peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist();
     return clip;
   }
