@@ -38,7 +38,7 @@ for (const { id, mode, chunks } of fixtures) {
   run('ffmpeg', ['-v', 'error', ...inputs, '-filter_complex', inputLabels + 'concat=n=' + chunks.length + ':v=0:a=1,adelay=800,apad=pad_dur=0.4', audio]);
   const silence = execFileSync('sh', ['-c', 'ffmpeg -hide_banner -i "$1" -af silencedetect=n=-35dB:d=0.25 -f null - 2>&1', 'sh', audio]).toString();
   const onset = Number(silence.match(/silence_end: ([\d.]+)/)?.[1]);
-  const raw = run('env', ['CLIPSTREAM_ASR_BACKEND=local', 'CLIPSTREAM_ASR_MODEL=small', 'CUDA_VISIBLE_DEVICES=', 'python3', 'server/asr_worker.py', audio]);
+  const raw = run('env', ['CLIPSTREAM_ASR_BACKEND=local', 'CLIPSTREAM_ASR_MODEL=small', 'CUDA_VISIBLE_DEVICES=', 'python3', 'server/asr_worker.py', audio, mode]);
   const asr = JSON.parse(raw);
   assert.ok(asr.segments.length, id);
   const actual = asr.segments.map(segment => segment.text).join(' ');
