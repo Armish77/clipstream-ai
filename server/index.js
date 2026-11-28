@@ -1677,7 +1677,7 @@ ${chunks[i]}`;
 const pendingTranscripts = new Map();
 async function transcribeCachedSource(file, language) {
   const stat = await fs.promises.stat(file);
-  const identity = ['caption-v2', stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3'].join('|');
+  const identity = ['caption-v3', stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3'].join('|');
   const sidecar = file + '.' + language + '.asr.json';
   const saved = readJsonFile(sidecar, null);
   if (saved?.identity === identity && saved.result?.segments?.length) return saved.result;
@@ -1995,7 +1995,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
     const original = source.map(w => cleanCaptionText(w.text)).join(' ') || cleanCaptionText(cue.text);
     if (!original) continue;
     const mixedHindi = captionLang === 'hinglish' && /[A-Za-z]/.test(original) && /[\u0900-\u097f]/u.test(original);
-    const contextual = mixedHindi ? await aiToHinglish(original) : null;
+    const contextual = mixedHindi && source.length ? await aiToHinglish(original) : null;
     let phrase = captionLang === 'hi' ? original : contextual && !/[\u0900-\u097f\u0600-\u06ff]/u.test(contextual)
       ? contextual : await convertSubtitle(original, captionLang);
     if (captionLang === 'hinglish') phrase = phrase.replace(/\bkriket\b/gi, 'cricket');
@@ -2013,7 +2013,8 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
     const aligned = tokens.length === source.length && preservesEnglish;
     for (let i = 0; i < source.length; i++) {
       const w = source[i];
-      const text = aligned ? tokens[i] : captionLang === 'hinglish' ? localRoman(w.text) : w.text;
+      const latinWord = captionLang === 'hinglish' && /^[A-Za-z]/.test(w.text);
+      const text = latinWord ? w.text : aligned ? tokens[i] : captionLang === 'hinglish' ? localRoman(w.text) : w.text;
       entries.push({ ...w, text });
     }
   }

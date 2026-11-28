@@ -62,6 +62,43 @@ def av_offset_seconds(video_path):
         return 0.0
 
 
+def leading_silence_end(media_path):
+    """Return a conservative initial silence boundary, in audio-relative seconds."""
+    import re
+
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-i", media_path, "-t", "10", "-vn",
+             "-af", "silencedetect=noise=-35dB:d=0.20", "-f", "null", "-"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    start = re.search(r"silence_start: (-?[0-9.]+)", result.stderr)
+    end = re.search(r"silence_end: ([0-9.]+)", result.stderr)
+    if start and end and abs(float(start[1])) < 0.02 and 0.2 <= float(end[1]) < 9.9:
+        return float(end[1])
+    return None
+
+
+def clamp_initial_caption_onset(segments, boundary):
+    if boundary is None:
+        return segments
+    corrected = []
+    for segment in segments:
+        if segment["end"] <= boundary:
+            continue
+        if segment["start"] < boundary:
+            segment = {**segment, "start": boundary, "words": [
+                {**word, "start": max(word["start"], boundary)}
+                for word in segment.get("words", []) if word["end"] > boundary
+            ]}
+        corrected.append(segment)
+    return corrected
+
+
 def transcribe_with_groq(video_path, caption_mode, groq_key):
     """Cloud transcription via Groq's free Whisper API (no local GPU/RAM needed)."""
     import mimetypes
@@ -240,6 +277,8 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
         if chunk:
             chunked.append({"start": chunk[0]["start"], "end": chunk[-1]["end"], "text": " ".join(w["text"] for w in chunk), "words": chunk})
     segments = chunked
+    if segments and segments[0]["start"] < 2:
+        segments = clamp_initial_caption_onset(segments, leading_silence_end(video_path))
 
     offset = av_offset_seconds(video_path)
     if abs(offset) > 0.05:
