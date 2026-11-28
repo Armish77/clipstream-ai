@@ -125,3 +125,69 @@ measurements, and the cloud rollover run. Budget for that run: at most 2
 awake VM hours and 1 GB transfer in total, including earlier tests; the
 planned validation session is ~3 minutes and ~35 MB. No production
 changes; main remains cea74b3.
+
+## Addendum 2 — 2026-11-28 evening: cloud staging run completed
+
+The credential arrived and the cloud run was executed against the live
+Freestyle account within the original cumulative budget (2 awake hours,
+1 GB transfer, including Codex's earlier tests). The staging VM
+(`viracut-live`, ubuntu-sm 2 vCPU / 4 GiB, idle 60 s) was provisioned,
+validated and deleted in the same run. The production acquisition VM was
+not touched and remains paused.
+
+Verified on the cloud worker:
+
+- Orphan inspection: before provisioning, the account held exactly one
+  VM — the production `viracut-acquisition` (paused). Codex's first
+  staging VM is gone; no orphans existed.
+- Worker boot gates: the worker started under systemd only with the
+  isolation flag set, a reconciled ledger (`requireExisting`) and a
+  bearer token; unauthenticated and unknown routes are refused.
+- Network isolation: the nftables ruleset was ACCEPTED by this kernel
+  (6.1.102). Probes: cloud metadata 169.254.169.254 blocked, private
+  192.168.1.1 and 10.0.0.1 blocked, DNS and public HTTPS pass.
+  `VIRACUT_LIVE_NETWORK_ISOLATED=1` is therefore backed by enforcement,
+  not assertion, on this image.
+- Kernel rate cap: tc/tbf is REFUSED by this kernel ("Specified qdisc
+  kind is unknown"), the same class of refusal Codex hit with the
+  combined byte-quota rule. Transfer enforcement is therefore the
+  rate-and-time fallback as designed: the yt-dlp format ceiling
+  (`tbr <= kbps`), the session deadline, and the interface-counter byte
+  ceiling (`kbps x 125 x seconds x 1.25`, rx+tx combined) enforced by
+  the app's 5-second poll, all accounted up front in the ledger.
+- Quota reconciliation: three session starts each reserved exactly
+  600 s and 18,750,000 bytes (300 s session + 300 s allowance at
+  400 kbps) in `data/live-usage.json`; reservations are never refunded,
+  including for failed starts. Freestyle exposes no transfer counter,
+  so provider-side reconciliation is awake time only: this VM's
+  `totalRunSeconds` at deletion was 715 s. Its eth0 counters read
+  rx 289,758,732 + tx 3,413,075 bytes (~293 MB, almost entirely
+  provisioning downloads). Codex's deleted first VM recorded no
+  provider-visible totals; even a generous allowance for it keeps the
+  cumulative staging spend far inside 2 hours / 1 GB.
+- Cancellation and process cleanup: `systemctl stop` on the worker
+  (KillMode=control-group) left the service inactive with zero orphan
+  node/ffmpeg processes, and failed session starts left no segment
+  directories behind. Render-job cancellation and bounded stop cleanup
+  remain as proven locally (transport tests + live-bounds tests).
+- Resources: guest 2 vCPU / 4 GiB (3,915 MB total, ~3.5 GB available
+  with the worker up), 16 GB disk with 9.6 GB free after provisioning.
+
+Not verified — source-platform refusal, reported not worked around:
+a real cloud recording session could not be started. YouTube live
+extraction from the Freestyle egress did not complete within 150 s
+(the worker's bounded resolve cap is 90 s), and Twitch extraction was
+refused immediately. This is the documented datacenter-egress source
+restriction, not an app defect: every pre-recording gate (auth,
+isolation, validation, reservation) fired correctly, and the failure
+surfaced as the bounded mode's sanitised source error. Cloud HD clip
+render therefore remains unproven; the authenticated 1080x1920 HD
+clip stands as proven locally by Codex. No access-avoidance mechanism
+was added or attempted.
+
+Fixes shipped from this run (same commit): bootstrap-live.sh now
+points the systemd unit at the node that exists on the guest
+(/usr/local/bin on this image; /usr/bin/node failed 203/EXEC), and
+deploy-live.mjs validates the ledger's seconds/bytes fields at
+provision time, mirroring createLiveBudget, instead of letting a
+malformed seed fail every session start on the worker.

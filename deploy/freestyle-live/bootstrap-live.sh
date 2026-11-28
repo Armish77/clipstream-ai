@@ -46,6 +46,14 @@ TimeoutStopSec=10
 WantedBy=multi-user.target
 UNIT
 
+# The Freestyle ubuntu image ships node under /usr/local/bin (nvm), not
+# /usr/bin — point the unit at the node that actually exists on this guest.
+# (Verified 2026-11-28: /usr/bin/node made the service fail 203/EXEC.)
+NODE_BIN="$(command -v node || true)"
+if [ -n "$NODE_BIN" ] && [ "$NODE_BIN" != "/usr/bin/node" ]; then
+  sed -i "s|ExecStart=/usr/bin/node|ExecStart=$NODE_BIN|" /etc/systemd/system/viracut-live.service
+fi
+
 systemctl daemon-reload
 systemctl enable viracut-live.service
 

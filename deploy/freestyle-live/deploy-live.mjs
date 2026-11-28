@@ -76,6 +76,14 @@ if (ledger.period !== PERIOD) {
   console.error(`Ledger period "${ledger.period}" != --period "${PERIOD}". Reconcile before provisioning.`);
   process.exit(1);
 }
+// Mirror createLiveBudget's own validation: a seed with missing or malformed
+// seconds/bytes passes a period-only check here but makes every session
+// start throw "Live usage ledger needs reconciliation." on the worker.
+if (!Number.isSafeInteger(ledger.seconds) || ledger.seconds < 0 ||
+    !Number.isSafeInteger(ledger.bytes) || ledger.bytes < 0) {
+  console.error('Ledger seconds/bytes must be non-negative integers ({period, seconds, bytes}). Re-seed with reconcile.mjs --write-seed.');
+  process.exit(1);
+}
 if (!Number.isSafeInteger(BUFFER_MIN) || BUFFER_MIN < 1 || BUFFER_MIN > 120) {
   console.error('--buffer-min must be an integer between 1 and 120.');
   process.exit(1);
