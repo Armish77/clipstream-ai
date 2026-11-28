@@ -12,7 +12,7 @@ Last updated: **2026-11-27** (final mission; branch `staging/acquisition-v2` + i
 | H.264/AVC1 acquisition optimisation | **Done** (selector + low-memory leg) |
 | Export size/speed | **Fixed and benchmarked**: 25 MB / 8946 kbps → **7.90 MB / 2872 kbps**, 59.6 s → **14.4 s** |
 | YouTube acquisition mechanism | **Diagnosed: per-ASN reputation**, not code. Cookieless datacenter download works here (2.7 s) |
-| Split acquisition (remote microservice) | **Implemented + tested locally** (`scripts/acquisition-service.mjs` + `RemoteAcquisitionProvider`) |
+| Split acquisition (remote microservice) | **Implemented, tested and live-verified** (`scripts/acquisition-service.mjs` + `RemoteAcquisitionProvider`). `ACQUISITION_PROVIDER=remote` now performs **no local yt-dlp call at all** (fixed 2026-11-28, see below) |
 | Freestyle Free acquisition worker | **Deployed and verified on the owner's own Free account (2026-11-28)**: `viracut-acquisition` VM (2 vCPU/4 GiB, 60 s idle), `https://viracut-acq.style.dev` live, **6/6 acceptance checks** incl. complete 51 MB and 161 MB MP4s, idle pause→wake measured (`deploy/freestyle/`) |
 | AI (model) clip selection | **Still unverified** — no `GEMINI_API_KEY`/`GROQ_API_KEY` in this environment; local scorer verified |
 | Zero-cost cloud staging deploy | **Not performed** — no Render/Leapcell credentials; production untouched. The verdict is in `docs/CLOUD_ARCHITECTURE.md` |
@@ -117,6 +117,36 @@ The 30-day plan window is an **inactivity** clock (`ttlSeconds: never`, `autoDel
 any run resets it; the monthly job is normally a single health check (~1 s of VM time). If the VM was
 deleted, `ensure.mjs` recreates it from `ACQUISITION_SERVICE_TOKEN` in repo secrets, so the token Render
 already holds keeps working — that preservation is the whole reason the script refuses to run without it.
+
+## Remote-mode integration fix (2026-11-28)
+
+Production returned `ProxyError: Tunnel connection failed: 403 Forbidden` once
+`ACQUISITION_PROVIDER=remote` was set. The worker was fine; the defect was in
+`fetchRealVideoAndCaptions()`, which still ran the **local** yt-dlp metadata/subtitle probe
+(`--write-auto-subs --write-subs --skip-download`, plus `--cookies` and the legacy `YTDLP_PROXY`)
+before invoking `RemoteAcquisitionProvider`. That probe is the one network call the split exists to
+avoid, so it failed first from Render's egress and the remote leg was never reached.
+
+```
+remote mode    no local yt-dlp at all: no metadata probe, no subtitle pass, no cookie jar, and
+               YTDLP_PROXY is neither read nor forwarded. Title comes from the worker's
+               x-source-title header; duration/height from ffprobe on the delivered MP4; captions
+               from the existing transcribeCachedSource() Whisper pipeline
+BOTWALL fix    ''.split(',') is [''], and Number('') is 0, so the "empty" BOTWALL_RETRY_DELAYS_MS
+               default actually contained one 0 ms retry and a refusal was re-attempted once.
+               Empty entries are now filtered out, and a BOTWALL is rethrown even when a cached
+               copy of the source exists
+Tests          40/40 offline pass. New tests/remote-mode-integration.test.mjs boots the real server
+               against a stand-in worker and asserts: exactly one POST /acquire per job, no
+               "-m yt_dlp" invocation at all (sentinel python shim), no proxy forwarded, the
+               delivered MP4 becomes the job's source file, and a 429 refusal stops after one
+               worker call with the refusal shown to the user
+Live check     server/index.js in remote mode against the deployed worker, archive.org source:
+               51,040,074 bytes, h264 1280x720 76.76 s, 0 local yt-dlp invocations
+Not verified   captions/export end-to-end on this host: no faster-whisper/Python here, so the live
+               job stops at transcription ("Local media worker returned invalid JSON"). Reported,
+               not hidden
+```
 
 **Not claimed:** YouTube acquisition is not permanently fixed. Whether a source is released to a given
 ASN is the source's decision and can be challenged at any time; the supported path is the split worker,

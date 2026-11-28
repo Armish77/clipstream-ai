@@ -158,6 +158,12 @@ its local yt-dlp legs; no data migration, no state.
    (`PROVIDER_UNAVAILABLE`, `PROXY_ERROR`, `BOTWALL`, `TIMEOUT`) and reports them; it does **not**
    silently rerun the job on the local leg. If the worker dies, delete `ACQUISITION_PROVIDER` on
    Render (§5 rollback) and local yt-dlp is the default leg again.
+   In remote mode the app makes **no local yt-dlp call whatsoever** — no metadata probe, no subtitle
+   pass, no cookie jar, and `YTDLP_PROXY` is neither read nor sent to the worker. Title comes from the
+   worker's `x-source-title` header, duration/height from ffprobe on the delivered MP4, and captions
+   from the normal Whisper pipeline. (Before 2026-11-28 the metadata probe still ran locally and
+   production failed with `ProxyError: Tunnel connection failed: 403 Forbidden` before the worker was
+   ever called.)
 3. **Free quotas are hard.** Exceeding 200 vCPU-h / 50 GB pauses the VM until the month resets, and
    Terms §5 allows reclaiming free-tier resources after inactivity. The deploy is fully reproducible
    from this folder, so the recovery path is re-running `deploy.mjs`.

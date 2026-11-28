@@ -189,8 +189,11 @@ function publicErrorMessage(err) {
 }
 // BOTWALL stops the job. Empty by default: no timed re-attempts against a source
 // that has explicitly refused us. An operator can still opt in explicitly.
+// NB: filter empty entries first - ''.split(',') is [''], and Number('') is 0,
+// which used to leave one 0 ms retry in the "empty" default and re-attempted a
+// refusal the source had already answered.
 const BOTWALL_RETRY_DELAYS_MS = String(process.env.BOTWALL_RETRY_DELAYS_MS || '')
-  .split(',').map(v => Number(v)).filter(v => Number.isFinite(v) && v >= 0);
+  .split(',').map(v => v.trim()).filter(Boolean).map(v => Number(v)).filter(v => Number.isFinite(v) && v >= 0);
 
 // There is no access-avoidance path left in this file: no Piped mirror, no
 // GitHub fetch worker, no PO-token provider, no WARP egress. A refusal from a
@@ -1745,12 +1748,25 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     throw new Error('Use a public HTTPS video link (YouTube, Twitch, Kick, Drive, Dropbox, Loom, Rumble or a direct video file).');
   }
   const fallbackId = ((host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) && extractYouTubeId(inputUrl)) || `vid_${createHash('md5').update(inputUrl).digest('hex').slice(0, 8)}`;
+  // Remote mode (ACQUISITION_PROVIDER=remote) means the remote worker is the
+  // only leg allowed to talk to the source. Every local yt-dlp call here runs
+  // from Render's egress, which the source rejects: a metadata/subtitle probe
+  // (`--skip-download --write-subs`) failed production on 2026-11-28 with
+  // "ProxyError: Tunnel connection failed: 403 Forbidden" before the remote
+  // acquire was ever attempted. So in this mode: no local yt-dlp, no cookie
+  // jar, no YTDLP_PROXY - metadata comes from the worker's response and from
+  // ffprobe on the file it delivered.
+  const remoteMode = USE_ACQUISITION_SERVICE
+    && (process.env.ACQUISITION_PROVIDER || '').trim().toLowerCase() === 'remote'
+    && Boolean(acquisitionService.providers.get('remote'));
   const defaultVenvPython = 'C:\\clipper\\.venv\\Scripts\\python.exe';
   const pythonExecutable = fs.existsSync(defaultVenvPython) ? defaultVenvPython : (process.env.CLIPSTREAM_PYTHON || 'python');
   const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
-  const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
+  const cookieArgs = (!remoteMode && fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
-  const rawProxy = (process.env.YTDLP_PROXY || '').trim();
+  // The legacy egress proxy belongs to the local yt-dlp path only. In remote
+  // mode it is neither read nor forwarded to the worker.
+  const rawProxy = remoteMode ? '' : (process.env.YTDLP_PROXY || '').trim();
   const normProxy = (() => {
     if (!rawProxy) return '';
     // Strip accidental whitespace/newlines/tabs inside proxy strings (e.g. "@ brd.superproxy.io")
@@ -1835,14 +1851,19 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
   }
   const cachedDuration = fs.existsSync(cachedPath) ? await probeDurationSeconds(cachedPath).catch(() => 0) : 0;
   let info = '';
-  if (cachedDuration) {
+  if (remoteMode) {
+    // No local metadata/subtitle request: the remote worker already fetched
+    // this source, so title and duration come from its response and from
+    // ffprobe on the delivered file (both filled in below).
+    info = '';
+  } else if (cachedDuration) {
     info = [fallbackId, fallbackId, cachedDuration].join('\n');
   } else {
     info = await run([...formatArgs, '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-playlist', '--no-warnings', '-o', path.join(DOWNLOADS_DIR, '%(id)s.%(ext)s'), '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
   }
   const lines = info.split(/\r?\n/);
   const actualId = (lines[0] || fallbackId).replace(/[^\w-]/g, '').slice(0, 120) || fallbackId;
-  const title = lines[1] || 'Video';
+  let title = lines[1] || (remoteMode ? fallbackId : 'Video');
   // A direct link (archive.org, Drive, a plain .mp4) or a cache hit can leave
   // the metadata call without a usable duration. It must not stay 0: the clip
   // count and the heat-map buckets are both derived from it.
@@ -1852,26 +1873,30 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
   }
   const finalVideo = path.join(DOWNLOADS_DIR, `${actualId}.mp4`);
   const subtitlePrefix = path.join(DOWNLOADS_DIR, actualId);
-  // Subtitles already fetched alongside metadata above when available.
+  // Subtitles already fetched alongside metadata above when available. In
+  // remote mode none were fetched and none may be read from an older local
+  // run: captions come from the existing transcription pipeline below.
   let rawCues = [];
-  const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt'));
-  if (captionLang === 'english') {
-    const enFile = subtitleFiles.find(n => n.includes('.en.'));
-    if (enFile) rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, enFile), 'utf8'));
-  } else {
-    const preferredFile = subtitleFiles.find(n => n.includes('.hi.')) || subtitleFiles.find(n => n.includes('.en.'));
-    if (preferredFile) {
-      const cues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, preferredFile), 'utf8'));
-      // A "hi" track with zero Devanagari is not a Hindi transcript: YouTube
-      // serves its machine-translated English there (seen on a Hindi story
-      // VOD whose hi track read "He's like, Where are you going?"), and
-      // burning that is exactly what inaccurate Hinglish captions look like.
-      // Transcribe the real audio with Whisper instead.
-      const isHindiTrack = /[\u0900-\u097F]/.test(cues.map(c => c.text || '').join(' '));
-      if (preferredFile.includes('.hi.') && !isHindiTrack) {
-        console.log(`Ignoring ${preferredFile}: no Devanagari text, so it is machine-translated English, not a Hindi transcript.`);
-      } else {
-        rawCues = cues;
+  if (!remoteMode) {
+    const subtitleFiles = fs.readdirSync(DOWNLOADS_DIR).filter(n => n.startsWith(`${actualId}.`) && n.endsWith('.vtt'));
+    if (captionLang === 'english') {
+      const enFile = subtitleFiles.find(n => n.includes('.en.'));
+      if (enFile) rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, enFile), 'utf8'));
+    } else {
+      const preferredFile = subtitleFiles.find(n => n.includes('.hi.')) || subtitleFiles.find(n => n.includes('.en.'));
+      if (preferredFile) {
+        const cues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, preferredFile), 'utf8'));
+        // A "hi" track with zero Devanagari is not a Hindi transcript: YouTube
+        // serves its machine-translated English there (seen on a Hindi story
+        // VOD whose hi track read "He's like, Where are you going?"), and
+        // burning that is exactly what inaccurate Hinglish captions look like.
+        // Transcribe the real audio with Whisper instead.
+        const isHindiTrack = /[\u0900-\u097F]/.test(cues.map(c => c.text || '').join(' '));
+        if (preferredFile.includes('.hi.') && !isHindiTrack) {
+          console.log(`Ignoring ${preferredFile}: no Devanagari text, so it is machine-translated English, not a Hindi transcript.`);
+        } else {
+          rawCues = cues;
+        }
       }
     }
   }
@@ -1913,6 +1938,12 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
           // The acquisition service already probed the file; use that duration
           // instead of relying on yt-dlp's printed metadata.
           if (!(duration > 0) && Number(acqResult.durationSec) > 0) duration = Number(acqResult.durationSec);
+          // In remote mode this is the only metadata the job gets: the title
+          // travels back on the worker's response header.
+          if (remoteMode) {
+            const remoteTitle = String(acqResult.title || '').trim();
+            if (remoteTitle) title = remoteTitle.slice(0, 300);
+          }
           await fs.promises.copyFile(acqResult.filePath, pending);
           fs.renameSync(pending, finalVideo);
         } finally {
@@ -1928,7 +1959,10 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       if (err instanceof AcquisitionError && (
         err.code === ERROR_CODES.SSRF_BLOCKED ||
         err.code === ERROR_CODES.INVALID_URL ||
-        err.code === ERROR_CODES.QUOTA_EXHAUSTED
+        err.code === ERROR_CODES.QUOTA_EXHAUSTED ||
+        // An explicit access refusal is final: never fall back to the cached
+        // copy as if the source had worked.
+        err.code === ERROR_CODES.BOTWALL
       )) {
         throw err;
       }
