@@ -2513,6 +2513,8 @@ function readJsonBody(req) {
 
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
 const getCampaigns = createCampaignFeed();
+const hdExports = new Map();
+let hdExportActive = false;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
@@ -3585,11 +3587,20 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
 
+  const exportPoll = /^\/api\/export-high-res\/([a-f0-9]{32})$/.exec(url.pathname);
+  if (exportPoll && req.method === 'GET') {
+    const job = hdExports.get(exportPoll[1]);
+    const owner = auth.getSessionUser(req)?.id || null;
+    if (!job || job.owner !== owner) return sendJson(res, 404, { error: 'Export job not found.' });
+    res.setHeader('Cache-Control', 'no-store');
+    return sendJson(res, 200, job.state);
+  }
   if (url.pathname === '/api/export-high-res' && req.method === 'POST') {
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
-      let hold;
+      let hold, job, completed = false;
+      const files = [];
       try {
         const p = JSON.parse(body || '{}');
         const startTime = Number(p.startTime);
@@ -3625,6 +3636,9 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
         const addWatermark = !isPaidUser && !adUnlocked;
+        if (hdExportActive) {
+          return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
+        }
         hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(effectiveWalletId, 'VOD clip export');
         if (!hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
@@ -3632,11 +3646,18 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
 
+        const jobId = randomBytes(16).toString('hex');
+        job = { id: jobId, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
+        hdExports.set(jobId, job);
+        hdExportActive = true;
+        sendJson(res, 202, { jobId, status: 'running' });
+
         const exportId = Date.now() + '-' + randomBytes(4).toString('hex');
         const filename = `viral-clip-${exportId}.mp4`;
         const outputPath = path.join(EXPORTS_DIR, filename);
         const assPath = path.join(EXPORTS_DIR, `sub-${exportId}.ass`);
 
+        files.push(outputPath, assPath);
         // Escape backslashes for FFmpeg subtitles filter on Windows
         const escapedAssPath = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
         // Reuse the framing analysed during processing when available, so
@@ -3678,6 +3699,7 @@ function appendWatermarkToAss(assText, durationSec) {
             const buf = Buffer.from(p.sticker.image.split(',')[1] || '', 'base64');
             if (buf.length > 100 && buf.length < 600 * 1024) {
               stickerPath = path.join(EXPORTS_DIR, `sticker-${exportId}.png`);
+              files.push(stickerPath);
               fs.writeFileSync(stickerPath, buf);
             }
           } catch { stickerPath = null; }
@@ -3773,26 +3795,32 @@ function appendWatermarkToAss(assText, durationSec) {
         // again. `quality` is optional; absent means the host default.
         const exportProfile = resolveExportProfile(p.quality, process.env);
         console.log(`[export] profile=${exportProfile.name} (crf ${exportProfile.crf}, ${exportProfile.width}x${exportProfile.height}@${exportProfile.fps}, requested ${p.quality || 'auto'})`);
+        ffmpegArgs.unshift('-progress', 'pipe:1', '-nostats');
+        const encoderArgs = buildVideoEncodeArgs(exportProfile, { nvenc: canUseNvenc(), constantBitrate: template === 'podcast' });
+        const params = encoderArgs.indexOf('-x264-params');
+        if (params >= 0) encoderArgs[params + 1] = 'rc-lookahead=3:bframes=0:sync-lookahead=0';
         ffmpegArgs.push(
           '-t', String(duration),
-          ...buildVideoEncodeArgs(exportProfile, { nvenc: canUseNvenc(), constantBitrate: template === 'podcast' }),
+          ...encoderArgs,
           ...outputSizeArgs(exportProfile),
-          '-c:a', 'aac', '-b:a', exportProfile.audioBitrate, '-movflags', '+faststart', outputPath,
+          '-c:a', 'aac', '-ar', '48000', '-b:a', exportProfile.audioBitrate, '-movflags', '+faststart', outputPath,
         );
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
-        const err = await new Promise(resolve => execFile('ffmpeg', ffmpegArgs, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, resolve));
+        await new Promise((resolve, reject) => {
+          const child = execFile('ffmpeg', ffmpegArgs, { timeout: 900000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+            error => error ? reject(error) : resolve());
+          let buffer = '';
+          child.stdout.on('data', chunk => {
+            const lines = (buffer + chunk).split('\n');
+            buffer = lines.pop();
+            for (const line of lines) {
+              const match = /^out_time_us=(\d+)/.exec(line);
+              if (match) job.state.progress = Math.max(job.state.progress, Math.min(98, Math.floor(Number(match[1]) / (duration * 10000))));
+            }
+          });
+        });
         {
-          // Clean up temp srt
-          try { if (fs.existsSync(assPath)) fs.unlinkSync(assPath); } catch {}
-          try { if (stickerPath && fs.existsSync(stickerPath)) fs.unlinkSync(stickerPath); } catch {}
-
-          if (err) {
-            console.error('Captioned FFmpeg export failed:', err.message);
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Captioned export failed. No silent captionless fallback was created.' }));
-            return;
-          }
           let reactionApplied = false;
           if (reactionFile) {
             try { await applyReaction(outputPath, reactionFile); reactionApplied = true; }
@@ -3806,15 +3834,24 @@ function appendWatermarkToAss(assText, durationSec) {
           }
           if (!fs.statSync(outputPath).size) throw new Error('Export produced an empty file.');
           const creditCheck = hold.commit();
-          let driveFile = null, driveError = null;
-          try { driveFile = await driveUpload(outputPath); } catch (e) { driveError = e.message; console.warn('Drive clip sync:', e.message); }
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, downloadUrl: `/exports/${filename}`, filename, driveFile, driveError, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode }));
+          completed = true;
+          job.state = { status: 'done', progress: 100, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode };
+          void driveUpload(outputPath).catch(error => console.warn('Drive clip sync:', error.message));
         }
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
-      } finally { hold?.release(); }
+      } catch {
+        const error = 'Could not render this HD clip. No export credit was charged.';
+        if (job) job.state = { status: 'error', error };
+        else sendJson(res, 400, { error: 'Invalid export request.' });
+      } finally {
+        hold?.release();
+        for (const file of files.slice(completed ? 1 : 0)) {
+          try { fs.rmSync(file, { force: true }); } catch {}
+        }
+        if (job) {
+          hdExportActive = false;
+          setTimeout(() => hdExports.delete(job.id), 30 * 60 * 1000).unref();
+        }
+      }
     });
     return;
   }

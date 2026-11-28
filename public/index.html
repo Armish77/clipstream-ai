@@ -2559,9 +2559,18 @@ async function requestClipExport(settings) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings)
   });
-  const data = await response.json();
-  if (!response.ok || data.error || !data.downloadUrl) throw new Error(data.error || 'The server could not render this clip.');
-  return data;
+  const data = await safeReadJson(response);
+  if (response.status !== 202 || !data.jobId) throw new Error(data.error || 'Could not start HD export.');
+  const deadline = Date.now() + 25 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const poll = await fetch(`/api/export-high-res/${encodeURIComponent(data.jobId)}`, { cache: 'no-store' }).catch(() => null);
+    if (!poll || [502, 503, 504].includes(poll.status)) continue;
+    const job = await safeReadJson(poll);
+    if (!poll.ok || job.status === 'error') throw new Error(job.error || 'Could not check HD export.');
+    if (job.status === 'done' && job.downloadUrl) return job;
+  }
+  throw new Error('Stopped waiting for HD export. Check the clip library before retrying.');
 }
 
 async function exportClip(idx) {
