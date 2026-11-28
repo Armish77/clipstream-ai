@@ -188,9 +188,26 @@ acceptance  6/6 (verify.mjs, from outside the VM)
 
 Two operational facts worth knowing:
 
-- **The Free plan sets `autoDeleteSeconds` to 2592000 (30 days) by itself.** A worker that has not run
-  for a month is deleted. Nothing lives on the disk that matters, so recovery is re-running
-  `deploy.mjs`; `/healthz` failing is the signal.
+- **The Free plan sets `autoDeleteSeconds` to 2592000 (30 days) by itself.** Read from the live VM:
+  `autoDeleteSeconds 2592000`, `autoDeleteFromPlan true`, and **`ttlSeconds` is `never`**. The SDK
+defines `autoDeleteSeconds` as "delete the VM once it has gone this long **without running**; every
+start resets the clock, and a running VM is never deleted for this" — and `ttlSeconds` is the fixed
+lifetime field. So this is an **inactivity window, not a 30-day lifespan**: any acquisition (or even
+one `/healthz` GET) restarts the 30-day clock, and `totalRunSeconds` keeps counting across resumes
+(300 s after two pauses) because pause is not stop.
+
+  **Recovery.** Two legitimate, ₹0 options:
+  1. **Keep it warm cheaply** — one request a month resets the clock. A monthly scheduler (GitHub
+     Actions `schedule`, any uptime pinger) doing `curl -fsS https://viracut-acq.style.dev/healthz`
+     costs ~1 s of VM time per month out of ~100 awake hours, and keeps the 30-day window open
+     without breaking the on-demand model.
+  2. **Recreate it automatically** — a monthly `node deploy/freestyle/deploy.mjs` wrapped in
+     `if ! curl -fsS .../healthz; then deploy; fi`. To keep Render's config valid, pass a **fixed**
+     `ACQUISITION_SERVICE_TOKEN` (the script uses the value from the environment when set), so a
+     recreated VM accepts the token Render already holds. Without that, a redeploy mints a new token
+     and Render must be updated by hand.
+
+  Either way the disk holds nothing that matters; `/healthz` failing is the signal.
 - **`cpuTimeSeconds` reads `null` and `totalRunSeconds` updates coarsely**, and there is no usage
   endpoint, so remaining monthly transfer cannot be read back. Track your own byte totals against the
   50 GB documented cap.

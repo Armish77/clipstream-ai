@@ -56,6 +56,37 @@ accept    6/6 — 401, SSRF 400, 51 040 074 B archive.org (sha256:b6e5e4d0…), 
 - **Not measurable:** the API has no usage endpoint, so remaining monthly transfer is documented-only
   (50 GB, both directions). Render was **not** changed; steps are in `deploy/freestyle/README.md` §4.
 
+## Integration with main (2026-11-28, final session)
+
+`main` had moved once since this branch started (`3153bae`, a pytubefix last-resort fetch leg). It was
+merged, not rebased, so nothing on `main` is rewritten: **no conflict**, and the branch is now
+`main + 7` with all of production's code present.
+
+```
+merge            58c2988  (main 3153bae + branch) — auto-merged server/index.js, no markers
+files vs main    25 files: +4614 / −81   (server/index.js +565, acquisition.js new, tests +880, docs ~800)
+UI / scaffold    none — no file under public/ or src/ changed
+package.json     scripts only (test, probe, bench:export, acq-service)
+secrets          no .env / .token / key ever committed (history scanned); only .env.example
+```
+
+**Test results on the merged tree** (`node --test`, Node 24, ffmpeg/yt-dlp on PATH):
+
+```
+37 / 37 pass — acquisition, planning, remote-acquisition, regression suites (2 live-network tests skipped by name)
+2 live-network tests FAIL with BOTWALL on this host: Sign in to confirm you're not a bot
+```
+
+The BOTWALL is the documented per-request screen, not a regression: **the deployed worker fetched the
+same 161 192 091-byte source with HTTP 200 minutes later**, from an egress in the same range, with the
+identical yt-dlp arguments (no proxy, no PO token). Local test invocations are being challenged
+intermittently; the remote path is the supported one. Per `AGENTS.md`, a `BOTWALL` is a stop signal —
+no cookie/PO-token/proxy workaround was added.
+
+**`npm test` script fixed:** it was `node --test tests/`, which Node 24 resolves as a module path and
+fails with `Cannot find module '…/tests'`. It is now `node --test tests/*.test.mjs`, which works on
+Node 18+ and matches the documented `npm test`.
+
 ## Final mission (2026-11-27, later session)
 
 Full reasoning, provider facts with sources, capacity model and owner actions live in
