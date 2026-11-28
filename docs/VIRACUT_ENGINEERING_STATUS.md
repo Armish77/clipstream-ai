@@ -308,3 +308,35 @@ npm test
 # then POST /api/process-video {url, captionLang, captionStyle, framingStyle, async:true}
 # poll GET /api/jobs/<id>, then POST /api/export-high-res with a clip from the result
 ```
+
+## Bounded live Groq validation
+
+The Freestyle deploy script requires Groq configuration before creating the VM
+and writes it to the restricted worker environment file. Bootstrap skips the
+local Whisper and OpenCV package install in explicit Groq mode. Strict mode
+fails with a sanitized diagnostic rather than downloading a fallback model.
+
+Focused checks used `node --check`, `python -m py_compile`, `git diff --check`,
+and mocked worker success and HTTP 401 handling. A real 12-second excerpt from
+the permitted staging fixture returned one segment from Groq Whisper Large V3
+when run locally through `server/asr_worker.py`.
+
+Two isolated cloud preflights stopped before recording, the second with exit
+124 after 43 seconds. The third preserved the IPv6 block with an immediate
+reject and preferred IPv4. It returned eight real Groq segments and ran the
+controlled NASA HLS replay. The worker detected one acoustic peak, then an
+authenticated manual async export returned a 20.1-second, 1080x1920 H.264/AAC
+clip (3,629,473 bytes). Full FFmpeg decode passed. The export received 64 Groq
+words, and sampled frames show the new burned captions below the fixture's
+existing subtitles. The harness used a fixed scaling filter and disabled the
+semantic judge, so this validates the acoustic detection and manual export
+paths. Rollover was already verified and was outside the test assertions.
+
+The successful run took 73.2 seconds from HLS startup through stop/download
+and decoding. Peak process-tree RSS was 462,708 KiB, peak sampled guest CPU
+was 1.76 cores, and retained recording disk peaked at 6,734,072 bytes. The
+successful VM used 136,362,587 bytes across eth0 RX and TX including setup.
+Including the earlier rollover and preflights, measured staging transfer
+was 606,033,166 bytes. Provider CPU and awake-time counters were unavailable.
+All three VMs from this pass were deleted and verified absent. Next step
+before production rollout is verifying the deployed control plane separately.

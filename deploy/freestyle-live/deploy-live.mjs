@@ -55,6 +55,12 @@ const KBPS = Number(arg('kbps', 1500));
 const DISK_BYTES = Number(arg('disk-bytes', 320000000));
 const BUFFER_MIN = Number(arg('buffer-min', 1)); // staging default: rollover is provable in ~2 minutes
 
+const groqKey = (process.env.GROQ_API_KEY || '').trim();
+if (!/^gsk_[A-Za-z0-9]+$/.test(groqKey)) {
+  console.error('Set GROQ_API_KEY securely before provisioning the live worker.');
+  process.exit(1);
+}
+
 if (!process.env.FREESTYLE_API_KEY) {
   console.error('FREESTYLE_API_KEY is not set. Use the token value from `freestyle tokens create`, not the key id.');
   process.exit(1);
@@ -201,6 +207,8 @@ const envFile = [
   `VIRACUT_LIVE_DISK_BYTES=${DISK_BYTES}`,
   `VIRACUT_LIVE_BUFFER_MIN=${BUFFER_MIN}`,
   'CLIPSTREAM_PYTHON=python3',
+  'CLIPSTREAM_ASR_BACKEND=groq',
+  `GROQ_API_KEY=${groqKey}`,
 ].join('\n') + '\n';
 await vm.fs.writeTextFile('/etc/viracut-live.env', envFile, { mode: 0o600 });
 await execRoot(vm, 'chmod 0600 /etc/viracut-live.env && rm -f /root/bootstrap-live.done');

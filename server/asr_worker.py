@@ -107,6 +107,7 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
     import urllib.request
     import uuid
 
+    request_timeout = 25 if os.environ.get("CLIPSTREAM_ASR_BACKEND", "").lower() == "groq" else 120
     with tempfile.TemporaryDirectory(prefix="clipstream-groq-") as tmp:
         mp3_path = os.path.join(tmp, "audio.mp3")
         extract = subprocess.run(
@@ -147,15 +148,14 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=120) as resp:
+                with urllib.request.urlopen(req, timeout=request_timeout) as resp:
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as http_error:
-                detail = ""
-                try:
-                    detail = http_error.read().decode("utf-8", "replace")[:300]
-                except Exception:
-                    pass
-                raise RuntimeError(f"HTTP {http_error.code} from Groq: {detail or http_error.reason}")
+                raise RuntimeError(f"HTTP {http_error.code} from Groq") from None
+            except TimeoutError:
+                raise RuntimeError("Groq request timed out") from None
+            except urllib.error.URLError as network_error:
+                raise RuntimeError(f"Groq connection failed ({type(network_error.reason).__name__})") from None
 
         word_and_segment = [("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
         segment_only = [("timestamp_granularities[]", "segment")]
@@ -299,12 +299,22 @@ def is_unreliable_segment(no_speech, log_probability):
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-    if groq_key and os.environ.get("CLIPSTREAM_ASR_BACKEND", "").lower() != "local":
+    backend = os.environ.get("CLIPSTREAM_ASR_BACKEND", "").lower()
+    if backend == "groq" and not groq_key:
+        sys.exit("Groq ASR is configured but its credential is missing.")
+    if groq_key and backend != "local":
         try:
             print(json.dumps(transcribe_with_groq(video_path, caption_mode, groq_key), ensure_ascii=True))
             return
         except Exception as groq_error:
-            print(f"Groq ASR failed, falling back to local Whisper: {groq_error}", file=sys.stderr)
+            if backend == "groq":
+                import re
+                safe_error = re.search(
+                    r"HTTP [0-9]{3} from Groq|Groq request timed out|Groq connection failed \([A-Za-z0-9_]+\)",
+                    str(groq_error),
+                )
+                sys.exit(safe_error[0] if safe_error else "Groq ASR failed before returning a usable transcript.")
+            print(f"Groq ASR failed; falling back to local Whisper ({type(groq_error).__name__}).", file=sys.stderr)
     model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
     if sys.argv[3:4] == ["live-analysis"]:
         # Background peak detection competes with the final clip transcription.

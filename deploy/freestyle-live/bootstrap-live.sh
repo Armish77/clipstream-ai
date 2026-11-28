@@ -18,11 +18,16 @@ chmod a+rx /usr/local/bin/yt-dlp
 cd /opt/viracut-live
 npm ci --omit=dev
 
-# Python ASR deps (faster-whisper + OpenCV 4.x). Heavy; failure does not
-# block readiness — bounds/isolation/rollover validation does not depend on
-# transcription, and the worker logs ASR failures per call.
-pip install --break-system-packages -r server/asr-requirements.txt \
-  || echo 'WARNING: ASR python deps failed — transcription will fail soft; bounds validation is unaffected.'
+# Groq runs through Python's standard library and FFmpeg. The framing code
+# already falls back to a center crop when its optional OpenCV worker is absent.
+if ! grep -q '^CLIPSTREAM_ASR_BACKEND=groq$' /etc/viracut-live.env; then
+  pip install --break-system-packages -r server/asr-requirements.txt \
+    || echo 'WARNING: local ASR dependencies could not be installed.'
+else
+  # The isolated worker has public IPv4 egress only. Prefer it for dual-stack APIs.
+  grep -qxF 'precedence ::ffff:0:0/96  100' /etc/gai.conf \
+    || printf '\nprecedence ::ffff:0:0/96  100\n' >> /etc/gai.conf
+fi
 
 cat > /etc/systemd/system/viracut-live.service <<'UNIT'
 [Unit]

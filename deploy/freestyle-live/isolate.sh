@@ -13,7 +13,7 @@
 #   drop   IPv4 private / link-local / CGNAT / benchmarking / multicast /
 #          reserved ranges — including the cloud metadata address
 #          169.254.169.254
-#   drop   all remaining IPv6 egress (the worker only needs public IPv4)
+#   reject all remaining IPv6 egress so clients can fall back to IPv4 promptly
 #   allow  everything else (public IPv4: stream CDNs, the control plane)
 #
 # Usage (as root, on the worker VM):
@@ -34,7 +34,7 @@ apply() {
   nft add rule inet viracut_iso output udp dport 53 accept
   nft add rule inet viracut_iso output tcp dport 53 accept
   nft add rule inet viracut_iso output ip daddr '{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 }' drop
-  nft add rule inet viracut_iso output meta nfproto ipv6 drop
+  nft add rule inet viracut_iso output meta nfproto ipv6 reject with icmpv6 type admin-prohibited
   echo 'isolation rules applied:'
   nft list table inet viracut_iso
 }
