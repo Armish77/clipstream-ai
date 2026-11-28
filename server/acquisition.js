@@ -56,6 +56,7 @@ function isBlockedIPv4(ip) {
 
   const first = (int >>> 24) & 0xff;
   const second = (int >>> 16) & 0xff;
+  const third = (int >>> 8) & 0xff;
 
   // 0.0.0.0/8 (this network / unspecified)
   if (first === 0) return true;
@@ -69,6 +70,10 @@ function isBlockedIPv4(ip) {
   if (first === 172 && second >= 16 && second <= 31) return true;
   // 192.168.0.0/16 (private)
   if (first === 192 && second === 168) return true;
+  // 100.64.0.0/10 (CGNAT shared address space)
+  if (first === 100 && second >= 64 && second <= 127) return true;
+  // 192.0.0.0/24 (IETF special-purpose registry)
+  if (first === 192 && second === 0 && third === 0) return true;
 
   return false;
 }

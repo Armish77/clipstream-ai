@@ -118,7 +118,12 @@ export function createBillingManager(dataDir, persister = null) {
     const parsed = verifyRecoveryCode(code);
     const store = loadStore();
     const existing = store.wallets[parsed.walletId];
-    if (existing && existing.nonce === parsed.nonce) {
+    if (existing) {
+      // Recovery is for a LOST wallet record only. If the wallet exists on
+      // the server, its stored state is authoritative — a code must never
+      // raise (or otherwise rewrite) the balance of an existing wallet,
+      // otherwise any old code could be replayed after every spend to
+      // refund the credits forever.
       return {
         walletId: parsed.walletId,
         credits: existing.credits,
@@ -185,10 +190,8 @@ export function createBillingManager(dataDir, persister = null) {
     };
   }
 
-  function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
+  async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
     if (!isGatewayConfigured()) throw new Error('Razorpay keys are not configured.');
-    const pack = CREDIT_PACKS.find(p => p.id === packId);
-    if (!pack) throw new Error('Invalid credit pack.');
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       throw new Error('Missing Razorpay payment confirmation fields.');
     }
@@ -201,7 +204,27 @@ export function createBillingManager(dataDir, persister = null) {
       throw new Error('Payment signature verification failed.');
     }
 
-    const walletId = sanitizeWalletId(rawWalletId);
+    // The signature proves the payment happened; it does NOT prove which
+    // pack was paid for. Fetch the order and credit the pack recorded in
+    // its notes at creation time — never a packId chosen by the client.
+    const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+    let order;
+    try {
+      const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpay_order_id)}`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      order = await res.json();
+      if (!res.ok) throw new Error('order lookup failed');
+    } catch {
+      throw new Error('Could not verify this order with Razorpay. Please try again.');
+    }
+    const notes = order?.notes || {};
+    const pack = CREDIT_PACKS.find(p => p.id === notes.packId);
+    if (!pack) throw new Error('This order does not record a valid credit pack.');
+    if (packId && packId !== pack.id) throw new Error('Credit pack does not match the paid order.');
+    if (Number(order.amount) !== pack.amountPaise) throw new Error('Order amount does not match the credit pack.');
+
+    const walletId = sanitizeWalletId(notes.walletId || rawWalletId);
     const store = loadStore();
     if (store.usedPayments[razorpay_payment_id]) {
       return getOrCreateWallet(walletId);
@@ -349,6 +372,9 @@ export function createBillingManager(dataDir, persister = null) {
       return { claimed: false, reason: 'Referral already claimed.' };
     }
     const rw = store.wallets[refId];
+    if ((rw.referralsCount || 0) >= 10) {
+      return { claimed: false, reason: 'This inviter has reached the referral reward limit.' };
+    }
     const now = new Date().toISOString();
     nw.referredBy = refId;
     nw.credits = (nw.credits || 0) + 5;

@@ -463,3 +463,76 @@ the acquisition files show Codex's in-place update there).
   `systemctl stop viracut-render` on the VM).
 - Tests: `tests/render-service.test.mjs` (3 tests: auth + caps, a real
   render settling into the ledger, undeclared-input rejection + quota 429).
+
+## Final development mission (2026-11-28, evening)
+
+Owner-commissioned completion pass over the whole app. All changes were
+built and verified in a sandbox copy of main before pushing; production
+behaviour changes are additive or admin-gated, and live clipping stays
+`VIRACUT_LIVE_MODE=off`.
+
+- **Security fixes (from a full audit of index/auth/billing/acquisition/
+  workers).** C1: wallet recovery codes can no longer rewrite an existing
+  wallet's balance — restore returns the stored state when the wallet
+  exists and only recreates a genuinely lost wallet (replay-after-spend
+  previously refunded credits forever). C2: `POST`/`DELETE /api/cookies`
+  now require owner access. H1: Razorpay verify credits the pack recorded
+  in the order's notes (fetched from Razorpay, amount-checked), never a
+  client-chosen packId. H3: referral rewards capped at 10 per referrer.
+  H5/M3: brand, scheduler, storage settings/cleanup, podcast gameplay
+  mutations and Drive/YouTube connect require owner access (admin session
+  or loopback — new `requireOwnerAccess` helper). H6: the admin email can
+  no longer be password-registered. M2: ad-unlock tokens are single-use
+  for watermark removal and the used-token set is trimmed, not wiped.
+  L1: admin cookie-sync secret compared timing-safe. L2: SSRF gate also
+  blocks 100.64.0.0/10 and 192.0.0.0/24. L5: JSON body reader capped at
+  1 MB. Tests: `tests/billing-security.test.mjs` (3/3).
+  Known limitations left by design: anonymous wallets still mint 3 starter
+  credits per ID (the free-tier model itself; the C1 fix removes the
+  infinite-per-wallet replay), exports/downloads under `public/` remain
+  reachable by filename (the UI's preview/download flow depends on it),
+  and podcast previews remain free (a deliberate product choice).
+- **Persistent processing jobs.** Async process jobs snapshot their public
+  state to `data/process-jobs.json` (+ Postgres via the persister) on
+  every transition and restore on boot: finished jobs return their result
+  (or an honest error if a redeploy wiped the source file), interrupted
+  jobs return a plain "server restarted — please submit again, no credits
+  were charged" error instead of polling forever. Verified by a real
+  kill/restart cycle plus seeded records for all four branches. Export
+  jobs stay ephemeral on purpose: their credit holds are process-local
+  and a restart drops them without debiting anyone.
+- **Caption accuracy (hosted path).** Latin-script transcripts (what Groq
+  returns for English-leaning Hinglish) now get loanword repair and
+  spelling normalization in both `convertSubtitle` and the per-word path
+  of `makeKaraokeCues` (JIM → GYM, TEEM → TEAM, BHAEE → BHAI — previously
+  Latin text bypassed all repair). `cleanCaptionText` also strips
+  `(...)` annotations, annotation fragments split across words are
+  dropped, and a repeated ASR segment no longer renders as duplicated
+  caption lines. `server/index.js` exports the caption helpers under
+  `VIRACUT_NO_LISTEN=1` for tests: `tests/caption-text.test.mjs` (5/5).
+- **Shared resource view.** `/api/admin/overview` now includes a
+  `resources` block: acquisition budget stats, the render worker's quota
+  ledger (via the new cached `getRenderWorkerStatus()` in
+  `server/render-remote.js`, verified live against the production
+  worker), and the live mode.
+- **Performance.** The static handler gzips text assets with a per-file
+  cache: the app shell drops from 311,738 to 74,863 bytes on the wire
+  (−76%); media streaming and non-gzip clients are unchanged. Production
+  baseline before the change: homepage 311,738 B, TTFB ≈ 0.4 s.
+- **Verification evidence (sandbox, this tree).** Full suite: 64 tests,
+  62 pass; the 2 failures are environmental (a real-YouTube acquisition
+  E2E — this sandbox's egress is refused by YouTube; with `yt-dlp` on
+  PATH the regression file passes 9/10 with the same single YouTube
+  failure). Integration: upload → local Whisper large-v3 → transcript +
+  loudness selection (2 clips, acoustic heat series + peak at t=20) →
+  export 1080×1920 H.264, full decode passed, HTTP download 200.
+  Concurrency: 6 simultaneous uploads all completed (1 clip each) with
+  30/30 health checks OK during the run. A 12 s upload is correctly
+  rejected — clips are 15–60 s by design (`MIN_CLIP_SECONDS`).
+  Rollback: the pre-mission tree boots and serves `/api/health`; code
+  rollback is re-pushing the previous file versions (or Render's
+  previous deploy), feature rollbacks stay env-var based as documented
+  per subsystem.
+- Also fixed: `tests/remote-mode-integration.test.mjs` expected the
+  pre-7c5acecf acquisition request shape; it now expects the shipped
+  `timeoutMs` field.

@@ -82,6 +82,12 @@ export function createAuthManager(dataDir, persister = null) {
 
   function registerUser(email, password, name = '') {
     const cleanEmail = normEmail(email);
+    if (cleanEmail === ADMIN_EMAIL) {
+      // The admin identity is Google-sign-in only. If password registration
+      // were allowed for this address, anyone could claim admin on a fresh
+      // or lost user store before the owner signs in.
+      throw new Error('This email signs in with Google. Use Google sign-in instead.');
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw new Error('Enter a valid email address.');
     }

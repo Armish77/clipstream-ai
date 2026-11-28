@@ -48,6 +48,30 @@ async function api(pathname, options = {}) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Owner-facing worker status for the admin overview: last known ledger
+// snapshot, refreshed in the background at most every 30s so the overview
+// never blocks on the worker.
+let statusCache = { at: 0, value: null, pending: null };
+export function getRenderWorkerStatus() {
+  if (!remoteRenderEnabled()) return { configured: false };
+  const now = Date.now();
+  if (now - statusCache.at > 30000 && !statusCache.pending) {
+    statusCache.pending = (async () => {
+      try {
+        const res = await fetch(`${baseUrl}/healthz`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(8000),
+        });
+        const data = await res.json();
+        statusCache = { at: Date.now(), value: { configured: true, ok: Boolean(data.ok), running: Boolean(data.running), ledger: data.ledger || null }, pending: null };
+      } catch {
+        statusCache = { at: Date.now(), value: { configured: true, ok: false }, pending: null };
+      }
+    })();
+  }
+  return statusCache.value || { configured: true, ok: null, note: 'status check in flight' };
+}
+
 /**
  * Run one export on the worker.
  * @param {object} job

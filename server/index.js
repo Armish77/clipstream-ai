@@ -5,6 +5,7 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import { exec, execFile, execSync } from 'child_process';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { gzipSync } from 'zlib';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { createLiveTransport } from './live-transport.js';
@@ -17,7 +18,7 @@ import { createPersister } from './persist.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
-import { remoteRenderEnabled, runRemoteExport } from './render-remote.js';
+import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
 
 // Process safety net (added 2026-11-27): jobs live in memory, so one stray
@@ -176,6 +177,61 @@ const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
 const processJobs = new Map();
+const gzipCache = new Map();
+const PROCESS_JOBS_FILE = path.join(DATA_DIR, 'process-jobs.json');
+// Processing jobs run in memory, but their public state is snapshotted to
+// disk (and to Postgres via the persister) on every transition, so a server
+// restart — a deploy or a memory-limit restart — no longer makes a
+// customer's status poll hang on a job that silently vanished.
+function persistProcessJobs() {
+  try {
+    const now = Date.now();
+    const snapshot = [...processJobs.values()]
+      .filter(j => now - (j.createdAt || 0) < 60 * 60 * 1000)
+      .map(j => {
+        const out = { jobId: j.jobId, userId: j.userId, status: j.status, createdAt: j.createdAt };
+        if (j.result) out.result = j.result;
+        if (j.error) out.error = j.error;
+        if (j.message) out.message = j.message;
+        if (j.retryCount) out.retryCount = j.retryCount;
+        return out;
+      });
+    writeJsonFile(PROCESS_JOBS_FILE, snapshot);
+    persister.sync('process-jobs.json', snapshot);
+  } catch {}
+}
+function restoreProcessJobs() {
+  try {
+    const saved = readJsonFile(PROCESS_JOBS_FILE, []);
+    if (!Array.isArray(saved)) return;
+    const now = Date.now();
+    let restored = 0;
+    for (const j of saved) {
+      if (!j?.jobId || now - (j.createdAt || 0) > 60 * 60 * 1000) continue;
+      if (j.status === 'done') {
+        const rel = String(j.result?.videoUrl || '').replace(/^\//, '');
+        if (!rel || !fs.existsSync(path.join(PUBLIC_DIR, rel))) {
+          processJobs.set(j.jobId, { jobId: j.jobId, userId: j.userId, status: 'error', createdAt: j.createdAt,
+            error: 'This video finished processing just before a server restart, but its file did not survive. Please submit the link again.' });
+        } else {
+          processJobs.set(j.jobId, j);
+        }
+      } else if (j.status === 'error') {
+        processJobs.set(j.jobId, j);
+      } else {
+        // Was running/waiting when the server stopped: the work is gone,
+        // so say so plainly instead of polling forever. Processing is
+        // free — credits are only charged at export time.
+        processJobs.set(j.jobId, { jobId: j.jobId, userId: j.userId, status: 'error', createdAt: j.createdAt,
+          error: 'The server restarted while this video was processing. Please submit the link again — processing is free and no credits were charged.' });
+      }
+      const ttl = setTimeout(() => processJobs.delete(j.jobId), 60 * 60 * 1000);
+      ttl.unref?.();
+      restored++;
+    }
+    if (restored) console.log(`[jobs] Restored ${restored} processing job record(s) after restart.`);
+  } catch {}
+}
 // YouTube sometimes refuses downloads from server IPs ("sign in to confirm
 // you're not a bot"). Customers must never see that raw error or any mention
 // of cookies: the job waits and retries in the background instead, and any
@@ -737,6 +793,7 @@ function cleanCaptionText(text) {
   if (!text) return '';
   return String(text)
     .replace(/\[[^\]]{0,40}\]/g, ' ')
+    .replace(/\([^)]{0,40}\)/g, ' ')
     .replace(/♪[^♪]*♪/g, ' ')
     .replace(/[♪🎵🎶]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -1129,8 +1186,10 @@ async function convertSubtitleUncached(text, targetLang) {
     return cleaned.toUpperCase();
   }
 
-  // Target is Hinglish (Roman Hinglish)
-  if (!hasDevanagari && !hasArabic) return cleaned.toUpperCase();
+  // Target is Hinglish (Roman Hinglish). Latin-script transcripts — what
+  // the hosted Groq path returns for English-leaning Hinglish — still need
+  // loanword repair and spelling normalization (JIM -> GYM, BHAEE -> BHAI).
+  if (!hasDevanagari && !hasArabic) return normalizeHinglishSpellings(restoreEnglishLoanwords(cleaned.toUpperCase()));
 
   // Keep code-switched English out of transliteration and spelling repair.
   // Whisper often writes the English honorific as सर. Preserve सिर (head).
@@ -2002,12 +2061,20 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
 
 async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
   const entries = [];
+  let lastCueKey = '';
+  let lastCueEnd = -Infinity;
   for (const cue of cues) {
     if (!(cue.end > clipStart && cue.start < clipEnd)) continue;
-    const source = (cue.words || []).filter(w => cleanCaptionText(w.text) &&
+    const source = (cue.words || []).filter(w => cleanCaptionText(w.text) && !/[\[\]()]/.test(w.text) &&
       Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start);
     const original = source.map(w => cleanCaptionText(w.text)).join(' ') || cleanCaptionText(cue.text);
     if (!original) continue;
+    // ASR (Groq especially) sometimes emits the same segment twice in a
+    // row; without this the clip shows duplicated caption lines.
+    const cueKey = original.toLowerCase().replace(/[\p{P}\p{S}]/gu, '').replace(/\s+/g, ' ').trim();
+    if (cueKey && cueKey === lastCueKey && cue.start - lastCueEnd < 1.5) continue;
+    lastCueKey = cueKey;
+    lastCueEnd = cue.end;
     const mixedHindi = captionLang === 'hinglish' && /[A-Za-z]/.test(original) && /[\u0900-\u097f]/u.test(original);
     const contextual = mixedHindi && source.length ? await aiToHinglish(original) : null;
     let phrase = captionLang === 'hi' ? original : contextual && !/[\u0900-\u097f\u0600-\u06ff]/u.test(contextual)
@@ -2028,7 +2095,7 @@ async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
     for (let i = 0; i < source.length; i++) {
       const w = source[i];
       const latinWord = captionLang === 'hinglish' && /^[A-Za-z]/.test(w.text);
-      const text = latinWord ? w.text : aligned ? tokens[i] : captionLang === 'hinglish' ? localRoman(w.text) : w.text;
+      const text = latinWord ? normalizeHinglishSpellings(restoreEnglishLoanwords(w.text)) : aligned ? tokens[i] : captionLang === 'hinglish' ? localRoman(w.text) : w.text;
       entries.push({ ...w, text });
     }
   }
@@ -2452,10 +2519,32 @@ function sendJson(res, status, obj) {
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
-    req.on('data', c => body += c);
-    req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Request body must be JSON.')); } });
-    req.on('error', reject);
+    let settled = false;
+    req.on('data', c => {
+      if (settled) return;
+      body += c;
+      if (body.length > 1024 * 1024) {
+        settled = true;
+        reject(new Error('Request body is too large.'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => { if (settled) return; settled = true; try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Request body must be JSON.')); } });
+    req.on('error', err => { if (!settled) { settled = true; reject(err); } });
   });
+}
+
+// Owner-only operations (brand kit, scheduler, storage cleanup, cookie and
+// gameplay management, Drive/YouTube connection) require an admin session —
+// or a loopback request, which is the owner's own PC running the local app.
+function isLoopbackRequest(req) {
+  const a = String(req.socket?.remoteAddress || '');
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+}
+function requireOwnerAccess(req, res) {
+  if (auth.getSessionUser(req)?.isAdmin || isLoopbackRequest(req)) return true;
+  sendJson(res, 403, { error: 'Owner access required. Sign in as the owner.' });
+  return false;
 }
 
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
@@ -2590,11 +2679,13 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (req.method === 'DELETE') {
+      if (!requireOwnerAccess(req, res)) return;
       fs.rmSync(cookiesPath, { force: true });
       sendJson(res, 200, { ok: true, configured: false });
       return;
     }
     if (req.method === 'POST') {
+      if (!requireOwnerAccess(req, res)) return;
       let body = '';
       let tooBig = false;
       req.on('data', c => {
@@ -2628,7 +2719,9 @@ const server = http.createServer((req, res) => {
     readJsonBody(req).then(payload => {
       const expected = (process.env.ADMIN_SYNC_SECRET || process.env.BILLING_SECRET || process.env.RAZORPAY_KEY_SECRET || '').trim();
       const provided = String(req.headers['x-admin-secret'] || payload.secret || '').trim();
-      if (!expected || !provided || provided !== expected) { sendJson(res, 401, { error: 'Unauthorized' }); return; }
+      const providedHash = createHash('sha256').update(provided).digest();
+      const expectedHash = createHash('sha256').update(expected).digest();
+      if (!expected || !provided || !timingSafeEqual(providedHash, expectedHash)) { sendJson(res, 401, { error: 'Unauthorized' }); return; }
       const raw = payload.cookiesB64 ? Buffer.from(String(payload.cookiesB64), 'base64').toString('utf8') : String(payload.cookiesText || payload.content || '');
       if (raw.trim().length < 50 || !/youtube\.com/i.test(raw)) { sendJson(res, 400, { error: 'Invalid YouTube cookies.txt' }); return; }
       if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -2727,6 +2820,13 @@ const server = http.createServer((req, res) => {
         billingEnabled: billing.isGatewayConfigured(),
         cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
         proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
+      },
+      // One shared view of the three resource budgets (acquisition bytes,
+      // render-worker quota ledger, live mode) for the owner console.
+      resources: {
+        acquisition: (() => { try { return acquisitionService.budget.getStats(); } catch { return null; } })(),
+        render: getRenderWorkerStatus(),
+        live: { mode: process.env.VIRACUT_LIVE_MODE || 'local' },
       }
     });
     return;
@@ -2817,7 +2917,7 @@ function appendWatermarkToAss(assText, durationSec) {
       const sessUser = auth.getSessionUser(req);
       const effectiveWalletId = sessUser?.walletId || payload?.walletId;
       const updated = billing.grantAdCredit(effectiveWalletId);
-      if (usedAdTokens.size > 5000) usedAdTokens.clear();
+      if (usedAdTokens.size > 5000) { let trim = 1000; for (const t of usedAdTokens) { usedAdTokens.delete(t); if (--trim <= 0) break; } }
       usedAdTokens.add(adToken);
       sendJson(res, 200, { ok: true, ...updated });
     }).catch(err => sendJson(res, 400, { error: err.message }));
@@ -2867,8 +2967,8 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (url.pathname === '/api/billing/verify' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
-      try { sendJson(res, 200, { success: true, ...billing.verifyAndCredit(payload) }); }
+    readJsonBody(req).then(async payload => {
+      try { sendJson(res, 200, { success: true, ...(await billing.verifyAndCredit(payload)) }); }
       catch (err) { sendJson(res, 400, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -2883,6 +2983,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if ((url.pathname === '/api/drive/connect' || url.pathname === '/api/youtube/connect') && req.method === 'GET') {
+    if (!requireOwnerAccess(req, res)) return;
     try {
       const auth = driveOAuthClient();
       const state = randomBytes(24).toString('hex');
@@ -2976,6 +3077,7 @@ function appendWatermarkToAss(assText, durationSec) {
 
 
   if (url.pathname === '/api/storage/settings' && req.method === 'POST') {
+    if (!requireOwnerAccess(req, res)) return;
     let body = '';
     req.on('data', c => body += c);
     req.on('end', () => {
@@ -2995,6 +3097,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (url.pathname === '/api/storage/cleanup' && req.method === 'POST') {
+    if (!requireOwnerAccess(req, res)) return;
     const result = runCleanup();
     sendJson(res, 200, { ok: true, result, stats: storageStats(), settings: loadCleanupSettings() });
     return;
@@ -3013,6 +3116,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (url.pathname === '/api/brand' && req.method === 'POST') {
+    if (!requireOwnerAccess(req, res)) return;
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
@@ -3059,6 +3163,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (url.pathname === '/api/schedule' && req.method === 'POST') {
+    if (!requireOwnerAccess(req, res)) return;
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
@@ -3078,6 +3183,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (url.pathname === '/api/schedule/remove' && req.method === 'POST') {
+    if (!requireOwnerAccess(req, res)) return;
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
@@ -3091,6 +3197,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (url.pathname === '/api/schedule/post-now' && req.method === 'POST') {
+    if (!requireOwnerAccess(req, res)) return;
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
@@ -3324,11 +3431,12 @@ function appendWatermarkToAss(assText, durationSec) {
 
   if (url.pathname === '/api/podcast/gameplay') {
     if (req.method === 'POST') {
+      if (!requireOwnerAccess(req, res)) return;
       savePodcastGameplay(req).then(status => sendJson(res, 200, status))
         .catch(err => sendJson(res, err.status || 500, { error: err.message }));
     } else if (req.method === 'GET' || req.method === 'DELETE') {
       try {
-        if (req.method === 'DELETE') fs.rmSync(GAMEPLAY_FILE, { force: true });
+        if (req.method === 'DELETE') { if (!requireOwnerAccess(req, res)) return; fs.rmSync(GAMEPLAY_FILE, { force: true }); }
         sendJson(res, 200, gameplayStatus());
       } catch (err) { sendJson(res, 500, { error: err.message }); }
     } else {
@@ -3401,11 +3509,12 @@ function appendWatermarkToAss(assText, durationSec) {
         if (payload.async) {
           const entry = { jobId, userId: acqUserId, status: 'running', createdAt: Date.now() };
           processJobs.set(jobId, entry);
+          persistProcessJobs();
           let ttlTimer = setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
           sendJson(res, 202, { jobId, status: 'running' });
           const attempt = (n) => {
             runJob()
-              .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; })
+              .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; persistProcessJobs(); })
               .catch(err => {
                 if (isBotwallError(err) && n < BOTWALL_RETRY_DELAYS_MS.length) {
                   // Never show the customer the sign-in/cookies error: park
@@ -3414,6 +3523,7 @@ function appendWatermarkToAss(assText, durationSec) {
                   entry.status = 'waiting';
                   entry.retryCount = n + 1;
                   entry.message = BOTWALL_WAIT_MESSAGE;
+                  persistProcessJobs();
                   clearTimeout(ttlTimer);
                   ttlTimer = setTimeout(() => processJobs.delete(jobId), 60 * 60 * 1000).unref();
                   console.warn(`[jobs] ${jobId}: YouTube bot-wall on attempt ${n + 1}; background retry ${n + 1}/${BOTWALL_RETRY_DELAYS_MS.length} in ${Math.round(BOTWALL_RETRY_DELAYS_MS[n] / 1000)}s. Real error: ${err.message}`);
@@ -3421,6 +3531,7 @@ function appendWatermarkToAss(assText, durationSec) {
                 } else {
                   entry.status = 'error';
                   entry.error = publicErrorMessage(err);
+                  persistProcessJobs();
                   if (isBotwallError(err)) console.warn(`[jobs] ${jobId}: YouTube bot-wall retries exhausted. Real error: ${err.message}`);
                 }
               });
@@ -3603,7 +3714,9 @@ function appendWatermarkToAss(assText, durationSec) {
         const sessUser2 = auth.getSessionUser(req);
         const effectiveWalletId = sessUser2?.walletId || p.walletId;
         const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
-        const adUnlocked = Boolean(p.removeWatermark && verifyAdToken(p.adToken));
+        const adTokenStr = String(p.adToken || '');
+        let adUnlocked = Boolean(p.removeWatermark && adTokenStr && verifyAdToken(adTokenStr) && !usedAdTokens.has(adTokenStr));
+        if (adUnlocked) usedAdTokens.add(adTokenStr);
         if (!previewOnly && p.removeWatermark && !isPaidUser && !adUnlocked) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the ViraCut watermark.', code: 'WATERMARK_AD_REQUIRED' }));
@@ -3931,6 +4044,30 @@ function appendWatermarkToAss(assText, durationSec) {
     }
   }
 
+  // Gzip text assets: the app shell is a single 300+ KB HTML file, and
+  // gzip cuts its transfer to roughly a fifth. Compressed bytes are cached
+  // per file version, so repeat requests cost a Map lookup, not a deflate.
+  const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.txt', '.xml']);
+  if (!isMedia && COMPRESSIBLE.has(ext) && stat.size > 1024 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
+    const key = `${filePath}:${stat.mtimeMs}:${stat.size}`;
+    let packed = gzipCache.get(key);
+    if (!packed) {
+      packed = gzipSync(fs.readFileSync(filePath));
+      if (gzipCache.size > 32) gzipCache.clear();
+      gzipCache.set(key, packed);
+    }
+    res.writeHead(200, {
+      'Content-Length': packed.length,
+      'Content-Type': contentType,
+      'Cache-Control': cacheControl,
+      'Content-Encoding': 'gzip',
+      'Vary': 'Accept-Encoding'
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    res.end(packed);
+    return;
+  }
+
   res.writeHead(200, {
     'Content-Length': stat.size,
     'Content-Type': contentType,
@@ -3955,16 +4092,22 @@ await persister.init([
   'auth-secret.key',
   'billing-secret.key',
   'acquisition-quota.json',
+  'process-jobs.json',
 ]);
 loadAcquisitionQuota();
 
-if (!workerMode && process.env.ENABLE_SCHEDULER !== '0') setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
-setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
-setInterval(() => {
+// VIRACUT_NO_LISTEN=1 imports this module for tests without booting services.
+const BOOT_SERVICES = process.env.VIRACUT_NO_LISTEN !== '1';
+if (BOOT_SERVICES) restoreProcessJobs();
+if (BOOT_SERVICES && !workerMode && process.env.ENABLE_SCHEDULER !== '0') setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
+if (BOOT_SERVICES) setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
+if (BOOT_SERVICES) setInterval(() => {
   if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } }
   acquisitionService.sweepExpired(2 * 3600 * 1000).catch(err => console.warn('Acquisition sweep:', err.message));
 }, 6 * 3600 * 1000);
-server.listen(PORT, () => console.log(`🚀 ClipStream AI Engine live on http://localhost:${PORT}`));
+if (BOOT_SERVICES) server.listen(PORT, () => console.log(`🚀 ClipStream AI Engine live on http://localhost:${PORT}`));
+
+export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, devanagariToHinglish, convertSubtitle, makeKaraokeCues };
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
