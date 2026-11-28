@@ -1,0 +1,9 @@
+{
+  "name": "viracut-acquisition-freestyle",
+  "private": true,
+  "type": "module",
+  "description": "Deploys the existing acquisition microservice to a Freestyle Free VM. SDK installed here so the app's own dependency tree and lockfile are untouched.",
+  "dependencies": {
+    "freestyle": "*"
+  }
+}

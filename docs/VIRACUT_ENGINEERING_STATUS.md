@@ -13,8 +13,27 @@ Last updated: **2026-11-27** (final mission; branch `staging/acquisition-v2` + i
 | Export size/speed | **Fixed and benchmarked**: 25 MB / 8946 kbps → **7.90 MB / 2872 kbps**, 59.6 s → **14.4 s** |
 | YouTube acquisition mechanism | **Diagnosed: per-ASN reputation**, not code. Cookieless datacenter download works here (2.7 s) |
 | Split acquisition (remote microservice) | **Implemented + tested locally** (`scripts/acquisition-service.mjs` + `RemoteAcquisitionProvider`) |
+| Freestyle Free acquisition worker | **Deploy kit ready + service verified on Freestyle egress (AS36320)**; delivery of 51 MB and 161 MB MP4s through a public HTTPS edge confirmed. Owner-account deploy pending (`deploy/freestyle/`) |
 | AI (model) clip selection | **Still unverified** — no `GEMINI_API_KEY`/`GROQ_API_KEY` in this environment; local scorer verified |
 | Zero-cost cloud staging deploy | **Not performed** — no Render/Leapcell credentials; production untouched. The verdict is in `docs/CLOUD_ARCHITECTURE.md` |
+
+## YouTube acquisition scope (2026-11-27, latest session)
+
+Narrowed to one question: can the acquisition worker live on a genuinely free host that YouTube's
+egress policy accepts, with complete MP4 delivery? Answer and evidence in
+`docs/CLOUD_ARCHITECTURE.md` §2a; runbook in `deploy/freestyle/README.md`.
+
+- **Leapcell is out.** Its docs cap HTTP responses at 5–6 MB and outbound at 2 GB/month, so the
+  streaming design can never deliver a real source. Nothing in the code streamed differently would fix
+  a cap on the response itself.
+- **Freestyle Free is the candidate.** 50 GB/month transfer both directions, 200 vCPU-h + 400 GiB-h,
+  4 vCPU/8 GiB per VM, free `<label>.style.dev` HTTPS domains, no card to start, and
+  `idleTimeoutSeconds` pause + wake-on-request — i.e. an on-demand worker that costs nothing while idle.
+- **Verified on that egress** (this host *is* a Freestyle VM, egress AS36320): 51 MB and 161 MB sources
+  acquired cookieless and delivered **complete** through a public HTTPS `*.style.dev` edge to an
+  external client, SHA-256 identical to the in-VM run. Auth (401) and the SSRF gate (400) still hold.
+- **New, additive only:** `deploy/freestyle/{README.md,deploy.mjs,bootstrap.sh,verify.mjs,package.json}`.
+  No application code, export path, UI or production setting was touched.
 
 ## Final mission (2026-11-27, later session)
 

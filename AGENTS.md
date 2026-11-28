@@ -62,6 +62,9 @@ Useful env vars (all optional, never commit values):
 - `server/clip-planning.js` — pure clip-count / heat-map maths (feasible clip slots, start
   separation, signal renormalisation, peak threshold).
 - `scripts/cloud-probe.mjs` — one-command host verdict (egress ASN, acquisition, encode, peak RSS).
+- `deploy/freestyle/` — moves **only** the acquisition microservice to a Freestyle Free VM (on-demand,
+  pauses on idle, free `*.style.dev` HTTPS domain). `deploy.mjs` provisions, `verify.mjs` is the
+  acceptance test to run from outside the VM. Read its `README.md` before changing hosting.
 - `scripts/acquisition-service.mjs` — remote acquisition microservice (`/healthz`, `/identity`, `/acquire`).
 - `server/acquisition.js` — modular acquisition service: `SourceValidator` (SSRF/DNS-rebinding),
   `ErrorClassifier`, `ResourceBudgetManager` (concurrency + monthly quota), `TemporaryStorageManager`,
@@ -87,9 +90,10 @@ Useful env vars (all optional, never commit values):
 
 ## Current known failure modes
 
-- YouTube blocks the Render free instance's IP ("Sign in to confirm you're not a bot"). The code paths
-  that exist for that: PO token provider, Cloudflare WARP egress, GitHub Actions fetch worker, Piped.
-  Only a real deploy can prove them; they need their own credentials.
+- YouTube blocks the Render free instance's IP ("Sign in to confirm you're not a bot"). The supported
+  answer is the **split acquisition** worker on a host whose egress is accepted — Freestyle Free is the
+  measured one (`deploy/freestyle/`, `docs/CLOUD_ARCHITECTURE.md` §2a). Do **not** add cookie, PO-token,
+  proxy or CAPTCHA evasion; a `BOTWALL` (429) is a stop signal, not a bug to route around.
 - Fresh Python installs break transcription when PyAV 19 is installed — `av<19` is pinned in
   `server/asr-requirements.txt` for this reason.
 - `server/face_worker.py` needs OpenCV 4.x (`cv2.CascadeClassifier` was removed in 5).

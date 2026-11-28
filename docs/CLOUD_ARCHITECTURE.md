@@ -64,13 +64,60 @@ hard constraint: **no credit card**.
 | --- | --- | --- | --- | --- | --- |
 | **Render** (current) | **512 MB RAM, 0.1 CPU**, 750 instance-h/month, spins down after 15 min idle | **5 GB/month** (cut from 100 GB in Apr 2026), then $0.15/GB | Long HTTP request, process kept while traffic arrives | No | Egress ASN blocked by YouTube; 0.1 CPU cannot encode; 5 GB/month caps jobs at single digits |
 | **Leapcell** (Hobby) | 2 vCPU / **4 GB** per worker, **3 GB-hours/month** total compute, 100k invocations | **2 GB/month** | Serverless: **15 min** request cap, only `/tmp` writable, **CPU suspended when idle**, no background work | No | Cannot host the app (no background CPU, 3 GB-hours ≈ 45 min of 4 GB runtime/month). **Usable only as an acquisition microservice** |
+| **Freestyle (Free)** | **4 vCPU / 8 GiB** per VM (smaller allowed), **200 vCPU-h + 400 GiB-h/month**, 10 VMs, pauses on idle and **wakes on the next request**, no card to start | **50 GB/month**, both directions | Real Linux VM + systemd; systemd services survive pause/resume; free `<label>.style.dev` HTTPS domain; **no documented response cap** | No | **Selected.** Egress is the one cloud ASN measured to accept cookieless YouTube, and 50 GB covers ~490 51 MB / ~160 161 MB acquisitions a month |
 | **Hugging Face Spaces** | CPU Basic 2 vCPU / 16 GB advertised | — | Docker Spaces | — | **Disqualified**: since the 2026 change, Gradio/Docker Spaces *require a paid plan*; only Static Spaces (and 2 ZeroGPU Gradio) are free |
 | **Oracle Cloud Always Free** | **2 OCPU / 12 GB** Ampere A1 (halved from 4/24 in Jun 2026), 200 GB block storage, **10 TB/month egress**, no expiry | 10 TB/month | A real VM: systemd/Docker, always on | **Yes — card for identity verification, never charged** | **The only zero-recurring-cost host that meets ViraCut's compute needs.** Blocked by the "no credit card" constraint, plus idle-reclaim (<20% CPU/network/memory over 7 days) can delete a low-traffic instance |
 
 Sources: `render.com/pricing`, `render.com/docs/free`, `render.com/docs/compute-plans`,
 `leapcell.io/pricing`, `docs.leapcell.io/limit/`, `docs.leapcell.io/serverless-vs-persistent/`,
+`freestyle.sh/pricing`, `freestyle.sh/docs/vms/pricing-and-limits`, `freestyle.sh/docs/vms/lifecycle`,
+`freestyle.sh/docs/vms/domains`, `dash.freestyle.sh/terms`,
 `huggingface.co/docs/hub/spaces-overview` (warning block), `huggingface.co/pricing`,
 `oracle.com/cloud/free/faq`, `docs.oracle.com/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm`.
+
+---
+
+## 2a. Freestyle Free — why it is the acquisition host, and what it costs
+
+**Leapcell is disqualified for this job** by its own docs, not by preference: a **5–6 MB maximum HTTP
+response** (`docs.leapcell.io/limit/`) makes a 51 MB or 161 MB MP4 undeliverable, and **2 GB/month**
+outbound caps a clipper at ~20 sources. Streaming cannot fix a cap that is applied to the response.
+
+**Freestyle Free is the replacement.** Same egress family that measured a clean cookieless download
+(AS36320), and its limits fit *acquisition*:
+
+| | Freestyle Free | Consequence for the worker |
+| --- | --- | --- |
+| Response size | no documented cap | **measured: a complete 161 192 090-byte MP4 arrived intact** |
+| Transfer | 50 GB/month, both directions | ≈ **490** jobs @51 MB, ≈ **160** @161 MB (each job crosses twice) |
+| Compute | 200 vCPU-h + 400 GiB-h/month, hard cap | default 4 vCPU VM = **50 awake hours**/month; ~15 s per job ⇒ thousands of jobs |
+| Idle | `idleTimeoutSeconds` pauses; **next request to the domain resumes it** with the process intact | on-demand worker, ~0 compute while idle |
+| Public ingress | free `<label>.style.dev` TLS rule → VM port, managed cert, no DNS | the microservice needs no code change |
+| Card | none to start ($1 refunded only if you *add* one) | satisfies the ₹0/cardless constraint |
+
+**Measured on the real thing (this session, AS36320, no cookies/proxy/PO token):**
+
+```
+/healthz   ok, provider=ytdlp
+/identity  208.72.218.131  AS36320 Freestyle Cloud, Inc.
+unauth /acquire                    401
+/acquire http://127.0.0.1:8080/…   400  SSRF_BLOCKED
+archive.org 51 MB source           200  51 040 074 bytes  4.9 s  9.9 MB/s  1280x720 h264 76.76 s
+YouTube 161 MB source              200 161 192 090 bytes 8.8 s 18.4 MB/s  1280x720 h264 634.6 s  fmt 298+140
+through the public HTTPS edge      200  51 040 074 bytes  4.8 s  sha256:b6e5e4d0… (identical to local)
+through the public HTTPS edge      200 161 192 090 bytes 8.8 s  sha256:9157c69c… (identical to local)
+```
+
+The last two rows are an **external client** (a cloud browser on another machine) fetching from the
+worker across the public `*.style.dev` HTTPS edge, byte-for-byte identical to the in-VM result — so the
+edge streams large bodies without truncation or buffering. `deploy/freestyle/` is the deploy kit;
+`deploy/freestyle/verify.mjs` is that acceptance test, reusable on the owner's own VM.
+
+**Operating rules that fall out of the terms** (`dash.freestyle.sh/terms`): keep `idleTimeoutSeconds`
+positive (a never-sleeping VM is the only way to burn 200 vCPU-h), keep the worker single-purpose,
+and treat it as best-effort — §8 promises no uptime, §5 allows reclaiming idle free-tier resources, and
+the docs describe VMs as workbenches rather than production application hosting. The app already
+degrades safely (`PROVIDER_UNAVAILABLE` / `PROXY_ERROR` / `BOTWALL` / `TIMEOUT` → local legs).
 
 ### The incompatibility, stated exactly
 
@@ -100,15 +147,15 @@ defect. The two ways past it are (a) a card on file at Oracle (never charged, 2 
  user ──HTTPS──▶ App instance (Render free OR any host)
                    │  UI, jobs, Whisper, ffmpeg, exports      ← needs CPU + RAM, not YouTube egress
                    │
-                   └─POST /acquire (Bearer token)──▶ Acquisition microservice (Leapcell free,
+                   └─POST /acquire (Bearer token)──▶ Acquisition microservice (Freestyle Free VM,
                                                        or any host whose ASN YouTube accepts)
                                                        yt-dlp + ffprobe, streams video/mp4 back
 ```
 
 - The app keeps its whole pipeline; it just asks another process for the bytes.
-- Leapcell's limits fit *acquisition* perfectly: a 51 MB source took **4.7 s** here, i.e. ~0.005
-  GB-hours, so 3 GB-hours/month covers hundreds of fetches; its 2 GB egress/month covers ~40
-  sources; its 15-minute request cap is 100× the observed fetch time.
+- Freestyle's limits fit *acquisition*: a 51 MB source takes **4.9 s** and a 161 MB one **8.8 s**, so
+  50 GB/month of transfer is the binding limit (~490 / ~160 jobs), not compute; there is no response
+  size cap (161 MB measured) and no request cap short of the 300 s provider timeout.
 - If the remote host is dead or blocked, the app falls back to its local yt-dlp legs (unchanged), so
   nothing regresses for sources that already work.
 
@@ -227,15 +274,18 @@ failure, single-flight coalescing of identical URLs, job TTLs, and a 15–60 s e
 
 ## 7. The exact owner actions (nothing else is needed)
 
-**A. Verify a candidate host's egress (5 minutes, free).**
-1. Create a Leapcell project from this repo (GitHub login, no card).
-2. Runtime Node, run command: `node scripts/acquisition-service.mjs`.
-3. Env: `ACQUISITION_SERVICE_TOKEN=<random string>`, `YTDLP_PATH=yt-dlp` (install in build:
-   `pip install yt-dlp` or `npm i -g yt-dlp`), plus `PORT` from the platform.
-4. `curl https://<project>/identity` → if it returns an ASN, then
-   `curl -H "Authorization: Bearer …" -X POST https://<project>/acquire -d '{"url":"<youtube url>"}'`
-   → **200 video/mp4 means the split architecture is proven on that host**. A `429` with
-   `code: BOTWALL` means that ASN is blocked too — try another region, or stop there.
+**A. Deploy the worker on your own Freestyle Free account (~10 minutes, no card).**
+1. Sign in at <https://dash.freestyle.sh/> (GitHub/Google/email), stay on **Free**, create an API key,
+   put it in `.env` as `FREESTYLE_API_KEY`.
+2. `npm i --prefix deploy/freestyle` then
+   `node deploy/freestyle/deploy.mjs --domain viracut-acq.style.dev --idle 60`.
+   It creates one VM, installs node/ffmpeg/yt-dlp, registers the systemd service and the weekly
+   yt-dlp update timer, and routes the free HTTPS domain. It prints the bearer token **once**.
+3. Prove it from outside the VM:
+   `ACQUISITION_REMOTE_URL=https://viracut-acq.style.dev ACQUISITION_REMOTE_TOKEN=… node deploy/freestyle/verify.mjs`
+   → 6/6 checks; the last one is a complete, ffprobe-able MP4 with its SHA-256 printed. A `429` with
+   `code: BOTWALL` on the YouTube leg means that IP is challenged — stop, do not add evasion.
+4. Full runbook, day-2 commands and rollback: `deploy/freestyle/README.md`.
 
 **B. Point the app at it.** On Render: `ACQUISITION_REMOTE_URL=https://<project>`,
 `ACQUISITION_REMOTE_TOKEN=<same string>`, `ACQUISITION_PROVIDER=remote`. No code change, no redeploy
@@ -273,10 +323,17 @@ profile: passing `quality: "high"` reproduces the old visual settings on any sin
 
 ## 9. Remaining limitations (explicit)
 
-1. **Not cloud-verified.** No Render/Leapcell credentials were available; every result here is from
-   this VM. The acquisition split is proven as software, not as a deployment.
-2. **Leapcell egress ASN unknown** until step 7A is run.
+1. **Not verified on the owner's own VM.** No Freestyle account/API key was available in this
+   environment, so `deploy/freestyle/deploy.mjs` is written against the documented SDK surface and
+   has not executed end to end. What *is* verified: the microservice, on this host's Freestyle egress
+   (AS36320), including complete delivery of 51 MB and 161 MB MP4s through a public HTTPS
+   `*.style.dev` edge to an external client. Step 7A is the remaining five minutes.
+2. **Leapcell is out** — 5–6 MB response cap and 2 GB/month outbound (its own docs), regardless of
+   ASN. Freestyle replaces it.
 3. **Render free would still be blocked** for local downloads; only the split path helps.
+7. **Freestyle is best-effort by its own terms** (no uptime promise, idle free-tier VMs may be
+   reclaimed, docs position VMs as workbenches). The worker is reproducible from `deploy/freestyle/`,
+   and the app falls back to local yt-dlp if it disappears.
 4. **AI selection untested** (no API key). Local scorer verified.
 5. **Oracle idle-reclaim**: a quiet instance can be deleted after 7 days under 20% utilisation —
    unsuitable for something that must never disappear without backups.
