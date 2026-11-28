@@ -451,8 +451,15 @@ the acquisition files show Codex's in-place update there).
   exactly one credit (3 → 2). The VM ledger settled job 1 at 56 awake s,
   112 CPU s, 37 GiB·s, 64,540,393 transfer bytes. Live stayed
   `VIRACUT_LIVE_MODE=off`; the acquisition worker stayed healthy.
-- **Activation still owner-side** — set the three `RENDER_*` variables in
-  the Render dashboard and redeploy. Rollback is deleting them (or
+- **ACTIVATED AND VERIFIED IN PRODUCTION 2026-11-28 (owner set the
+  `RENDER_*` variables; token retrieved by the owner from the VM over his
+  own Freestyle SSH session — never through chat or git).** A production
+  export on viracut.dpdns.org (NASA source, 27.4 s clip) completed with
+  progress flowing from the worker, the worker ledger settled its third
+  job (cumulative 126 awake s, 252 CPU s, 75 GiB·s, 190,168,412 transfer
+  bytes — far inside the monthly caps), the download served 10,027,283
+  bytes, and the fresh wallet was debited exactly one credit (3 → 2).
+  Rollback is deleting the `RENDER_*` variables (or
   `systemctl stop viracut-render` on the VM).
 - Tests: `tests/render-service.test.mjs` (3 tests: auth + caps, a real
   render settling into the ledger, undeclared-input rejection + quota 429).
