@@ -340,3 +340,38 @@ Including the earlier rollover and preflights, measured staging transfer
 was 606,033,166 bytes. Provider CPU and awake-time counters were unavailable.
 All three VMs from this pass were deleted and verified absent. Next step
 before production rollout is verifying the deployed control plane separately.
+
+## Live pilot rollout and rollback
+
+Keep Render on `VIRACUT_LIVE_MODE=off` for the code rollout. This disables
+live API routes and background watch activity while preserving VOD and
+podcasts. Verify `/healthz`, `/api/live/capabilities`, and an existing VOD
+workflow with the flag off. Render defaults to off when the flag is unset.
+
+Enable the pilot only after approving a permitted, verified live source and
+a separate worker with a fixed HTTPS origin, reconciled ledger and enforced
+resource caps. Set `VIRACUT_LIVE_MODE=control` on Render and configure
+`VIRACUT_LIVE_WORKER_URL`, the shared secret `VIRACUT_LIVE_TOKEN` and
+`VIRACUT_LIVE_ALLOWED_SOURCES`. Use the same comma-separated exact HTTPS
+source URLs on the worker. Leave the list empty until verified. YouTube,
+Twitch, Kick and any other unapproved links remain blocked at both hops.
+No VOD acquisition configuration changes are needed.
+
+The dashboard resumes sessions by polling, hides legacy watch controls,
+and uses authenticated, credit-reserved async exports. Acoustic highlights
+are shown for manual export. Automatic exports and background watches are
+disabled on the worker. Use a signed-in account to validate session state,
+manual export and private download once the pilot is approved.
+
+To roll back, set Render mode to `off`, verify health and disabled
+capabilities, then stop the separate live worker and reconcile its ledger.
+Keep the VOD acquisition worker and DNS untouched. If the app itself cannot
+boot, use Render's previous known-good deployment. No live source or public
+HTTPS worker remains provisioned from prior staging.
+
+Local integration checks passed for real HTTP boots in off/control modes,
+dashboard script parsing, and focused loopback transport, credit, disk-cap
+and remote-acquisition tests. The sandbox denied loopback connections on the
+initial run. The focused cases passed with loopback enabled. The initial
+local rollover attempt was blocked by the same environment and was not
+rerun because rollover already passed on cloud staging.

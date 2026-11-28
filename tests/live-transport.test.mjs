@@ -7,6 +7,8 @@ import path from 'node:path';
 import { createLiveTransport } from '../server/live-transport.js';
 import { createLiveBudget } from '../server/live-budget.js';
 
+const approvedUrl = 'https://www.youtube.com/watch?v=Ohc6WoPROxc';
+
 test('worker authenticates, isolates sessions and meters private clip delivery', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'live-transport-'));
   const ledger = path.join(dir, 'usage.json');
@@ -22,7 +24,11 @@ test('worker authenticates, isolates sessions and meters private clip delivery',
     listSessions: () => sessions,
     sessionOwner: sessionId => sessions.find(s => s.id === sessionId)?.owner,
     listClips: () => clips,
-    async start({ owner }) { sessions.push({ id: 's1', owner }); return { id: 's1' }; },
+    async start({ owner, captionLang }) {
+      assert.equal(captionLang, 'english');
+      sessions.push({ id: 's1', owner });
+      return { id: 's1' };
+    },
     async manualClip(_sessionId, _seconds, signal) {
       return new Promise((resolve, reject) => {
         if (signal.aborted) return reject(signal.reason);
@@ -32,7 +38,7 @@ test('worker authenticates, isolates sessions and meters private clip delivery',
     async stop(sessionId) { return { id: sessionId, status: 'ended' }; },
   };
   const sendJson = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
-  const route = createLiveTransport({ mode: 'worker', token, live, exportsDir: dir, sendJson,
+  const route = createLiveTransport({ mode: 'worker', token, live, exportsDir: dir, sendJson, allowedSources: approvedUrl,
     reserveTransfer: bytes => budget.reserve({ seconds: 0, bytes }) });
   const server = http.createServer((req, res) => void route(req, res, new URL(req.url, 'http://localhost')));
   try {
@@ -40,7 +46,11 @@ test('worker authenticates, isolates sessions and meters private clip delivery',
     const base = 'http://127.0.0.1:' + server.address().port;
     const headers = owner => ({ authorization: 'Bearer ' + token, 'x-live-owner': owner });
     assert.equal((await fetch(base + '/api/live/sessions')).status, 401);
-    const started = await fetch(base + '/api/live/start', { method: 'POST', headers: headers('owner-a'), body: JSON.stringify({ url: 'fixture', owner: 'owner-b' }) });
+    const start = url => fetch(base + '/api/live/start', {
+      method: 'POST', headers: headers('owner-a'), body: JSON.stringify({ url, owner: 'owner-b', captionLang: 'english' }),
+    });
+    assert.equal((await start('https://twitch.tv/unsupported')).status, 403);
+    const started = await start(approvedUrl);
     assert.equal(started.status, 200);
     const download = base + '/api/live/download?sessionId=s1&filename=clip.mp4';
     assert.equal((await fetch(download, { headers: headers('owner-b') })).status, 404);
@@ -86,6 +96,9 @@ test('control plane forwards authenticated ownership and charges only ready clip
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
     const request = () => fetch('http://127.0.0.1:' + server.address().port + '/api/live/clip',
       { method: 'POST', body: '{"sessionId":"s1","owner":"spoofed"}' });
+    const unsupported = await fetch('http://127.0.0.1:' + server.address().port + '/api/live/start',
+      { method: 'POST', body: JSON.stringify({ url: approvedUrl }) });
+    assert.equal(unsupported.status, 403);
     const wait = async (res) => {
       assert.equal(res.status, 202);
       const {jobId} = await res.json();

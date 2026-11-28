@@ -56,6 +56,8 @@ const DISK_BYTES = Number(arg('disk-bytes', 320000000));
 const BUFFER_MIN = Number(arg('buffer-min', 1)); // staging default: rollover is provable in ~2 minutes
 
 const groqKey = (process.env.GROQ_API_KEY || '').trim();
+const allowedSources = (process.env.VIRACUT_LIVE_ALLOWED_SOURCES || '').trim();
+if (/[\r\n\\]/.test(allowedSources)) throw Error('Invalid live source allowlist.');
 if (!/^gsk_[A-Za-z0-9]+$/.test(groqKey)) {
   console.error('Set GROQ_API_KEY securely before provisioning the live worker.');
   process.exit(1);
@@ -196,6 +198,7 @@ if (!process.env.VIRACUT_LIVE_TOKEN) {
 const envFile = [
   `PORT=${PORT}`,
   'VIRACUT_LIVE_MODE=worker',
+  `VIRACUT_LIVE_ALLOWED_SOURCES=${allowedSources}`,
   `VIRACUT_LIVE_TOKEN=${token}`,
   'VIRACUT_LIVE_NETWORK_ISOLATED=1',
   `VIRACUT_LIVE_NETWORK_INTERFACE=${iface}`,

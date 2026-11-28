@@ -628,6 +628,7 @@ export function createLiveManager(deps) {
                    score: null, reason, status: 'detected', detectedAt: new Date().toISOString() };
     s.peaks.unshift(peak);
     broadcast('peak_detected', { sessionId: s.id, peak });
+    if (deps.manualExportsOnly) return;
     // If live transcription is unavailable or lagging, auto-cut the audio peak directly
     if (s.asrWarned || !s.transcribePeaks) {
       const durationSec = s.clipSeconds || 45;
@@ -745,6 +746,7 @@ export function createLiveManager(deps) {
   // The built-in "clip it" queues an AI check around the moment; the
   // creator's own trigger phrases clip instantly, no judges involved.
   function scanTriggers(s, newCues) {
+    if (deps.manualExportsOnly) return;
     for (const cue of newCues) {
       if (CLIP_WORDS.test(cue.text) && cue.start - s.lastSaidAt > SPIKE_GAP_SECONDS) {
         s.lastSaidAt = cue.start;
@@ -763,6 +765,7 @@ export function createLiveManager(deps) {
   // ── Judging that is due (shared): a queued spike/"clip" check first, else
   // the scheduled check over the recent transcript.
   async function dispatchChecks(s) {
+    if (deps.manualExportsOnly) return;
     const segments = listSegments(s);
     const streamClock = Math.max(s.transcribedUpTo || 0, s.levelsDb?.length || 0, s.audioLevelSec || 0, segments.length * 10);
     if (s.pendingAi && streamClock >= s.pendingAi.windowEnd) {
@@ -1333,8 +1336,8 @@ export function createLiveManager(deps) {
       await pollCreators();
     } finally { watchBusy = false; }
   }
-  const watchTimer = setInterval(() => { pollWatch().catch(() => {}); }, 60000);
-  if (watchTimer.unref) watchTimer.unref();
+  const watchTimer = deps.enableWatch === false ? null : setInterval(() => { pollWatch().catch(() => {}); }, 60000);
+  watchTimer?.unref?.();
 
   // ── Creators (PeakCut's model): save a creator once — every channel they
   // stream on, their own clipping settings, optional auto-record — instead
@@ -1652,6 +1655,7 @@ export function createLiveManager(deps) {
   }
 
   function shutdown() {
+    clearInterval(watchTimer);
     for (const s of sessions.values()) {
       clearInterval(s.timer);
       try { s.chatSocket?.destroy(); } catch { /* ignore */ }

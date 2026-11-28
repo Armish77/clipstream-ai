@@ -460,7 +460,7 @@
       </nav>
 
       <!-- Your Streamers Quick List -->
-      <div class="space-y-2 pt-2 border-t border-white/5">
+      <div id="legacy-live-sidebar" class="space-y-2 pt-2 border-t border-white/5">
         <div class="flex items-center justify-between px-2">
           <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Your Streamers</span>
           <button type="button" onclick="goToPage('live')" class="text-[11px] text-violet-400 hover:text-violet-300 font-semibold">+ Add</button>
@@ -1015,10 +1015,10 @@
       <div>
         <h3 class="text-base font-extrabold text-white flex items-center gap-2">
           <i data-lucide="film" class="w-4 h-4 text-red-400"></i>
-          <span>Automatic Live Clips (Ready to Export)</span>
+          <span id="live-clip-heading">Automatic Live Clips (Ready to Export)</span>
           <span id="live-clips-count-badge" class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">5 Ready</span>
         </h3>
-        <p class="text-xs text-zinc-400 mt-0.5">Moments detected and clipped live with word-by-word karaoke captions, styled in 9:16 vertical.</p>
+        <p id="live-clip-description" class="text-xs text-zinc-400 mt-0.5">Moments detected and clipped live with word-by-word karaoke captions, styled in 9:16 vertical.</p>
       </div>
       <div id="live-render-actions" aria-live="polite"></div>
       <button onclick="pollLive()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-300 flex items-center gap-1.5 border border-zinc-700/60 transition">
@@ -1038,7 +1038,7 @@
   </div>
 
   <!-- SAVED STREAMERS & 24/7 AUTO-WATCH (Integrated inside this page) -->
-  <div class="bg-[#14121A] border border-white/10 rounded-2xl p-5 shadow-xl space-y-4 mt-6">
+  <div id="legacy-live-creators" class="bg-[#14121A] border border-white/10 rounded-2xl p-5 shadow-xl space-y-4 mt-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <div class="w-9 h-9 rounded-xl bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center shrink-0">
@@ -1584,10 +1584,8 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <script>
 window.lucide?.createIcons();
-loadRequests();
-loadWatch();
-loadCreators();
-setInterval(loadCreators, 30000);
+let liveCapabilities = { mode: "off", canStart: false };
+void initLiveDashboard();
 { const savedLink = localStorage.getItem('cs-paylink'); const pl = document.getElementById('req-paylink'); if (savedLink && pl) pl.value = savedLink; }
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -1599,6 +1597,45 @@ let activeVideoUrl = '';    // always set from API response — never hard-coded
 let generatedClips = [];
 let isLive = false;
 let liveMoments = [];
+
+async function initLiveDashboard() {
+  await refreshLiveCapabilities();
+  if (liveCapabilities.mode === 'local') {
+    loadRequests();
+    loadWatch();
+    loadCreators();
+    setInterval(loadCreators, 30000);
+  }
+  if (currentPage === 'live' && liveCapabilities.mode === 'control') resumeRemoteLive();
+}
+
+async function refreshLiveCapabilities() {
+  try {
+    const response = await fetch('/api/live/capabilities', { cache: 'no-store' });
+    if (!response.ok) throw new Error();
+    liveCapabilities = await response.json();
+  } catch { liveCapabilities = { mode: 'off', canStart: false }; }
+  const local = liveCapabilities.mode === 'local';
+  const off = liveCapabilities.mode === 'off';
+  for (const id of ['legacy-live-sidebar', 'legacy-live-creators', 'live-decidemode']) {
+    document.getElementById(id)?.classList.toggle('hidden', !local);
+  }
+  const input = document.getElementById('live-url');
+  const start = document.getElementById('live-start-btn');
+  input.disabled = start.disabled = off;
+  if (!local) input.placeholder = off ? 'Live clipping is unavailable' : 'Paste an approved HTTPS livestream URL';
+  if (!local) {
+    document.getElementById('live-clip-heading').textContent = 'Live Clips';
+    document.getElementById('live-clip-description').textContent = 'Export a detected peak or a recent recording window.';
+  }
+  if (off && currentPage === 'live') showLiveError('Live clipping is currently unavailable.');
+}
+
+function resumeRemoteLive() {
+  clearInterval(livePollTimer);
+  livePollTimer = setInterval(pollLive, 5000);
+  void pollLive();
+}
 
 // ── Navigation ───────────────────────────────────────────────────────────────
 function goToPage(page) {
@@ -1633,6 +1670,10 @@ function goToPage(page) {
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
 
+  if (page === 'live') void refreshLiveCapabilities().then(() => {
+    if (currentPage === 'live' && liveCapabilities.mode === 'control') resumeRemoteLive();
+  });
+  else if (liveCapabilities.mode === 'control') clearInterval(livePollTimer);
   if (page === 'clips') { renderCampaigns(); renderMyClips(); }
   if (page === 'studio') renderStudio();
   if (page === 'admin') loadAdminOverview();
@@ -3398,9 +3439,14 @@ async function startAutoClip() {
 
 async function startLive() {
   hideLiveError();
+  if (liveCapabilities.mode === 'off') return showLiveError('Live clipping is currently unavailable.');
+  if (liveCapabilities.mode === 'control' && !currentUser) {
+    return openAuthModal(async () => { await refreshLiveCapabilities(); void startLive(); });
+  }
+  if (!liveCapabilities.canStart) return showLiveError('No approved live stream is available.');
   const urlInput = document.getElementById('live-url');
   const url = (urlInput ? urlInput.value : '').trim();
-  if (!url || !/^https:\/\//i.test(url)) { showLiveError('Paste a public HTTPS live link from YouTube, Twitch, or Kick.'); return; }
+  if (!url || !/^https:\/\//i.test(url)) { showLiveError(liveCapabilities.mode === 'control' ? 'Paste an approved HTTPS livestream URL.' : 'Paste a public HTTPS livestream URL.'); return; }
   const btn = document.getElementById('live-start-btn');
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="inline-block animate-spin mr-1.5">⏳</span>Starting…'; }
   try {
@@ -3467,6 +3513,7 @@ function setLivePill(recording) {
 }
 
 function connectLiveSse() {
+  if (liveCapabilities.mode !== 'local') return;
   if (liveSse) liveSse.close();
   liveSse = new EventSource('/api/live/stream-events');
   liveSse.addEventListener('peak_detected', () => pollLive());
@@ -3488,7 +3535,7 @@ function updateLivePreview(s) {
   const empty = document.getElementById('live-preview-empty');
   if (!box) return;
   let src = '';
-  if (s.status === 'recording' || s.status === 'ended') {
+  if (s?.status === 'recording' || s?.status === 'ended') {
     if (s.streamId && /youtube\.com|youtu\.be/.test(s.url || '')) src = `https://www.youtube.com/embed/${s.streamId}?rel=0`;
     else {
       const tw = /^https?:\/\/(?:www\.)?twitch\.tv\/([A-Za-z0-9_]+)/.exec(s.url || '');
@@ -3505,8 +3552,12 @@ function updateLivePreview(s) {
       box.innerHTML = `<iframe src="${src}" class="w-full h-full" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen title="Live stream preview"></iframe>`;
     }
     if (empty) empty.classList.add('hidden');
-  } else if (empty) {
-    empty.classList.remove('hidden');
+  } else {
+    if (box.dataset.src) {
+      box.replaceChildren();
+      delete box.dataset.src;
+    }
+    empty?.classList.remove('hidden');
   }
 }
 
@@ -3514,10 +3565,16 @@ async function pollLive() {
   try {
     const statusUrl = liveSession ? `/api/live/status?sessionId=${encodeURIComponent(liveSession.id)}` : '/api/live/status';
     const res = await fetch(statusUrl);
+    if (!res.ok) return;
     const data = await safeReadJson(res);
     if (data.session) {
       liveSession = data.session;
       setLivePill(liveSession.status === 'recording');
+      if (liveCapabilities.mode === 'control') {
+        const stop = document.getElementById('live-stop-btn');
+        stop.classList.toggle('hidden', liveSession.status !== 'recording');
+        stop.classList.toggle('flex', liveSession.status === 'recording');
+      }
     }
     // Also load all clips across active & recent sessions
     loadAllLiveClips();
@@ -4852,6 +4909,15 @@ async function submitAuthForm(e) {
 async function logoutUser() {
   await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
   currentUser = null;
+  if (liveCapabilities.mode === 'control') {
+    liveSession = null;
+    allLiveClipsCache = [];
+    setLivePill(false);
+    renderLiveClips([]);
+    updateLivePreview(null);
+    document.getElementById('live-stop-btn')?.classList.add('hidden');
+    void refreshLiveCapabilities();
+  }
   window.isPaidUser = false;
   window.currentPlanName = null;
   renderAuthSidebar();

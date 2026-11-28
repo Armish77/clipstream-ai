@@ -25,12 +25,20 @@ async function body(req) {
   } catch { throw Object.assign(new Error('Invalid request.'), { status: 400 }); }
 }
 
-export function createLiveTransport({ mode, token, workerUrl, live, exportsDir, auth, billing, sendJson, reserveTransfer, fetcher = fetch }) {
+export function createLiveTransport({ mode, token, workerUrl, allowedSources = '', live, exportsDir, auth, billing, sendJson, reserveTransfer, fetcher = fetch }) {
   if (!mode) return null;
+  if (mode === 'off') return (_req, res) => sendJson(res, 503, { error: 'Live clipping is disabled.' });
   if (!['worker', 'control'].includes(mode) || !token || token.length < 32) throw Error('Invalid remote live configuration.');
   const endpoint = mode === 'control' ? new URL(workerUrl) : null;
   if (endpoint && (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
       endpoint.pathname !== '/' || endpoint.search || endpoint.hash)) throw Error('Remote live requires a fixed HTTPS origin.');
+  const sourceUrl = value => {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.port && !url.username && !url.password && !url.hash ? url.href : null;
+    } catch { return null; }
+  };
+  const sources = new Set(allowedSources.split(',').map(source => sourceUrl(source.trim())).filter(Boolean));
 
   const jobs = new Map();
   const call = (pathname, owner, method = 'GET', payload) => fetcher(new URL(pathname, endpoint), {
@@ -74,6 +82,9 @@ export function createLiveTransport({ mode, token, workerUrl, live, exportsDir, 
     let hold;
     try {
       const payload = mutations.has(action) ? await body(req) : null;
+      if (action === 'start' && !sources.has(sourceUrl(payload.url))) {
+        return sendJson(res, 403, { error: 'This live source is unavailable. Use an approved live stream URL.' }), true;
+      }
       if (action === 'render-job' || action === 'cancel-render') {
         const job = jobs.get(payload?.jobId || url.searchParams.get('jobId'));
         if (!job || job.owner !== owner) return sendJson(res, 404, { error: 'Live render job not found.' }), true;
@@ -87,7 +98,10 @@ export function createLiveTransport({ mode, token, workerUrl, live, exportsDir, 
         const session = sessionId ? sessions.find(item => item.id === sessionId) : sessions.at(-1);
         let data;
         if (action === 'start') {
-          data = { session: await live.start({ url: payload.url, owner, transcribePeaks: true }) };
+          const { url, frameLayout, captionLayout, captionLang, captionStyle, sensitivity, clipSeconds } = payload;
+          data = { session: await live.start({
+            url, owner, transcribePeaks: true, frameLayout, captionLayout, captionLang, captionStyle, sensitivity, clipSeconds,
+          }) };
         } else if (action === 'sessions') data = { sessions };
         else if (action === 'clips' && !sessionId) data = { clips: sessions.flatMap(clips) };
         else if (!session) return sendJson(res, 404, { error: 'Live session not found.' }), true;

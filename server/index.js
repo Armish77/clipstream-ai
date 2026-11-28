@@ -2404,7 +2404,7 @@ async function judgeLiveWindow(cues, windowStart) {
   }));
 }
 
-const remoteLiveMode = process.env.VIRACUT_LIVE_MODE || '';
+const remoteLiveMode = process.env.VIRACUT_LIVE_MODE || (process.env.RENDER === 'true' ? 'off' : '');
 const workerMode = remoteLiveMode === 'worker';
 if (workerMode && (process.env.VIRACUT_LIVE_NETWORK_ISOLATED !== '1' || !/^[\w.-]{1,32}$/.test(process.env.VIRACUT_LIVE_NETWORK_INTERFACE || ''))) {
   throw new Error('Remote live worker requires verified private-network egress isolation.');
@@ -2452,6 +2452,8 @@ function tryAcquireRender() {
   return () => { hdExportActive = false; };
 }
 const live = createLiveManager({
+  enableWatch: !remoteLiveMode && process.env.ENABLE_SCHEDULER !== '0',
+  manualExportsOnly: workerMode,
   downloadsDir: DOWNLOADS_DIR,
   exportsDir: EXPORTS_DIR,
   dataDir: DATA_DIR,
@@ -2485,11 +2487,21 @@ const getCampaigns = createCampaignFeed();
 const hdExports = new Map();
 const remoteLive = createLiveTransport({
   mode: remoteLiveMode, token: process.env.VIRACUT_LIVE_TOKEN, workerUrl: process.env.VIRACUT_LIVE_WORKER_URL,
+  allowedSources: process.env.VIRACUT_LIVE_ALLOWED_SOURCES,
   live, auth, billing, exportsDir: EXPORTS_DIR, sendJson,
   reserveTransfer: workerMode ? bytes => liveBounds.reserve({ seconds: 0, bytes }) : null,
 });
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  if (!workerMode && url.pathname === '/api/live/capabilities' && req.method === 'GET') {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return sendJson(res, 200, {
+      mode: remoteLiveMode || 'local',
+      canStart: remoteLiveMode === 'control'
+        ? Boolean(auth.getSessionUser(req) && process.env.VIRACUT_LIVE_ALLOWED_SOURCES?.trim())
+        : !remoteLiveMode,
+    });
+  }
   if (remoteLive && (workerMode || url.pathname.startsWith('/api/live/'))) {
     remoteLive(req, res, url).catch(() => {
       if (!res.headersSent && !res.destroyed) sendJson(res, 503, { error: 'Remote live unavailable.' });
@@ -3929,7 +3941,7 @@ await persister.init([
 ]);
 loadAcquisitionQuota();
 
-if (!workerMode) setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
+if (!workerMode && process.env.ENABLE_SCHEDULER !== '0') setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
 setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
 setInterval(() => {
   if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } }
