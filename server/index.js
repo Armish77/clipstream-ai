@@ -24,10 +24,10 @@ import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold
 // promise) would otherwise crash the whole server and wipe every running
 // job when Render restarts it. Log the error and keep serving instead.
 process.on('unhandledRejection', (err) => {
-  console.error('Unhandled rejection (server kept alive):', err && err.message ? err.message : err);
+  console.error('Unhandled rejection (server kept alive):', err?.stack || err);
 });
 process.on('uncaughtException', (err) => {
-  console.error('Uncaught exception (server kept alive):', err && err.message ? err.message : err);
+  console.error('Uncaught exception (server kept alive):', err?.stack || err);
 });
 
 // Lower background process priority so CPU fan stays quiet
@@ -3730,14 +3730,17 @@ function appendWatermarkToAss(assText, durationSec) {
         let assText = buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), p.hookTitle || '', hookColor, captionPlacement);
         if (addWatermark) assText = appendWatermarkToAss(assText, duration);
         fs.writeFileSync(assPath, assText, 'utf8');
-        const ffmpegArgs = ['-y', '-accurate_seek', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo];
+        const boundedPodcast = template === 'podcast' && Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1');
+        const decoderThreads = boundedPodcast ? ['-threads', '1'] : [];
+        const filterThreads = boundedPodcast ? ['-filter_threads', '1', '-filter_complex_threads', '1'] : [];
+        const ffmpegArgs = ['-y', ...filterThreads, '-accurate_seek', '-ss', String(startTime), '-t', String(duration), ...decoderThreads, '-i', inputVideo];
         // The filler loops forever, so bound it on input AND output: unbound,
         // the vstack framesync kept generating frames past the clip window
         // (a 16s test rendered 17+ minutes before the timeout killed it).
-        if (hasFiller) ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), '-i', await ensureFillerLoop(template === 'podcast' ? '1080x960' : '1080x740', framing.gameplayKey));
-        if (logoPath) ffmpegArgs.push('-i', logoPath);
+        if (hasFiller) ffmpegArgs.push('-stream_loop', '-1', '-t', String(duration), ...decoderThreads, '-i', await ensureFillerLoop(template === 'podcast' ? '1080x960' : '1080x740', framing.gameplayKey));
+        if (logoPath) ffmpegArgs.push(...decoderThreads, '-i', logoPath);
         const logoIdx = hasFiller ? 2 : 1;
-        if (stickerPath) ffmpegArgs.push('-i', stickerPath);
+        if (stickerPath) ffmpegArgs.push(...decoderThreads, '-i', stickerPath);
         const stickerIdx = logoIdx + (logoPath ? 1 : 0);
         const stickerXY = { tl: '40:40', tr: 'W-w-40:40', bl: '40:H-h-40', br: 'W-w-40:H-h-40', tc: '(W-w)/2:40', bc: '(W-w)/2:H-h-40' }[stickerPos];
         const preLogo = stickerPath ? 'vpreS' : 'vpre';
@@ -3789,7 +3792,10 @@ function appendWatermarkToAss(assText, durationSec) {
         const exportProfile = resolveExportProfile(p.quality, process.env);
         console.log(`[export] profile=${exportProfile.name} (crf ${exportProfile.crf}, ${exportProfile.width}x${exportProfile.height}@${exportProfile.fps}, requested ${p.quality || 'auto'})`);
         ffmpegArgs.unshift('-progress', 'pipe:1', '-nostats');
-        const encoderArgs = buildVideoEncodeArgs(exportProfile, { nvenc: canUseNvenc(), constantBitrate: template === 'podcast' });
+        const encoderProfile = boundedPodcast
+          ? { ...exportProfile, threads: 1, x264Params: 'rc-lookahead=3:bframes=0:sync-lookahead=0' }
+          : exportProfile;
+        const encoderArgs = buildVideoEncodeArgs(encoderProfile, { nvenc: !boundedPodcast && canUseNvenc(), constantBitrate: template === 'podcast' });
         const params = encoderArgs.indexOf('-x264-params');
         if (params >= 0) encoderArgs[params + 1] = 'rc-lookahead=3:bframes=0:sync-lookahead=0';
         ffmpegArgs.push(
