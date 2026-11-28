@@ -90,7 +90,7 @@ outbound caps a clipper at ~20 sources. Streaming cannot fix a cap that is appli
 | --- | --- | --- |
 | Response size | no documented cap | **measured: a complete 161 192 090-byte MP4 arrived intact** |
 | Transfer | 50 GB/month, both directions | ≈ **490** jobs @51 MB, ≈ **160** @161 MB (each job crosses twice) |
-| Compute | 200 vCPU-h + 400 GiB-h/month, hard cap | default 4 vCPU VM = **50 awake hours**/month; ~15 s per job ⇒ thousands of jobs |
+| Compute | 200 vCPU-h + 400 GiB-h/month, hard cap | **deployed as 2 vCPU** (`freestyle/ubuntu-sm`, half the default) = **~100 awake hours**/month; ~15 s per job ⇒ thousands of jobs |
 | Idle | `idleTimeoutSeconds` pauses; **next request to the domain resumes it** with the process intact | on-demand worker, ~0 compute while idle |
 | Public ingress | free `<label>.style.dev` TLS rule → VM port, managed cert, no DNS | the microservice needs no code change |
 | Card | none to start ($1 refunded only if you *add* one) | satisfies the ₹0/cardless constraint |
@@ -112,6 +112,42 @@ The last two rows are an **external client** (a cloud browser on another machine
 worker across the public `*.style.dev` HTTPS edge, byte-for-byte identical to the in-VM result — so the
 edge streams large bodies without truncation or buffering. `deploy/freestyle/` is the deploy kit;
 `deploy/freestyle/verify.mjs` is that acceptance test, reusable on the owner's own VM.
+
+**Deployed on the owner's own Free account, 2026-11-28 (verified, not projected):**
+
+```
+VM                viracut-acquisition  2 vCPU / 4 GiB (freestyle/ubuntu-sm)  state running
+idle timeout      60 s   (applied and read back before the script continues)
+auto-delete       2592000 s — set by the Free plan, not by us (30 days without running)
+egress IPv4       208.72.218.131  AS36320 Freestyle Cloud, Inc.
+toolchain         node v26.13.1 · yt-dlp 2026.11.23 · ffmpeg 6.1.1
+systemd           viracut-acquisition.service active; viracut-ytdlp-update.timer enabled
+public HTTPS      https://viracut-acq.style.dev/healthz -> ok, provider=ytdlp, maxBytes=524288000
+
+idle proof        just after deploy: paused, runSeconds 116
+                  95 s of zero traffic: paused, runSeconds 116 (meter frozen)
+                  one public GET -> 200 ok in 1871 ms, state running (process survived the pause)
+
+ACCEPTANCE (6/6, from outside the VM, through the public edge)
+  /healthz                        provider=ytdlp maxBytes=524288000
+  /identity                       208.72.218.131 AS36320 Freestyle Cloud, Inc.
+  unauth /acquire                 401
+  loopback URL                    400 SSRF_BLOCKED
+  archive.org 51 040 074 B        48.7 MiB in 5909 ms (8.2 MB/s) 1280x720 h264 76.8 s sha256:b6e5e4d0…
+  YouTube  161 192 090 B          153.7 MiB in 17279 ms (8.9 MB/s) 1280x720 h264 634.6 s fmt 298+140
+```
+
+The archive.org digest is **byte-identical to the earlier in-VM run** (`b6e5e4d0`), so the public edge
+delivers the same bytes the worker downloaded. The YouTube leg has the same length as before with a
+different digest, which is expected: yt-dlp re-muxes on every fetch, so container metadata differs
+while the stream content does not.
+
+**One deployment defect found and fixed by running it:** `/opt/viracut-acquisition/` had no
+`package.json`, so Node parsed `server/acquisition.js` as CommonJS and the service died in a restart
+loop with `SyntaxError: Named export 'ERROR_CODES' not found` — the repo works only because its own
+root `package.json` declares `"type": "module"`. `bootstrap.sh` now writes that file and does an
+explicit ESM import smoke test before starting systemd, so this class of failure is caught in the
+bootstrap log rather than in a restart loop.
 
 **Operating rules that fall out of the terms** (`dash.freestyle.sh/terms`): keep `idleTimeoutSeconds`
 positive (a never-sleeping VM is the only way to burn 200 vCPU-h), keep the worker single-purpose,
@@ -274,15 +310,18 @@ failure, single-flight coalescing of identical URLs, job TTLs, and a 15–60 s e
 
 ## 7. The exact owner actions (nothing else is needed)
 
-**A. Deploy the worker on your own Freestyle Free account (~10 minutes, no card).**
+**A. Deploy the worker on your own Freestyle Free account (~10 minutes, no card). — DONE, verified**
 1. Sign in at <https://dash.freestyle.sh/> (GitHub/Google/email), stay on **Free**, create an API key,
-   put it in `.env` as `FREESTYLE_API_KEY`.
+   put it in `.env` as `FREESTYLE_API_KEY`. The credential is the one-time `token` from
+   `freestyle tokens create`, **not** the key id shown in the dashboard's token list.
 2. `npm i --prefix deploy/freestyle` then
    `node deploy/freestyle/deploy.mjs --domain viracut-acq.style.dev --idle 60`.
-   It creates one VM, installs node/ffmpeg/yt-dlp, registers the systemd service and the weekly
-   yt-dlp update timer, and routes the free HTTPS domain. It prints the bearer token **once**.
+   It creates one 2 vCPU VM, installs node/ffmpeg/yt-dlp, writes the ESM `package.json`, registers the
+   systemd service and the weekly yt-dlp update timer, and routes the free HTTPS domain. It refuses to
+   continue if the idle timeout did not apply, and writes the bearer token to
+   `deploy/freestyle/.token` (0600, git-ignored) instead of printing it.
 3. Prove it from outside the VM:
-   `ACQUISITION_REMOTE_URL=https://viracut-acq.style.dev ACQUISITION_REMOTE_TOKEN=… node deploy/freestyle/verify.mjs`
+   `ACQUISITION_REMOTE_URL=https://viracut-acq.style.dev ACQUISITION_REMOTE_TOKEN="$(cat deploy/freestyle/.token)" node deploy/freestyle/verify.mjs`
    → 6/6 checks; the last one is a complete, ffprobe-able MP4 with its SHA-256 printed. A `429` with
    `code: BOTWALL` on the YouTube leg means that IP is challenged — stop, do not add evasion.
 4. Full runbook, day-2 commands and rollback: `deploy/freestyle/README.md`.
@@ -323,11 +362,13 @@ profile: passing `quality: "high"` reproduces the old visual settings on any sin
 
 ## 9. Remaining limitations (explicit)
 
-1. **Not verified on the owner's own VM.** No Freestyle account/API key was available in this
-   environment, so `deploy/freestyle/deploy.mjs` is written against the documented SDK surface and
-   has not executed end to end. What *is* verified: the microservice, on this host's Freestyle egress
-   (AS36320), including complete delivery of 51 MB and 161 MB MP4s through a public HTTPS
-   `*.style.dev` edge to an external client. Step 7A is the remaining five minutes.
+1. **Deployed and verified on the owner's own Free account (2026-11-28).** `deploy.mjs` ran end to end
+   (VM create → bootstrap → systemd → TLS rule → public `/healthz`) and `verify.mjs` passed **6/6**
+   from outside the VM, including a complete 161 MB YouTube source. Idle pause and wake-on-request were
+   measured, not assumed. What remains unmeasurable: **the API exposes no usage endpoint**, so the
+   remaining GB of the 50 GB monthly transfer cannot be read back — only the documented cap and our own
+   byte accounting are available. The Free plan also sets `autoDeleteSeconds` to 30 days, so a worker
+   left unused for a month is deleted; recovery is re-running `deploy.mjs` (fully reproducible).
 2. **Leapcell is out** — 5–6 MB response cap and 2 GB/month outbound (its own docs), regardless of
    ASN. Freestyle replaces it.
 3. **Render free would still be blocked** for local downloads; only the split path helps.

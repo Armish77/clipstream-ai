@@ -87,7 +87,10 @@ the sources, not silently leave the old ones running. Delete first with
 `npx --prefix deploy/freestyle freestyle vm delete viracut-acquisition`.
 
 `bootstrap.sh` installs node ≥ 18, `ffmpeg` and the standalone `yt-dlp` binary, writes
-`/etc/viracut-acquisition.env` (mode 0600), and registers two systemd units:
+`/opt/viracut-acquisition/package.json` (`{"type":"module"}` — without it Node parses
+`server/acquisition.js` as CommonJS and the service dies on `Named export 'ERROR_CODES' not found`),
+smoke-tests that import before touching systemd, writes `/etc/viracut-acquisition.env` (mode 0600), and
+registers two systemd units:
 
 - `viracut-acquisition.service` — `Restart=always`; pause/resume preserves the process, so a restart
   only matters after platform maintenance.
@@ -160,3 +163,36 @@ its local yt-dlp legs; no data migration, no state.
 4. **Per-ASN reputation moves.** A range accepted today can be challenged later; that is exactly what
    `/identity` + `verify.mjs` are for. `npm run probe` on the VM answers the deeper host question.
 5. **The token is the only gate.** Keep the worker single-purpose and never expose it anonymously.
+
+---
+
+## 7. Deployed and verified on the owner's Free account (2026-11-28)
+
+Everything below is measured on the live deployment, not projected.
+
+```
+VM          viracut-acquisition · 2 vCPU / 4 GiB (freestyle/ubuntu-sm) · idle 60 s
+egress      208.72.218.131  AS36320 Freestyle Cloud, Inc.
+toolchain   node v26.13.1 · yt-dlp 2026.11.23 · ffmpeg 6.1.1
+systemd     viracut-acquisition.service active · viracut-ytdlp-update.timer enabled (next run within 7 days)
+edge        https://viracut-acq.style.dev/healthz -> ok, provider=ytdlp, maxBytes=524288000
+
+idle        paused, runSeconds frozen at 116 over 95 s of zero traffic
+wake        one public GET -> 200 ok in 1871 ms, state running, service process intact
+
+acceptance  6/6 (verify.mjs, from outside the VM)
+  /healthz, /identity, 401 without token, 400 on a loopback URL,
+  51 040 074 B archive.org  -> 48.7 MiB in 5909 ms (8.2 MB/s) 1280x720 h264 76.8 s sha256:b6e5e4d0…
+  161 192 090 B YouTube     -> 153.7 MiB in 17279 ms (8.9 MB/s) 1280x720 h264 634.6 s fmt 298+140
+```
+
+Two operational facts worth knowing:
+
+- **The Free plan sets `autoDeleteSeconds` to 2592000 (30 days) by itself.** A worker that has not run
+  for a month is deleted. Nothing lives on the disk that matters, so recovery is re-running
+  `deploy.mjs`; `/healthz` failing is the signal.
+- **`cpuTimeSeconds` reads `null` and `totalRunSeconds` updates coarsely**, and there is no usage
+  endpoint, so remaining monthly transfer cannot be read back. Track your own byte totals against the
+  50 GB documented cap.
+- **The API key is the one-time `token` from `freestyle tokens create`**, not the key id in the
+  dashboard's token list. A key id authenticates as `401 INVALID_API_KEY`.

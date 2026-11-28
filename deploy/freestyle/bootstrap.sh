@@ -46,11 +46,34 @@ mkdir -p "$APP_DIR/scripts" "$APP_DIR/server" "$TMP_DIR"
 install -m 0644 /root/bundle/acquisition-service.mjs "$APP_DIR/scripts/acquisition-service.mjs"
 install -m 0644 /root/bundle/acquisition.js "$APP_DIR/server/acquisition.js"
 
+# Both files are ES modules. Node decides that from the nearest package.json, so
+# without this one a bare .js under /opt is parsed as CommonJS and the service
+# dies on `SyntaxError: Named export 'ERROR_CODES' not found`. In the repo this
+# file exists at the root; /opt needs its own.
+cat > "$APP_DIR/package.json" <<'PKG'
+{
+  "name": "viracut-acquisition",
+  "private": true,
+  "type": "module"
+}
+PKG
+
+# Catch a broken module graph here, with a readable message, instead of in a
+# systemd restart loop that says nothing useful.
+log "smoke: acquisition.js loads as ESM"
+if ! node --input-type=module -e "await import('$APP_DIR/server/acquisition.js')" 2>/tmp/module-error; then
+  log "FATAL: server/acquisition.js does not load:"
+  cat /tmp/module-error
+  exit 1
+fi
+
 if [ ! -s "$ENV_FILE" ]; then
   log "FATAL: $ENV_FILE missing — deploy.mjs should have written it"
   exit 1
 fi
 chmod 0600 "$ENV_FILE"
+
+log "node $(command -v node) ($(node -v)) / ffmpeg $(ffmpeg -version 2>/dev/null | head -1 | awk '{print $3}')"
 
 log "systemd: viracut-acquisition.service"
 cat >/etc/systemd/system/viracut-acquisition.service <<'UNIT'

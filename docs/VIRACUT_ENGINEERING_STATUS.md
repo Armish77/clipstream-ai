@@ -13,7 +13,7 @@ Last updated: **2026-11-27** (final mission; branch `staging/acquisition-v2` + i
 | Export size/speed | **Fixed and benchmarked**: 25 MB / 8946 kbps → **7.90 MB / 2872 kbps**, 59.6 s → **14.4 s** |
 | YouTube acquisition mechanism | **Diagnosed: per-ASN reputation**, not code. Cookieless datacenter download works here (2.7 s) |
 | Split acquisition (remote microservice) | **Implemented + tested locally** (`scripts/acquisition-service.mjs` + `RemoteAcquisitionProvider`) |
-| Freestyle Free acquisition worker | **Deploy kit ready + service verified on Freestyle egress (AS36320)**; delivery of 51 MB and 161 MB MP4s through a public HTTPS edge confirmed. Owner-account deploy pending (`deploy/freestyle/`) |
+| Freestyle Free acquisition worker | **Deployed and verified on the owner's own Free account (2026-11-28)**: `viracut-acquisition` VM (2 vCPU/4 GiB, 60 s idle), `https://viracut-acq.style.dev` live, **6/6 acceptance checks** incl. complete 51 MB and 161 MB MP4s, idle pause→wake measured (`deploy/freestyle/`) |
 | AI (model) clip selection | **Still unverified** — no `GEMINI_API_KEY`/`GROQ_API_KEY` in this environment; local scorer verified |
 | Zero-cost cloud staging deploy | **Not performed** — no Render/Leapcell credentials; production untouched. The verdict is in `docs/CLOUD_ARCHITECTURE.md` |
 
@@ -34,6 +34,27 @@ egress policy accepts, with complete MP4 delivery? Answer and evidence in
   external client, SHA-256 identical to the in-VM run. Auth (401) and the SSRF gate (400) still hold.
 - **New, additive only:** `deploy/freestyle/{README.md,deploy.mjs,bootstrap.sh,verify.mjs,package.json}`.
   No application code, export path, UI or production setting was touched.
+
+## Deployed on the owner's own Free account (2026-11-28)
+
+Auth first: the workspace's injected `FREESTYLE_API_KEY` was a stale 22-byte key **id**; the real
+`token` from `freestyle tokens create` (67 bytes) is what authenticates. Never printed anywhere.
+
+```
+VM        viracut-acquisition · vm-6678a5b1… · 2 vCPU / 4 GiB (ubuntu-sm) · idle 60 s · egress 208.72.218.131 AS36320
+service   viracut-acquisition.service active (systemd, Restart=always) · yt-dlp 2026.11.23 · node v26.13.1 · ffmpeg 6.1.1
+edge      https://viracut-acq.style.dev  → /healthz ok (provider=ytdlp, maxBytes=524288000)
+idle      paused with runSeconds frozen at 116 across 95 s of silence; a public GET woke it in 1871 ms
+accept    6/6 — 401, SSRF 400, 51 040 074 B archive.org (sha256:b6e5e4d0…), 161 192 090 B YouTube (fmt 298+140)
+```
+
+- **Defect found by deploying, now fixed:** `/opt` had no `package.json`, so `server/acquisition.js`
+  was parsed as CommonJS and the service restart-looped (`Named export 'ERROR_CODES' not found`).
+  `bootstrap.sh` writes `{"type":"module"}` and runs an ESM import smoke test before systemd starts.
+- **Free plan caps found:** `autoDeleteSeconds = 2592000` (30 days not running ⇒ deleted). Recovery is
+  re-running `deploy.mjs`; nothing depends on the VM's disk.
+- **Not measurable:** the API has no usage endpoint, so remaining monthly transfer is documented-only
+  (50 GB, both directions). Render was **not** changed; steps are in `deploy/freestyle/README.md` §4.
 
 ## Final mission (2026-11-27, later session)
 
