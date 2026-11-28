@@ -337,7 +337,10 @@ export class ErrorClassifier {
       lower.includes('too many requests') ||
       statusCode === 429
     ) {
-      return { code: ERROR_CODES.BOTWALL, retryable: true, message: msg };
+      // Deliberately NOT retryable. A bot wall is the source telling us to stop;
+      // retrying it is both useless and a way of leaning on someone else's
+      // access controls. The caller surfaces this and stops.
+      return { code: ERROR_CODES.BOTWALL, retryable: false, message: msg };
     }
 
     if (

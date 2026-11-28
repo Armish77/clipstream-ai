@@ -1,0 +1,42 @@
+name: Acquisition worker recovery
+
+# The Free plan deletes a VM that has not run for 30 days. One request a month
+# resets that clock, so this job is normally a single health check (~1 s of VM
+# time). If the VM was deleted anyway, it is recreated with the SAME bearer
+# token, so Render keeps working with no edit.
+#
+# Required repository secrets:
+#   FREESTYLE_API_KEY          Freestyle account API key
+#   ACQUISITION_SERVICE_TOKEN  the worker bearer token — must equal the value in Render
+#
+# Written with `on:` quoted because YAML treats a bare `on` as a boolean key.
+
+"on":
+  schedule:
+    - cron: "0 3 1 * *" # monthly, 03:00 UTC on the 1st
+  workflow_dispatch:
+
+concurrency:
+  group: acquisition-recovery
+  cancel-in-progress: false
+
+jobs:
+  ensure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install the Freestyle SDK (deploy/freestyle only)
+        run: npm i --prefix deploy/freestyle --no-audit --no-fund
+
+      - name: Ensure the acquisition worker is alive
+        env:
+          FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
+          ACQUISITION_SERVICE_TOKEN: ${{ secrets.ACQUISITION_SERVICE_TOKEN }}
+          ACQUISITION_REMOTE_URL: https://viracut-acq.style.dev
+        run: node deploy/freestyle/ensure.mjs

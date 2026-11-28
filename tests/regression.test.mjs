@@ -177,7 +177,7 @@ describe('Regression: Acquisition provider unavailable', () => {
 
       await assert.rejects(
         () => service.acquire('https://www.youtube.com/watch?v=jNQXAC9IVRw'),
-        (err) => err instanceof AcquisitionError && err.code === ERROR_CODES.BOTWALL && err.retryable === true,
+        (err) => err instanceof AcquisitionError && err.code === ERROR_CODES.BOTWALL && err.retryable === false,
       );
     } finally {
       await fs.rm(baseDir, { recursive: true, force: true });

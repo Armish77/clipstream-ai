@@ -83,7 +83,8 @@ describe('ErrorClassifier', () => {
   it('classifies botwall errors as BOTWALL', () => {
     const res = ErrorClassifier.classify("ERROR: [youtube] Sign in to confirm you're not a bot");
     assert.equal(res.code, ERROR_CODES.BOTWALL);
-    assert.equal(res.retryable, true);
+    // A refusal is final: the pipeline surfaces it instead of re-attempting.
+    assert.equal(res.retryable, false);
 
     const rateLimit = ErrorClassifier.classify('HTTP Error 429: Too Many Requests');
     assert.equal(rateLimit.code, ERROR_CODES.BOTWALL);

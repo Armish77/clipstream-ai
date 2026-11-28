@@ -87,6 +87,36 @@ no cookie/PO-token/proxy workaround was added.
 fails with `Cannot find module '…/tests'`. It is now `node --test tests/*.test.mjs`, which works on
 Node 18+ and matches the documented `npm test`.
 
+## Production readiness (2026-11-28, final)
+
+Owner decisions applied: PR stays whole; access-avoidance fallbacks disabled; BOTWALL stops acquisition;
+worker recovery automated within the Free tier; no paid service, no card, no laptop in the loop.
+
+```
+BOTWALL policy     ErrorClassifier -> retryable: false (was true)
+                   BOTWALL_RETRY_DELAYS_MS default '' (was 90s,240s,420s — 3 background re-attempts)
+                   user-facing text no longer promises automatic retries
+Workarounds OFF    ALLOW_ACCESS_WORKAROUNDS gates: Piped mirrors, GitHub fetch worker,
+                   bgutil PO-token provider + its --extractor-args, WARP SOCKS egress -> YTDLP_PROXY
+                   server/fetch_pytube.py deleted; pytubefix dropped from the Dockerfile
+Tests              37/37 offline pass after the change (BOTWALL assertions updated to retryable:false)
+                   2 live-network E2E still FAIL with BOTWALL on this host — unchanged, reported honestly
+Remote integration RemoteAcquisitionProvider -> worker -> archive.org (permitted source)
+                   51 040 074 bytes in 5947 ms, sha256:b6e5e4d0…, 1280x720 h264 76.8 s, title decoded
+Recovery           deploy/freestyle/ensure.mjs run against the live VM: first /healthz timed out on a
+                   cold resume, it started the VM once, re-checked -> healthy, exit 0, token unchanged
+                   .github/workflows/acquisition-recovery.yml: monthly + manual, needs 2 repo secrets
+```
+
+The 30-day plan window is an **inactivity** clock (`ttlSeconds: never`, `autoDeleteFromPlan: true`), so
+any run resets it; the monthly job is normally a single health check (~1 s of VM time). If the VM was
+deleted, `ensure.mjs` recreates it from `ACQUISITION_SERVICE_TOKEN` in repo secrets, so the token Render
+already holds keeps working — that preservation is the whole reason the script refuses to run without it.
+
+**Not claimed:** YouTube acquisition is not permanently fixed. Whether a source is released to a given
+ASN is the source's decision and can be challenged at any time; the supported path is the split worker,
+and a `BOTWALL` is surfaced to the user with upload offered as the reliable alternative.
+
 ## Final mission (2026-11-27, later session)
 
 Full reasoning, provider facts with sources, capacity model and owner actions live in

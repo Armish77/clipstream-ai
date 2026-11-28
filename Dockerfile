@@ -21,7 +21,6 @@ RUN pip3 install --no-cache-dir --break-system-packages --upgrade --pre \
     yt-dlp-ejs \
     bgutil-ytdlp-pot-provider \
     PySocks \
-    pytubefix \
     numpy \
     opencv-python-headless
 

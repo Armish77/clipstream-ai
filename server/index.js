@@ -182,7 +182,7 @@ const processJobs = new Map();
 // error that does reach a customer is rewritten into a plain message. The
 // real error stays in the server logs only.
 const BOTWALL_RE = /not a bot|sign in to confirm|pass cookies|requires sign-in|cookies\.txt|YOUTUBE_COOKIES/i;
-const BOTWALL_PUBLIC_MESSAGE = 'YouTube is not releasing this video right now, even after automatic retries. Please try again later, or upload the video file instead \u2014 uploads always work.';
+const BOTWALL_PUBLIC_MESSAGE = 'YouTube is not releasing this video to our servers right now. It was not retried automatically \u2014 a refusal is treated as final. Please try again later, or upload the video file instead \u2014 uploads always work.';
 const BOTWALL_WAIT_MESSAGE = 'YouTube is busy right now \u2014 no action needed. We are retrying automatically in the background, and your clips will appear here as soon as it clears.';
 function isBotwallError(err) {
   return !!err && (err.code === 'YT_BOTWALL' || err.code === ERROR_CODES.BOTWALL || BOTWALL_RE.test(String(err.message || '')));
@@ -190,8 +190,16 @@ function isBotwallError(err) {
 function publicErrorMessage(err) {
   return isBotwallError(err) ? BOTWALL_PUBLIC_MESSAGE : String((err && err.message) || 'Processing failed.');
 }
-const BOTWALL_RETRY_DELAYS_MS = String(process.env.BOTWALL_RETRY_DELAYS_MS || '90000,240000,420000')
+// BOTWALL stops the job. Empty by default: no timed re-attempts against a source
+// that has explicitly refused us. An operator can still opt in explicitly.
+const BOTWALL_RETRY_DELAYS_MS = String(process.env.BOTWALL_RETRY_DELAYS_MS || '')
   .split(',').map(v => Number(v)).filter(v => Number.isFinite(v) && v >= 0);
+
+// Access-avoidance fallbacks — Piped mirrors, a GitHub fetch worker, and a
+// Cloudflare WARP SOCKS egress auto-wired into YTDLP_PROXY — exist to get around
+// a source's own access controls. They are OFF unless an operator opts in, so a
+// refusal is reported as a refusal instead of being routed around.
+const ALLOW_ACCESS_WORKAROUNDS = process.env.ALLOW_ACCESS_WORKAROUNDS === '1';
 let driveFolderId = null;
 
 // Load private local settings without exposing them through the public static directory.
@@ -1946,7 +1954,8 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     }
   })();
   const proxyArgs = normProxy ? ['--proxy', normProxy, '--no-check-certificates'] : [];
-  const potArgs = potProc ? ['--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416'] : [];
+  const potArgs = (ALLOW_ACCESS_WORKAROUNDS && potProc)
+    ? ['--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416'] : [];
   const proxyErrorRe = /Unable to connect to proxy|Tunnel connection failed|ProxyError/i;
   let proxyDisabled = false;
   const run = async (args, timeout) => {
@@ -2016,9 +2025,10 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       info = await run([...formatArgs, '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-playlist', '--no-warnings', '-o', path.join(DOWNLOADS_DIR, '%(id)s.%(ext)s'), '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
     } catch (ytErr) {
       if (isYouTube && fallbackId) {
-        pipedMeta = await fetchYouTubeViaPiped(fallbackId, cachedPath);
-        if (!pipedMeta) pipedMeta = await fetchViaGitHubWorker(inputUrl, cachedPath);
-        if (!pipedMeta) pipedMeta = await fetchViaPytubeFix(inputUrl, cachedPath);
+        if (ALLOW_ACCESS_WORKAROUNDS) {
+          pipedMeta = await fetchYouTubeViaPiped(fallbackId, cachedPath);
+          if (!pipedMeta) pipedMeta = await fetchViaGitHubWorker(inputUrl, cachedPath);
+        }
         if (pipedMeta) {
           info = [fallbackId, pipedMeta.title, pipedMeta.duration || (await probeDurationSeconds(cachedPath).catch(() => 0))].join('\n');
         } else {
@@ -2121,9 +2131,11 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       )) {
         throw err;
       }
-      let pipedOk = (!cached && isYouTube && actualId) ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
-      if (!pipedOk && !cached && isYouTube) pipedOk = await fetchViaGitHubWorker(inputUrl, finalVideo);
-      if (!pipedOk && !cached && isYouTube) pipedOk = await fetchViaPytubeFix(inputUrl, finalVideo);
+      let pipedOk = (ALLOW_ACCESS_WORKAROUNDS && !cached && isYouTube && actualId)
+        ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
+      if (ALLOW_ACCESS_WORKAROUNDS && !pipedOk && !cached && isYouTube) {
+        pipedOk = await fetchViaGitHubWorker(inputUrl, finalVideo);
+      }
       if (!cached && !pipedOk) throw err;
       if (cached && !pipedOk) console.warn('Higher-resolution download unavailable; using the cached source.');
     } finally {
@@ -4220,7 +4232,9 @@ function startPotProvider() {
     console.warn('[bgutil-pot]', JSON.stringify({ event: 'startup_exception', error: potState.error }));
   }
 }
-startPotProvider();
+// Both are bypass infrastructure: a PO-token provider and a WARP egress. Only
+// start them when an operator has explicitly opted in.
+if (ALLOW_ACCESS_WORKAROUNDS) startPotProvider();
 
 // Cloudflare WARP egress (added 2026-11-27): opt-in via ENABLE_WARP=1.
 // warp-plus is a single userspace binary (shipped in Docker at /opt/warp/warp-plus)
@@ -4343,7 +4357,7 @@ function startWarp() {
     console.warn('[warp]', JSON.stringify({ event: 'startup_exception', error: warpStateObj.error }));
   }
 }
-startWarp();
+if (ALLOW_ACCESS_WORKAROUNDS) startWarp();
 
 await persister.init([
   'users.json',

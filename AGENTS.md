@@ -94,6 +94,11 @@ Useful env vars (all optional, never commit values):
   answer is the **split acquisition** worker on a host whose egress is accepted — Freestyle Free is the
   measured one (`deploy/freestyle/`, `docs/CLOUD_ARCHITECTURE.md` §2a). Do **not** add cookie, PO-token,
   proxy or CAPTCHA evasion; a `BOTWALL` (429) is a stop signal, not a bug to route around.
+  Enforced since 2026-11-28: `ErrorClassifier` marks `BOTWALL` **non-retryable**, the job runner's
+  timed bot-wall retries default to **empty** (`BOTWALL_RETRY_DELAYS_MS`), and every access-avoidance
+  leg (Piped mirrors, the GitHub fetch worker, the bgutil PO-token provider, the WARP SOCKS egress
+  auto-wired into `YTDLP_PROXY`) is **off unless `ALLOW_ACCESS_WORKAROUNDS=1`**. `server/fetch_pytube.py`
+  was deleted. Keep it that way: a refusal is reported to the user, not worked around.
 - Fresh Python installs break transcription when PyAV 19 is installed — `av<19` is pinned in
   `server/asr-requirements.txt` for this reason.
 - `server/face_worker.py` needs OpenCV 4.x (`cv2.CascadeClassifier` was removed in 5).

@@ -213,3 +213,36 @@ one `/healthz` GET) restarts the 30-day clock, and `totalRunSeconds` keeps count
   50 GB documented cap.
 - **The API key is the one-time `token` from `freestyle tokens create`**, not the key id in the
   dashboard's token list. A key id authenticates as `401 INVALID_API_KEY`.
+
+### Automatic recovery (`ensure.mjs`)
+
+`deploy/freestyle/ensure.mjs` is the upkeep path, and the reason no laptop is involved:
+
+```
+healthy             -> one health check (which also resets the 30-day clock), exit 0
+paused / cold       -> starts the VM once, re-checks, exit 0
+VM, still broken    -> exit 2 with the ssh/journalctl commands; it never deletes
+VM deleted by plan  -> runs deploy.mjs with the SAME bearer token, then re-checks
+no token in env     -> exit 2 without touching anything
+```
+
+`.github/workflows/acquisition-recovery.yml` runs it monthly (and on demand). Add two repository
+secrets first, or the job refuses at the guard rather than minting a token Render doesn't have:
+
+| Secret | Value |
+| --- | --- |
+| `FREESTYLE_API_KEY` | your Freestyle account key |
+| `ACQUISITION_SERVICE_TOKEN` | **the same token Render holds** — `cat deploy/freestyle/.token` |
+
+Run it by hand any time: `node deploy/freestyle/ensure.mjs` with those two in the environment.
+
+### Complete rollback
+
+1. Render → delete `ACQUISITION_PROVIDER` (and optionally `ACQUISITION_REMOTE_URL`/`_TOKEN`) → redeploy.
+   The app returns to its local yt-dlp legs; no data migration, no state.
+2. Optional, to stop the last of the compute: `npx --prefix deploy/freestyle freestyle vm delete viracut-acquisition`
+   (the `*.style.dev` TLS rule is deleted with it).
+3. Disable the recovery workflow (Actions → Acquisition worker recovery → Disable workflow), so it does
+   not recreate the VM you just deleted.
+4. Rotate the bearer token if it was ever exposed: create a new one, update `/etc/viracut-acquisition.env`
+   and Render together.
