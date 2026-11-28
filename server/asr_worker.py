@@ -62,19 +62,6 @@ def av_offset_seconds(video_path):
         return 0.0
 
 
-def align_after_pauses(segments, speech_starts):
-    """Trim excess leading time from the first word following a quiet gap."""
-    previous_end = -1.0
-    for segment in segments:
-        for word in segment.get("words", []):
-            start, end = word["start"], word["end"]
-            if start - previous_end >= 0.4 and end - start >= 0.30:
-                onset = next((t for t in speech_starts if start + 0.15 < t <= end - 0.08), None)
-                if onset is not None:
-                    word["start"] = round(onset, 3)
-            previous_end = end
-
-
 def transcribe_with_groq(video_path, caption_mode, groq_key):
     """Cloud transcription via Groq's free Whisper API (no local GPU/RAM needed)."""
     import mimetypes
@@ -99,9 +86,7 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
             ("model", "whisper-large-v3"),
             ("response_format", "verbose_json"),
         ]
-        if caption_mode == "hinglish":
-            base_fields.append(("prompt", "Gaming livestream reaction and commentary in Hinglish and English: Let's go chat, bhai, kya scene hai, gameplay, reaction, mission, GTA, car."))
-        elif len(caption_mode) == 2:
+        if len(caption_mode) == 2:
             base_fields.append(("language", caption_mode))
 
         ctype = mimetypes.guess_type(mp3_path)[0] or "audio/mpeg"
@@ -138,14 +123,12 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
         word_and_segment = [("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
         segment_only = [("timestamp_granularities[]", "segment")]
         if caption_mode == "english":
-            # The translations endpoint rejects parameter combinations the
-            # transcriptions endpoint accepts (it 400s on this app's standard
-            # request). Walk a ladder from translation down to a plain
-            # transcription so an English job degrades instead of dying.
+            # Keep genuine word timings for English speech; translate other
+            # languages using segment timings when no word timings are available.
             attempts = [
+                ("https://api.groq.com/openai/v1/audio/transcriptions", base_fields + word_and_segment),
                 ("https://api.groq.com/openai/v1/audio/translations", base_fields + segment_only),
                 ("https://api.groq.com/openai/v1/audio/translations", base_fields),
-                ("https://api.groq.com/openai/v1/audio/transcriptions", base_fields + word_and_segment),
             ]
         else:
             attempts = [
@@ -169,6 +152,8 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
                 candidate = post_groq(attempt_endpoint, attempt_fields)
                 if attempt_endpoint.endswith("/audio/translations") and not translation_is_plausible(candidate):
                     raise RuntimeError("Groq translation returned an implausibly thin transcript (prompt echo or degenerate decode); falling back")
+                if caption_mode == "english" and attempt_endpoint.endswith("/audio/transcriptions") and (candidate.get("language") or "").lower() not in ("en", "english"):
+                    continue
                 payload = candidate
                 break
             except Exception as attempt_error:
@@ -212,33 +197,27 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
     payload["segments"] = split_segments
 
     raw_words = [
-        {"text": (w.get("word") or "").strip(), "start": round(float(w.get("start", 0)), 3), "end": round(float(w.get("end", 0)), 3)}
+        {"text": w["word"].strip(), "start": float(w["start"]), "end": float(w["end"])}
         for w in (payload.get("words") or [])
-        if (w.get("word") or "").strip()
+        if (w.get("word") or "").strip() and float(w["end"]) > float(w["start"])
     ]
     segments = []
+    word_index = 0
     for seg in (payload.get("segments") or []):
-        s_start = round(float(seg.get("start", 0)), 3)
-        s_end = round(float(seg.get("end", 0)), 3)
+        s_start = float(seg.get("start", 0))
+        s_end = float(seg.get("end", 0))
         text = (seg.get("text") or "").strip()
-        if not text:
-            continue
-        seg_words = [w for w in raw_words if ((w["start"] + w["end"]) / 2) >= s_start - 0.05 and ((w["start"] + w["end"]) / 2) <= s_end + 0.05]
-        if not seg_words:
-            # Translation responses can carry segments without word timings;
-            # split the segment span across its words so karaoke still works.
-            tokens = text.split()
-            if tokens:
-                weights = [len(tok) + 1 for tok in tokens]
-                total_weight = sum(weights) or 1
-                cursor = s_start
-                span = max(0.0, s_end - s_start)
-                for tok, weight in zip(tokens, weights):
-                    dur = span * (weight / total_weight)
-                    seg_words.append({"text": tok, "start": round(cursor, 3), "end": round(cursor + dur, 3)})
-                    cursor += dur
-        segments.append({"start": s_start, "end": s_end, "text": text, "words": seg_words})
-    if not segments and raw_words:
+        seg_words = []
+        while word_index < len(raw_words):
+            word = raw_words[word_index]
+            if (word["start"] + word["end"]) / 2 >= s_end:
+                break
+            word_index += 1
+            if word["end"] > s_start:
+                seg_words.append(word)
+        if text and s_end > s_start and not is_unreliable_segment(seg.get("no_speech_prob"), seg.get("avg_logprob")):
+            segments.append({"start": s_start, "end": s_end, "text": text, "words": seg_words})
+    if not payload.get("segments") and raw_words:
         segments.append({"start": raw_words[0]["start"], "end": raw_words[-1]["end"], "text": " ".join(w["text"] for w in raw_words), "words": raw_words})
 
     # Guarantee cue density for the clip picker: a translation can come back
@@ -274,6 +253,10 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
     return {"language": payload.get("language") or "en", "model": "groq/whisper-large-v3", "segments": segments}
 
 
+def is_unreliable_segment(no_speech, log_probability):
+    return no_speech is not None and log_probability is not None and no_speech > 0.6 and log_probability < -1
+
+
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
@@ -283,19 +266,6 @@ def main():
             return
         except Exception as groq_error:
             print(f"Groq ASR failed, falling back to local Whisper: {groq_error}", file=sys.stderr)
-    # English loanwords this audience speaks constantly. Passing them as
-    # Whisper hotwords makes the model emit them in Latin script
-    # ("performance", "handling", "GT3 RS") instead of Devanagari phonetics
-    # ("परफॉर्मेंस", "हेंडलिंग") that later romanize to misspellings like
-    # "HENDLING" or "PERFOMANCE". It also anchors car/gaming vocabulary the
-    # streamer repeats every clip.
-    gaming_hotwords = (
-        "GTA, Vice City, GT3 RS, cops, police, mission, heist, lobby, online, "
-        "multiplayer, performance, speed, handling, graphics, settings, laptop, "
-        "PC, GPU, FPS, stream, chat, clip, video, channel, subscribe, car, bike, "
-        "garage, interior, exterior, engine, turbo, race, drift, cash, bank, "
-        "money, update, patch, gameplay"
-    )
     model_name = os.environ.get("CLIPSTREAM_ASR_MODEL") or "large-v3"
     if sys.argv[3:4] == ["live-analysis"]:
         # Background peak detection competes with the final clip transcription.
@@ -338,12 +308,6 @@ def main():
                 return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=3)
 
         def transcribe_all(active_model, active_task, active_language):
-            prompt = None
-            if caption_mode == "hinglish":
-                prompt = "Gaming livestream reaction and commentary in Hinglish and English: Let's go chat, bhai, kya scene hai, gameplay, reaction, mission, GTA, car."
-            elif caption_mode == "english":
-                prompt = "Translate all speech into clean English. Streamer reaction, chat, and gaming moment."
-
             kwargs = {
                 "task": active_task,
                 "beam_size": 5,
@@ -358,18 +322,9 @@ def main():
                 # apply a light penalty against repeated phrases.
                 "condition_on_previous_text": False,
                 "repetition_penalty": 1.1,
+                "hallucination_silence_threshold": 1.0,
             }
-            if caption_mode in ("hinglish", "english"):
-                kwargs["hotwords"] = gaming_hotwords
-            if prompt:
-                kwargs["initial_prompt"] = prompt
-
             segments_iter, detected = active_model.transcribe(audio_path, **kwargs)
-
-            # If Whisper erroneously misdetected Hindi/Hinglish speech as Urdu/Arabic/Persian
-            if active_language is None and detected.language in ("ur", "ar", "fa", "ps") and caption_mode in ("hinglish", "english"):
-                kwargs["language"] = "hi"
-                segments_iter, detected = active_model.transcribe(audio_path, **kwargs)
 
             result = []
             for segment in segments_iter:
@@ -379,7 +334,7 @@ def main():
                     if value:
                         words.append({"text": value, "start": round(float(word.start), 3), "end": round(float(word.end), 3)})
                 text = (segment.text or "").strip()
-                if text:
+                if text and not is_unreliable_segment(segment.no_speech_prob, segment.avg_logprob):
                     result.append({"start": round(float(segment.start), 3), "end": round(float(segment.end), 3), "text": text, "words": words})
             return detected, result
 
@@ -402,7 +357,7 @@ def main():
                     raise RuntimeError("Whisper model is not cached and could not be downloaded. Connect to the internet once, or set CLIPSTREAM_ASR_MODEL to an installed model.") from fallback_error
         task = "translate" if caption_mode == "english" else "transcribe"
         # In Hinglish mode, do NOT force language="hi". Creators speak Hinglish (mix of English and Hindi).
-        # Let Whisper auto-detect (language=None), while initial_prompt guides the mixed vocabulary.
+        # Auto-detect the dominant language without inserting vocabulary.
         language = None if caption_mode in ("hinglish", "english") else caption_mode
         try:
             info, segments = transcribe_all(model, task, language)
@@ -416,13 +371,6 @@ def main():
                 info, segments = transcribe_all(model, task, language)
             except Exception as cpu_error:
                 raise RuntimeError(f"Whisper failed on its first device and CPU retry: {cpu_error}") from device_error
-
-        if segments and segments[-1]["end"] <= 90 and sys.argv[3:4] != ["live-analysis"]:
-            from faster_whisper.audio import decode_audio
-            from faster_whisper.vad import VadOptions, get_speech_timestamps
-            speech = get_speech_timestamps(decode_audio(audio_path), VadOptions(
-                min_silence_duration_ms=350, speech_pad_ms=120))
-            align_after_pauses(segments, [span["start"] / 16000 for span in speech])
 
     offset = av_offset_seconds(video_path)
     if abs(offset) > 0.05:

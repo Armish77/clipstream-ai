@@ -1554,42 +1554,6 @@ function computeViralScore(segmentText, wordsCount, clipDur, maxDb) {
 // through the same framing graph as the export, with the hook title burned
 // across the bottom when a usable font exists. Any failure returns null and
 // the clip simply has no thumbnail.
-async function makeClipThumbnail(videoPath, framing, seekTime, titleText, outPath, toSize = '540:960') {
-  const baseGraph = (framing?.graph || 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920').replaceAll('1080:1920', toSize);
-  const runThumb = (args) => new Promise((resolve) => {
-    execFile('ffmpeg', args, { timeout: 60000, windowsHide: true }, (err) => resolve(!err && fs.existsSync(outPath)));
-  });
-  const fontCandidates = ['C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'];
-  const font = fontCandidates.find(f => fs.existsSync(f));
-  let titleFilter = '';
-  if (font && titleText) {
-    const safeText = String(titleText).toUpperCase().replace(/[':\\%]/g, '').slice(0, 42);
-    const escapedFont = font.replace(/\\/g, '/').replace(/:/g, '\\:');
-    titleFilter = `,drawtext=fontfile='${escapedFont}':text='${safeText}':fontcolor=white:fontsize=26:borderw=2:bordercolor=black:x=(w-text_w)/2:y=h-64`;
-  }
-  if (framing?.podcastHalf) {
-    const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
-    const output = `scale=${toSize}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${toSize}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
-    const args = ['-y', '-ss', String(seekTime), '-i', videoPath, '-i', filler];
-    const write = title => runThumb([...args, '-filter_complex', `${podcastStack(framing)},${output}${title}[poster]`, '-map', '[poster]', '-frames:v', '1', '-q:v', '3', outPath]);
-    return (await write(titleFilter)) || (!!titleFilter && await write(''));
-  }
-  if (framing?.mode === 'shot cut') {
-    const graph = `setpts=PTS-STARTPTS+${(seekTime - framing.clipStart).toFixed(5)}/TB,${baseGraph}`;
-    const write = title => runThumb(['-y', '-ss', String(seekTime), '-i', videoPath, '-frames:v', '1', '-vf', graph + title, '-q:v', '3', outPath]);
-    return (await write(titleFilter)) || (!!titleFilter && await write(''));
-  }
-  // Best frame, not a random one: scan ~5s around the seek point and let
-  // ffmpeg's thumbnail filter pick the sharpest, most detailed frame. The
-  // old single fixed frame was often a motion-blurred pan.
-  const winStart = Math.max(0, seekTime - 2.5);
-  if (await runThumb(['-y', '-ss', String(winStart), '-t', '5', '-i', videoPath, '-frames:v', '1', '-vf', `fps=6,thumbnail=n=30,${baseGraph}${titleFilter}`, '-q:v', '3', outPath])) return true;
-  // Fallbacks: single frame at the seek point, with then without the title.
-  if (await runThumb(['-y', '-ss', String(seekTime), '-i', videoPath, '-frames:v', '1', '-vf', `${baseGraph}${titleFilter}`, '-q:v', '3', outPath])) return true;
-  if (titleFilter) return runThumb(['-y', '-ss', String(seekTime), '-i', videoPath, '-frames:v', '1', '-vf', baseGraph, '-q:v', '3', outPath]);
-  return false;
-}
-
 async function analyzeWithAI(duration, cues, localPath) {
   const astraKey = process.env.ASTRA_API_KEY;
   const geminiKey = (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.startsWith('AIza')) ? process.env.GEMINI_API_KEY : null;
@@ -1712,7 +1676,7 @@ ${chunks[i]}`;
 const pendingTranscripts = new Map();
 async function transcribeCachedSource(file, language) {
   const stat = await fs.promises.stat(file);
-  const identity = [stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3'].join('|');
+  const identity = ['caption-v2', stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3'].join('|');
   const sidecar = file + '.' + language + '.asr.json';
   const saved = readJsonFile(sidecar, null);
   if (saved?.identity === identity && saved.result?.segments?.length) return saved.result;
@@ -1883,7 +1847,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       const enFile = subtitleFiles.find(n => n.includes('.en.'));
       if (enFile) rawCues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, enFile), 'utf8'));
     } else {
-      const preferredFile = subtitleFiles.find(n => n.includes('.hi.')) || subtitleFiles.find(n => n.includes('.en.'));
+      const preferredFile = subtitleFiles.find(n => n.includes('.hi.')) || (captionLang === 'hinglish' && subtitleFiles.find(n => n.includes('.en.')));
       if (preferredFile) {
         const cues = parseVTT(fs.readFileSync(path.join(DOWNLOADS_DIR, preferredFile), 'utf8'));
         // A "hi" track with zero Devanagari is not a Hindi transcript: YouTube
@@ -2021,115 +1985,71 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
   return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null };
 }
 
-function splitCaptionWords(text, start, end) {
-  const tokens = String(text || '').trim().split(/\s+/).filter(Boolean);
-  if (!tokens.length || end <= start) return [];
-  const weights = tokens.map(token => Math.max(2, token.length + 1));
-  const sum = weights.reduce((a, b) => a + b, 0);
-  let cursor = start;
-  return tokens.map((text, index) => {
-    const next = index === tokens.length - 1 ? end : cursor + (end - start) * weights[index] / sum;
-    const word = { text, start: cursor, end: next };
-    cursor = next;
-    return word;
-  });
-}
-
-// Caption lead (seconds a word appears BEFORE its timestamp).
-//
-// The export renderer itself is exact: a synthetic 1 kHz-click test through the
-// real filter chain (2026-11-23) burned every cue on its timestamp frame and
-// landed the audio click on the same frame, in both the full-frame and 40/60
-// graphs. So the pipeline adds no delay, while Juned still reported captions
-// reading late against the voice on real exports — the offset comes from the
-// transcript: local Whisper's word onsets (and faster-whisper's VAD path in
-// particular, see SYSTRAN/faster-whisper #125/#230) sit after the word is
-// actually spoken.
-//
-// History: an earlier build subtracted a flat 0.22s, which overshot and put
-// words on screen before the speaker, so it was reverted to 0. A lead landed
-// at 0.15s (2026-11-23); Juned reported that still reading a touch late, so
-// the default is 0.20s — a nudge big enough to feel on time, still short of
-// the 0.22s that ran ahead. Tune with CLIPSTREAM_CAPTION_LEAD (seconds,
-// 0–0.5); 0 restores the old exact behaviour.
-const CAPTION_LEAD_SECONDS = (() => {
-  const raw = process.env.CLIPSTREAM_CAPTION_LEAD;
-  if (raw === undefined || raw === '') return 0.20;
-  const value = Number(raw);
-  return Number.isFinite(value) ? Math.max(0, Math.min(0.5, value)) : 0.20;
-})();
-
-async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang, { spokenOnly = false, leadSeconds = CAPTION_LEAD_SECONDS } = {}) {
-  const words = [];
+async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
+  const entries = [];
   for (const cue of cues) {
-    const cueStart = Math.max(clipStart, Number(cue.start) || 0);
-    const cueEnd = Math.min(clipEnd, Number(cue.end) || cueStart);
-    if (cueEnd <= cueStart) continue;
-    let timedWords = [];
-    const rawWords = (Array.isArray(cue.words) ? cue.words : []).filter(w => cleanCaptionText(w.text));
-    if (captionLang === 'hinglish' && !/[\u0600-\u06ff]/.test(cue.text || '')) {
-      // Live and podcast word timing already comes from the transcript. Romanize
-      // its words locally so a queued translation service cannot delay a clip.
-      const source = rawWords.length ? rawWords : splitCaptionWords(cue.text || '', Number(cue.start), Number(cue.end));
-      timedWords = source.map(w => ({ ...w, text: cleanCaptionText(w.text).replace(/\bkriket\b/gi, 'cricket').replace(/[\u0900-\u097F]+/g, token =>
-        token === 'सर' ? 'SIR' : normalizeHinglishSpellings(restoreEnglishLoanwords(devanagariToHinglish(token)))).toUpperCase() }));
-    } else if (captionLang === 'hinglish' || /[\u0900-\u097F]/.test(cue.text || '')) {
-      // Segment-level conversion: converting word-by-word loses context and
-      // mangles spellings, so convert the whole line once, then put the
-      // timing back — 1:1 when the word count survived conversion,
-      // otherwise a character-weighted split across the cue's span.
-      const phrase = await convertSubtitle(cue.text, captionLang);
-      const phraseWords = phrase.split(/\s+/).filter(Boolean);
-      if (rawWords.length && phraseWords.length === rawWords.length) {
-        timedWords = rawWords.map((w, i) => ({ text: phraseWords[i], start: Number(w.start), end: Number(w.end) }));
-      } else if (rawWords.length) {
-        for (const w of rawWords) {
-          const text = await convertSubtitle(w.text, captionLang);
-          if (text) timedWords.push({ text, start: Number(w.start), end: Number(w.end) });
-        }
-      } else {
-        timedWords = splitCaptionWords(phrase, Number(cue.start), Number(cue.end));
-      }
-    } else if (rawWords.length) {
-      for (const w of rawWords) {
-        const text = await convertSubtitle(w.text, captionLang);
-        if (text) timedWords.push({ text, start: Number(w.start), end: Number(w.end) });
-      }
-    } else {
-      const phrase = await convertSubtitle(cue.text, captionLang);
-      timedWords = splitCaptionWords(phrase, Number(cue.start), Number(cue.end));
+    if (!(cue.end > clipStart && cue.start < clipEnd)) continue;
+    const source = (cue.words || []).filter(w => cleanCaptionText(w.text) &&
+      Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start);
+    const original = source.map(w => cleanCaptionText(w.text)).join(' ') || cleanCaptionText(cue.text);
+    if (!original) continue;
+    const mixedHindi = captionLang === 'hinglish' && /[A-Za-z]/.test(original) && /[\u0900-\u097f]/u.test(original);
+    const contextual = mixedHindi ? await aiToHinglish(original) : null;
+    let phrase = captionLang === 'hi' ? original : contextual && !/[\u0900-\u097f\u0600-\u06ff]/u.test(contextual)
+      ? contextual : await convertSubtitle(original, captionLang);
+    if (captionLang === 'hinglish') phrase = phrase.replace(/\bkriket\b/gi, 'cricket');
+    const tokens = phrase.split(/\s+/).filter(Boolean);
+    const needsTranslation = captionLang === 'english' && /[\u0900-\u097f\u0600-\u06ff]/u.test(original);
+    if (!source.length || needsTranslation) {
+      if (phrase) entries.push({ start: Number(cue.start), end: Number(cue.end), text: phrase, phrase: true });
+      continue;
     }
-    words.push(...timedWords.filter(w => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > clipStart && w.start < clipEnd));
+    const localRoman = text => /^[A-Za-z]/.test(text) ? text.replace(/\bkriket\b/gi, 'cricket') : normalizeHinglishSpellings(restoreEnglishLoanwords(
+      devanagariToHinglish(text.replace(/(?<![\p{L}\p{M}])सर(?![\p{L}\p{M}])/gu, 'sir'))
+    )).replace(/\bkriket\b/gi, 'cricket');
+    const preservesEnglish = source.every((word, i) => !/^[A-Za-z]/.test(word.text) ||
+      tokens[i]?.toLowerCase() === word.text.toLowerCase());
+    const aligned = tokens.length === source.length && preservesEnglish;
+    for (let i = 0; i < source.length; i++) {
+      const w = source[i];
+      const text = aligned ? tokens[i] : captionLang === 'hinglish' ? localRoman(w.text) : w.text;
+      entries.push({ ...w, text });
+    }
   }
-  words.sort((a, b) => a.start - b.start);
-  const clean = words.filter((w, i) => !(i && w.text.toLowerCase() === words[i - 1].text.toLowerCase() && Math.abs(w.start - words[i - 1].start) < 0.25));
+
+  const clean = [];
+  const comparable = text => text.toLowerCase().replace(/[\p{P}\p{S}]/gu, '').trim();
+  entries.sort((a, b) => a.start - b.start);
+  for (const entry of entries) {
+    const word = { ...entry, start: Math.max(clipStart, entry.start), end: Math.min(clipEnd, entry.end) };
+    if (!(word.end > word.start)) continue;
+    const previous = clean.at(-1);
+    if (previous && word.start < previous.end &&
+      comparable(word.text) === comparable(previous.text)) continue;
+    if (previous && word.start <= previous.start) continue;
+    if (previous) previous.end = Math.min(previous.end, word.start);
+    clean.push(word);
+  }
+
   const output = [];
   for (let i = 0; i < clean.length;) {
-    const group = [clean[i]];
-    let chars = clean[i].text.length;
-    while (group.length < 4 && i + group.length < clean.length) {
-      const next = clean[i + group.length];
-      if (next.start - group.at(-1).end > 0.9 || chars + 1 + next.text.length > 26) break;
+    const group = [clean[i++]];
+    while (!group[0].phrase && group.length < 6 && i < clean.length) {
+      const last = group.at(-1);
+      const next = clean[i];
+      if (next.phrase || /[.!?।,;:]$/.test(last.text) || next.start - last.end > 0.35 ||
+          next.end - group[0].start > 2.6 || group.map(w => w.text).join(' ').length + next.text.length + 1 > 34) break;
       group.push(next);
-      chars += next.text.length + 1;
+      i++;
     }
-    const line = group.map(w => w.text).join(' ');
-    for (let j = 0; j < group.length; j++) {
-      const word = group[j];
-      const nextStart = group[j + 1]?.start;
-      const end = Math.max(word.start + 0.08, Math.min(word.end + 0.18, nextStart ?? word.end + 0.18, clipEnd));
-      const shiftedStart = Math.max(0, word.start - leadSeconds - clipStart);
-      const shiftedEnd = Math.max(shiftedStart + 0.08, end - leadSeconds - clipStart);
-      output.push({ start: shiftedStart, end: shiftedEnd, text: spokenOnly ? group.slice(0, j + 1).map(w => w.text).join(' ') : line, activeIndex: j, ...(spokenOnly ? {layoutText: line} : {}) });
-    }
-    i += group.length;
-  }
-  // Hard guarantee: no cue may extend past the next cue's start. The last
-  // word of a group previously kept its raw word end + 0.18s, which could
-  // overlap the next group and draw two caption lines at once.
-  for (let i = 0; i + 1 < output.length; i++) {
-    const cap = output[i + 1].start;
-    if (output[i].end > cap) output[i].end = cap;
+    const layoutText = group.map(w => w.text).join(' ');
+    group.forEach((word, j) => output.push({
+      start: word.start - clipStart,
+      end: word.end - clipStart,
+      text: group.slice(0, j + 1).map(w => w.text).join(' '),
+      activeIndex: word.phrase ? -1 : j,
+      layoutText,
+    }));
   }
   return output;
 }
@@ -2360,7 +2280,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
 
     const cuesInSegment = videoInfo.rawCues.filter(c => (c.start < eTime && c.end > sTime));
 
-    const timedCaptions = await makeKaraokeCues(cuesInSegment, sTime, eTime, captionLang, framingStyle === 'podcast' ? { spokenOnly: true, leadSeconds: 0 } : {});
+    const timedCaptions = await makeKaraokeCues(cuesInSegment, sTime, eTime, captionLang);
 
     if (!timedCaptions.length) continue;
 
@@ -2433,9 +2353,6 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
       (async () => {
         try {
           const thumbBase = `thumb-${videoInfo.id}-${index + 1}${posterSuffix}`;
-          const thumbName = `${thumbBase}.jpg`;
-          const thumbPath = path.join(EXPORTS_DIR, thumbName);
-          const hookTitle = (moments[index].title || primaryLine || 'CLIP').slice(0, 42);
           if (framing?.podcastHalf) {
             const previewName = thumbBase + '.mp4';
             const previewPath = path.join(EXPORTS_DIR, previewName);
@@ -2454,11 +2371,8 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
               return;
             } finally { fs.rmSync(subtitlePath, { force: true }); }
           }
-          if (await makeClipThumbnail(videoInfo.localPath, framing, sTime + clipDur * 0.4, hookTitle, thumbPath)) {
-            clip.thumbnailUrl = `/exports/${thumbName}`;
-          }
-        } catch (thumbError) {
-          console.warn('Thumbnail failed for one clip:', thumbError.message);
+        } catch (previewError) {
+          console.warn('Podcast preview failed:', previewError.message);
         }
       })(),
     ]);
@@ -3383,7 +3297,7 @@ function appendWatermarkToAss(assText, durationSec) {
       try {
         const payload = JSON.parse(body || '{}');
         const inputUrl = (payload.url || '').trim();
-        const captionLang = payload.captionLang === 'english' ? 'english' : 'hinglish';
+        const captionLang = ['english', 'hi'].includes(payload.captionLang) ? payload.captionLang : 'hinglish';
         const captionStyle = payload.captionStyle || 'hormozi';
         const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
 
@@ -3483,7 +3397,8 @@ function appendWatermarkToAss(assText, durationSec) {
   // Query params carry captionLang and captionStyle. The file is transcribed
   // locally with Whisper, then flows through the same clip pipeline as a VOD.
   if (url.pathname === '/api/process-upload' && req.method === 'POST') {
-    const captionLang = url.searchParams.get('captionLang') === 'english' ? 'english' : 'hinglish';
+    const requestedLang = url.searchParams.get('captionLang');
+    const captionLang = ['english', 'hi'].includes(requestedLang) ? requestedLang : 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
     const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
