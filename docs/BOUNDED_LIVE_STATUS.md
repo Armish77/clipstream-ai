@@ -191,3 +191,16 @@ points the systemd unit at the node that exists on the guest
 deploy-live.mjs validates the ledger's seconds/bytes fields at
 provision time, mirroring createLiveBudget, instead of letting a
 malformed seed fail every session start on the worker.
+
+## Controlled cloud HLS result
+
+On the refreshed staging allowance, the first bounded FFmpeg setup timed out.
+The second succeeded. A local HLS replay inside the isolated Freestyle VM
+recorded and rolled over a one-minute buffer, deleting seg-00000.ts while six
+segments remained. No highlight was emitted during the fixture. The render
+worker received no usable ASR output, but returned a captionless clip. The
+bounded path now rejects missing caption cues before encoding or credit
+commit. Captioned cloud export and full decode therefore remain unverified.
+Across the two attempts, eth0 counters totalled 198,635,615 bytes. The final
+VM reported 9.64 GB free disk. No reliable provider CPU/awake readings or peak
+RSS were captured. Both staging instances were deleted; production untouched.

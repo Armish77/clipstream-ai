@@ -510,6 +510,9 @@ export function createLiveManager(deps) {
         signal?.throwIfAborted();
         let cues = [];
         try { cues = await makeKaraokeCues(asr?.segments || [], 0, durationSec, s.captionLang || 'hinglish', { spokenOnly: true, leadSeconds: 0 }); } catch (err) { console.warn('[Live Cues Error]:', err.message); }
+        if (bounds && !cues.length) {
+          throw new Error('Live captions unavailable. No captionless export was created.');
+        }
         if (sponsor) {
           const line = `Clip requested by ${sponsor}`.slice(0, 64);
           const words = line.split(' ');
@@ -553,7 +556,8 @@ export function createLiveManager(deps) {
       }
     } catch (err) {
       clip.status = signal?.aborted ? 'cancelled' : 'failed';
-      clip.error = bounds ? 'Live render failed.' : err.message;
+      clip.error = bounds && !err.message.startsWith('Live captions unavailable.')
+        ? 'Live render failed.' : err.message;
       try { fs.rmSync(outputPath, { force: true }); } catch {}
       broadcast('live_error', { sessionId: s.id, clipId, error: clip.error });
     } finally {
