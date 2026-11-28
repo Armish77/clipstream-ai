@@ -1974,7 +1974,7 @@ async function updatePodcastGameplay(method, file) {
   gameplayStatus.textContent = method === 'POST' ? 'Uploading and checking gameplay…' : 'Checking gameplay source…';
   try {
     const response = await fetch('/api/podcast/gameplay', { method, body: file, cache: 'no-store' });
-    const data = await response.json();
+    const data = await safeReadJson(response);
     if (!response.ok || data.error) throw new Error(data.error || 'Could not read the gameplay source.');
     const link = document.getElementById('podcast-gameplay-link');
     link.classList.toggle('hidden', !data.custom);
@@ -1986,7 +1986,7 @@ async function updatePodcastGameplay(method, file) {
       podcastGrid.querySelectorAll('.podcast-preview').forEach(el => el.replaceChildren());
       podcastGrid.querySelectorAll('.podcast-download').forEach(el => el.remove());
       podcastGrid.querySelectorAll('.podcast-export-status').forEach(el => { el.textContent = ''; });
-      podcastStatus.textContent = 'Gameplay changed. Export a clip to see the updated layout.';
+      podcastStatus.textContent = 'Gameplay changed. Preview a clip to see the updated layout.';
     }
     podcastGameplayURL = data.url;
   } catch (error) {
@@ -2047,23 +2047,25 @@ function renderPodcastCard(clip) {
     <div><h3 class="font-bold text-white">${escapeHtml(clip.title)}</h3>
     <p class="mt-1 text-xs text-zinc-400">${fmtClock(clip.startTime)} – ${fmtClock(clip.endTime)}</p></div>
     <p class="text-sm text-zinc-300">${escapeHtml(clip.captionText)}</p>
-    <button type="button" class="mt-auto bg-brand hover:bg-brand-press rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Export 1080 × 1920</button>
+    <button type="button" class="podcast-preview-button rounded-lg border border-white/15 px-4 py-2 text-sm font-bold disabled:opacity-50">Render preview</button>
+    <button type="button" class="podcast-export-button mt-auto bg-brand hover:bg-brand-press rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Export 1080 × 1920</button>
     <p role="status" class="podcast-export-status text-xs text-zinc-400 empty:hidden"></p>`;
-  card.querySelector('button').addEventListener('click', () => exportPodcastClip(clip, card));
+  card.querySelector('.podcast-preview-button').addEventListener('click', () => exportPodcastClip(clip, card, true));
+  card.querySelector('.podcast-export-button').addEventListener('click', () => exportPodcastClip(clip, card));
   podcastGrid.append(card);
 }
 
-async function exportPodcastClip(clip, card) {
+async function exportPodcastClip(clip, card, previewOnly = false) {
   if (podcastBusy) return;
   setPodcastBusy(true);
   const status = card.querySelector('.podcast-export-status');
-  status.textContent = 'Rendering speaker, gameplay and captions…';
+  status.textContent = previewOnly ? 'Rendering preview…' : 'Rendering speaker, gameplay and captions…';
   try {
     const data = await requestClipExport({
       startTime: clip.startTime, duration: clip.duration, videoUrl: clip.videoUrl,
       timedCaptions: clip.timedCaptions, captionStyle: clip.captionStyle || 'podcast',
       hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast'
-    });
+    }, undefined, previewOnly ? '/api/podcast/preview' : undefined);
     const preview = document.createElement('video');
     preview.className = 'max-h-80 max-w-full mx-auto rounded-lg';
     preview.src = data.downloadUrl;
@@ -2071,6 +2073,10 @@ async function exportPodcastClip(clip, card) {
     preview.playsInline = true;
     preview.preload = 'metadata';
     card.querySelector('.podcast-preview').replaceChildren(preview);
+    if (previewOnly) {
+      status.textContent = 'Preview ready.';
+      return;
+    }
     const link = card.querySelector('.podcast-download') || document.createElement('a');
     link.className = 'podcast-download text-sm font-semibold text-emerald-300 underline';
     link.href = data.downloadUrl;
@@ -2612,8 +2618,8 @@ function closeReactionRecorder() {
   document.getElementById('reaction-modal').classList.add('hidden');
 }
 
-async function requestClipExport(settings, onProgress) {
-  const response = await fetch('/api/export-high-res', {
+async function requestClipExport(settings, onProgress, endpoint = '/api/export-high-res') {
+  const response = await fetch(endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings)
   });

@@ -706,7 +706,7 @@ export class YtdlpProvider {
     return args;
   }
 
-  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl }) {
+  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl, timeoutMs, signal }) {
     const outputTemplate = path.join(jobDir, 'source.%(ext)s');
     const args = this.buildArgs({
       sourceUrl,
@@ -723,7 +723,8 @@ export class YtdlpProvider {
 
     try {
       const res = await this.execFileFn(this.ytdlpPath, args, {
-        timeout: this.timeoutMs,
+        timeout: Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, this.timeoutMs) : this.timeoutMs,
+        signal,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
       });
@@ -836,23 +837,25 @@ export class RemoteAcquisitionProvider {
           'Content-Type': 'application/json',
           ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         },
-        body: JSON.stringify({ url: sourceUrl, maxBytes: cap }),
+        // Leave room inside the existing deadline for wake, probe and response.
+        body: JSON.stringify({ url: sourceUrl, maxBytes: cap, timeoutMs: this.timeoutMs - Math.min(30_000, Math.floor(this.timeoutMs / 4)) }),
         signal: controller.signal,
       });
     } catch (err) {
       clearTimeout(timer);
-      const aborted = err?.name === 'AbortError';
+      const aborted = controller.signal.aborted;
       throw new AcquisitionError(
         aborted ? ERROR_CODES.TIMEOUT : ERROR_CODES.PROXY_ERROR,
-        `Remote acquisition request failed: ${err.message}`,
-        { retryable: true, cause: err, diagnostics: { provider: this.name } },
+        aborted ? 'Remote worker timed out before returning media.' : `Remote acquisition request failed: ${err.message}`,
+        { retryable: true, cause: err, diagnostics: { provider: this.name, phase: 'awaiting-headers', elapsedMs: Date.now() - startedAt } },
       );
     }
 
     if (!response.ok) {
-      clearTimeout(timer);
-      const detail = await response.text().catch(() => '');
-      const classified = ErrorClassifier.classify(detail, { statusCode: response.status });
+      const detail = await response.text().catch(() => '').finally(() => clearTimeout(timer));
+      const classified = response.status === 504
+        ? { code: ERROR_CODES.TIMEOUT, retryable: true }
+        : ErrorClassifier.classify(detail, { statusCode: response.status });
       throw new AcquisitionError(classified.code, `Remote acquisition failed (${response.status}): ${detail.slice(0, 400)}`, {
         retryable: classified.retryable,
         diagnostics: { provider: this.name, statusCode: response.status },
@@ -880,9 +883,12 @@ export class RemoteAcquisitionProvider {
       stream.destroy();
       await fs.rm(target, { force: true }).catch(() => {});
       if (err instanceof AcquisitionError) throw err;
-      throw new AcquisitionError(ERROR_CODES.PROXY_ERROR, `Remote transfer aborted: ${err.message}`, {
+      const timedOut = controller.signal.aborted;
+      throw new AcquisitionError(timedOut ? ERROR_CODES.TIMEOUT : ERROR_CODES.PROXY_ERROR, timedOut
+        ? 'Remote media transfer timed out.' : `Remote transfer aborted: ${err.message}`, {
         retryable: true,
         cause: err,
+        diagnostics: { provider: this.name, phase: 'transfer', bytes: written, elapsedMs: Date.now() - startedAt },
       });
     } finally {
       clearTimeout(timer);

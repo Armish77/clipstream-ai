@@ -2325,23 +2325,18 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
       chatSpike: moments[i].chatSpike || null,
       heatScore: heatAt(sTime, eTime)
     });
-    enrichJobs.push({ clip: clips.at(-1), index: i, sTime, clipDur, cuesInSegment, primaryLine });
+    enrichJobs.push({ clip: clips.at(-1), sTime, clipDur, cuesInSegment });
   }
 
-  // Enrichment is the slow part of processing — framing analysis (Python),
-  // a loudness run and a thumbnail render (ffmpeg) per clip — and every clip
-  // is independent. Run two clips at a time; inside a clip, the loudness
-  // score and the thumbnail run side by side once framing is known. Framing
-  // still runs once per clip during processing (v3) and is cached so the
-  // export reuses the identical crop.
-  // A later run of the same episode can use different gameplay. Keep its
-  // posters distinct from the originals and from cached VOD posters.
-  const posterSuffix = framingStyle === 'podcast' ? `-podcast-${randomBytes(6).toString('hex')}` : '';
+  // Podcast framing and preview rendering start on request. VOD still
+  // analyses framing during processing and shares it with export.
   await mapLimit(enrichJobs, (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 2 : 4, async (job) => {
-    const { clip, index, sTime, clipDur, cuesInSegment, primaryLine } = job;
-    let framing = null;
-    try {
-      framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, framingStyle === 'face' ? 'shot' : framingStyle);
+    const { clip, sTime, clipDur, cuesInSegment } = job;
+    if (framingStyle === 'podcast') {
+      clip.framingStyle = 'podcast';
+      clip.previewMode = 'podcast 50/50';
+    } else try {
+      const framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, framingStyle === 'face' ? 'shot' : framingStyle);
       framingCache.set(`${videoInfo.localPath}|${sTime}|${clipDur}|${framingStyle}`, framing);
       clip.framingStyle = framingStyle;
       clip.previewMode = framing.mode;
@@ -2350,46 +2345,18 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
     } catch (frameError) {
       console.warn('Framing analysis failed for one clip; preview uses centre crop:', frameError.message);
     }
-    await Promise.all([
-      (async () => {
-        // Viral score (v4, ScaleReach-style): from the clip's real hook
-        // wording, pacing and peak loudness.
-        try {
-          const maxDb = await measureWindowVolume(videoInfo.localPath, sTime, clipDur);
-          const segText = cuesInSegment.map(c => c.text).join(' ');
-          const wordCount = (segText.match(/[\p{L}\p{N}']+/gu) || []).length;
-          const vs = computeViralScore(segText, wordCount, clipDur, maxDb);
-          clip.viralScore = vs.overall;
-          clip.scoreBreakdown = { hook: vs.hook, pacing: vs.pacing, engagement: vs.engagement };
-        } catch (scoreError) {
-          console.warn('Viral score failed for one clip:', scoreError.message);
-        }
-      })(),
-      (async () => {
-        try {
-          const thumbBase = `thumb-${videoInfo.id}-${index + 1}${posterSuffix}`;
-          if (framing?.podcastHalf) {
-            const previewName = thumbBase + '.mp4';
-            const previewPath = path.join(EXPORTS_DIR, previewName);
-            const subtitlePath = previewPath + '.ass';
-            const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
-            try {
-              fs.writeFileSync(subtitlePath, buildKaraokeAss(clip.timedCaptions, false, clip.captionStyle || 'podcast', clip.title, hexToAssColor(loadBrand().color), 'podcast-heading'));
-              const stack = podcastStack({ ...framing, fps: 24 }, 360, 320);
-              const ass = assFilterArg(subtitlePath);
-              await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(sTime), '-t', String(clipDur), '-i', videoInfo.localPath,
-                '-stream_loop', '-1', '-t', String(clipDur), '-i', filler, '-filter_complex', `${stack},${ass}[preview]`, '-map', '[preview]', '-map', '0:a?',
-                '-t', String(clipDur), '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-movflags', '+faststart', previewPath],
-                { timeout: 180000, windowsHide: true }, err => err ? reject(err) : resolve()));
-              clip.previewUrl = '/exports/' + previewName;
-              return;
-            } finally { fs.rmSync(subtitlePath, { force: true }); }
-          }
-        } catch (previewError) {
-          console.warn('Podcast preview failed:', previewError.message);
-        }
-      })(),
-    ]);
+    // Viral score (v4, ScaleReach-style): from the clip's real hook
+    // wording, pacing and peak loudness.
+    try {
+      const maxDb = await measureWindowVolume(videoInfo.localPath, sTime, clipDur);
+      const segText = cuesInSegment.map(c => c.text).join(' ');
+      const wordCount = (segText.match(/[\p{L}\p{N}']+/gu) || []).length;
+      const vs = computeViralScore(segText, wordCount, clipDur, maxDb);
+      clip.viralScore = vs.overall;
+      clip.scoreBreakdown = { hook: vs.hook, pacing: vs.pacing, engagement: vs.engagement };
+    } catch (scoreError) {
+      console.warn('Viral score failed for one clip:', scoreError.message);
+    }
   });
 
   return clips;
@@ -3600,7 +3567,8 @@ function appendWatermarkToAss(assText, durationSec) {
     res.setHeader('Cache-Control', 'no-store');
     return sendJson(res, 200, job.state);
   }
-  if (url.pathname === '/api/export-high-res' && req.method === 'POST') {
+  if (['/api/export-high-res', '/api/podcast/preview'].includes(url.pathname) && req.method === 'POST') {
+    const previewOnly = url.pathname === '/api/podcast/preview';
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
@@ -3635,7 +3603,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const effectiveWalletId = sessUser2?.walletId || p.walletId;
         const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
         const adUnlocked = Boolean(p.removeWatermark && verifyAdToken(p.adToken));
-        if (p.removeWatermark && !isPaidUser && !adUnlocked) {
+        if (!previewOnly && p.removeWatermark && !isPaidUser && !adUnlocked) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the ViraCut watermark.', code: 'WATERMARK_AD_REQUIRED' }));
           return;
@@ -3644,8 +3612,8 @@ function appendWatermarkToAss(assText, durationSec) {
         if (hdExportActive) {
           return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
         }
-        hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(effectiveWalletId, 'VOD clip export');
-        if (!hold) {
+        if (!previewOnly) hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(effectiveWalletId, 'VOD clip export');
+        if (!previewOnly && !hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));
           return;
@@ -3660,7 +3628,7 @@ function appendWatermarkToAss(assText, durationSec) {
         sendJson(res, 202, { jobId, jobToken, status: 'running' });
 
         const exportId = Date.now() + '-' + randomBytes(4).toString('hex');
-        const filename = `viral-clip-${exportId}.mp4`;
+        const filename = `${previewOnly ? "podcast-preview" : "viral-clip"}-${exportId}.mp4`;
         const outputPath = path.join(EXPORTS_DIR, filename);
         const assPath = path.join(EXPORTS_DIR, `sub-${exportId}.ass`);
 
@@ -3669,18 +3637,35 @@ function appendWatermarkToAss(assText, durationSec) {
         const escapedAssPath = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
         // Reuse the framing analysed during processing when available, so
         // the export crop is exactly the crop the preview showed.
-        const template = ['gameplay', 'podcast'].includes(p.template) ? p.template : 'full';
+        const template = previewOnly ? 'podcast' : (['gameplay', 'podcast'].includes(p.template) ? p.template : 'full');
         const framingStyle = template === 'podcast' ? 'podcast'
           : ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(p.framingStyle) ? p.framingStyle : 'face';
         let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`);
         if (!framing) {
           try {
             framing = await buildVerticalFilter(inputVideo, startTime, duration, framingStyle === 'face' ? 'shot' : framingStyle);
+            if (template === 'podcast') framingCache.set(`${inputVideo}|${startTime}|${duration}|${framingStyle}`, framing);
           } catch (frameError) {
             console.warn('Face analysis unavailable; using a centered crop:', frameError.message);
             framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false };
           }
         }
+        if (previewOnly) {
+          const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
+          fs.writeFileSync(assPath, buildKaraokeAss(timedCaptions, false, p.captionStyle || 'podcast', p.hookTitle || '', hexToAssColor(loadBrand().color), 'podcast-heading'));
+          const stack = podcastStack({ ...framing, fps: 24 }, 360, 320);
+          await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo,
+            '-stream_loop', '-1', '-t', String(duration), '-i', filler, '-filter_complex_threads', '1',
+            '-filter_complex', `${stack},${assFilterArg(assPath)}[preview]`, '-map', '[preview]', '-map', '0:a?',
+            '-t', String(duration), '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-movflags', '+faststart', outputPath],
+            { timeout: 180000, windowsHide: true }, error => error ? reject(error) : resolve()));
+          if (!fs.statSync(outputPath).size) throw new Error('Podcast preview is empty.');
+          completed = true;
+          job.state = { status: 'done', progress: 100, downloadUrl: `/exports/${filename}` };
+          setTimeout(() => fs.promises.rm(outputPath, { force: true }).catch(() => {}), 30 * 60 * 1000).unref();
+          return;
+        }
+
         // Brand kit, templates and tightening (ScaleReach parity): the brand
         // colour drives the hook box, the logo overlays every export, the
         // gameplay template stacks a filler loop under the speaker panel,
@@ -3849,8 +3834,8 @@ function appendWatermarkToAss(assText, durationSec) {
           job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode };
         }
       } catch (cause) {
-        if (job) console.error('HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
-        const error = 'Could not render this HD clip. No export credit was charged.';
+        if (job) console.error(previewOnly ? 'Podcast preview failed:' : 'HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
+        const error = previewOnly ? 'Could not render the podcast preview.' : 'Could not render this HD clip. No export credit was charged.';
         if (job) job.state = { status: 'error', error };
         else sendJson(res, 400, { error: 'Invalid export request.' });
       } finally {

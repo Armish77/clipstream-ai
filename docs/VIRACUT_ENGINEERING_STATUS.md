@@ -375,3 +375,44 @@ and remote-acquisition tests. The sandbox denied loopback connections on the
 initial run. The focused cases passed with loopback enabled. The initial
 local rollover attempt was blocked by the same environment and was not
 rerun because rollover already passed on cloud staging.
+
+## Production smoke for 7f82700
+
+Fast-forwarded main from 43e62fa to 7f82700 and verified the exact
+successful Render deployment. Set VIRACUT_LIVE_MODE=off in Render first.
+GET /healthz returned 200 and /api/live/capabilities returned off with
+canStart false. The startup log showed the existing remote acquisition
+provider registered. No credentials or Freestyle VM configuration changed.
+
+The permitted NASA archive source produced two VOD clips with real timed
+captions (77 cues on the tested clip) and two captioned podcast clips.
+Render FFmpeg rejected the podcast preview's scale reset_sar option. The
+same filter and FFmpeg configuration are present at the rollback SHA.
+One async HD export accepted the job and reported increasing progress.
+After a transient empty HTTP 400 interrupted polling, the same export
+finalized and downloaded at 9,302,271 bytes. FFprobe reported 27.37 seconds,
+1080x1920 H.264 and AAC. Full FFmpeg decoding passed, and sampled frames
+showed burned word-highlight captions. No rollback was triggered.
+
+## Acquisition timeout and deferred podcast previews
+
+The existing Freestyle edge returned healthy in 6.48s on the first probe
+and 1.17s warmed. The authorized 51,040,074-byte NASA MP4 took 9.53s to
+response headers and 1.03s to transfer. The reported client error occurs
+before headers. Historical worker logs record a yt-dlp command timeout,
+but the failing source was not supplied and the old logs cannot separate
+its download from muxing. The sample was a direct MP4 and did not reproduce
+the reported timeout.
+
+The app now sends an inner worker deadline with headroom inside its existing
+timeout. The worker logs validation, download/mux, probe and transfer stages,
+returns HTTP 504 on worker timeout and stops work on client disconnect.
+New file renders start only when a podcast preview is requested. Preview
+jobs use the existing private polling and render slot, with no credit debit.
+Gameplay uses the frontend's safe response reader. No production code or
+Freestyle settings were changed this turn.
+
+Checked with node --check, git diff --check, five remote acquisition
+regressions, and an isolated real FFmpeg preview test. It received HTTP
+202 without a wallet, denied polling without the token, and generated
+a 360x640 square-pixel MP4 using a fixture cue. HD encoding was unchanged.

@@ -72,6 +72,21 @@ describe('Remote acquisition provider (split-host architecture)', () => {
     assert.equal(result.diagnostics.viaRemote, true);
     assert.equal(service.seen.auth, 'Bearer test-token');
     assert.match(JSON.parse(service.seen.body).url, /youtube\.com\/watch/);
+    assert.equal(JSON.parse(service.seen.body).timeoutMs, 270_000);
+  });
+
+  it('reports a worker 504 as a timeout without retrying', async () => {
+    let calls = 0;
+    const provider = new RemoteAcquisitionProvider({
+      baseUrl: 'https://worker.example',
+      fetchImpl: async () => {
+        calls++;
+        return Response.json({ error: 'Worker download or mux exceeded its time budget.' }, { status: 504 });
+      },
+    });
+    await assert.rejects(provider.acquire({ jobId: 'deadline', jobDir, sourceUrl: 'https://example.com/video.mp4' }),
+      error => error.code === 'TIMEOUT');
+    assert.equal(calls, 1);
   });
 
   it('aborts the transfer and deletes the partial file when the byte cap is exceeded', async () => {

@@ -28,6 +28,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 
 import {
   ERROR_CODES,
@@ -107,6 +108,10 @@ const server = http.createServer(async (req, res) => {
     req.on('end', async () => {
       const jobId = `acq_${randomUUID()}`;
       const jobDir = path.join(baseDir, jobId);
+      const startedAt = Date.now();
+      const work = new AbortController();
+      res.once('close', () => { if (!res.writableFinished) work.abort(); });
+      let phase = 'source validation';
       try {
         const payload = JSON.parse(body || '{}');
         const sourceUrl = String(payload.url || '').trim();
@@ -114,7 +119,9 @@ const server = http.createServer(async (req, res) => {
         await validator.validate(sourceUrl); // SSRF / DNS-rebinding gate
         await fs.mkdir(jobDir, { recursive: true });
 
-        const result = await provider.acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes: cap });
+        phase = 'download/mux';
+        const result = await provider.acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes: cap, timeoutMs: payload.timeoutMs, signal: work.signal });
+        phase = 'media probe';
         const media = await mediaValidator.validate(result.filePath);
         if (media.sizeBytes > cap) {
           await fs.rm(jobDir, { recursive: true, force: true });
@@ -122,6 +129,8 @@ const server = http.createServer(async (req, res) => {
         }
 
         const stat = await fs.stat(result.filePath);
+        const readyAt = Date.now();
+        phase = 'transfer';
         res.writeHead(200, {
           'Content-Type': 'video/mp4',
           'Content-Length': stat.size,
@@ -131,18 +140,21 @@ const server = http.createServer(async (req, res) => {
           'x-source-duration': String(media.durationSec),
         });
         const stream = (await import('node:fs')).createReadStream(result.filePath);
-        stream.pipe(res);
-        stream.on('close', () => { fs.rm(jobDir, { recursive: true, force: true }).catch(() => {}); });
-        console.log(`[acq-service] ${jobId} ${media.width}x${media.height} ${media.durationSec.toFixed(1)}s ${(stat.size / 1048576).toFixed(1)}MB ${result.diagnostics?.formatId || ''}`);
+        await pipeline(stream, res);
+        console.log(`[acq-service] ${jobId} bytes=${stat.size} downloadMuxMs=${result.diagnostics.elapsedMs} readyMs=${readyAt - startedAt} transferMs=${Date.now() - readyAt}`);
       } catch (err) {
-        await fs.rm(jobDir, { recursive: true, force: true }).catch(() => {});
         const code = err?.code && Object.values(ERROR_CODES).includes(err.code) ? err.code : ERROR_CODES.UNSUPPORTED;
         const status = code === ERROR_CODES.SSRF_BLOCKED || code === ERROR_CODES.INVALID_URL ? 400
           : code === ERROR_CODES.BOTWALL ? 429
             : code === ERROR_CODES.QUOTA_EXHAUSTED ? 413
-              : 502;
-        console.warn(`[acq-service] ${jobId} failed (${code}): ${String(err.message).slice(0, 200)}`);
-        json(res, status, { error: String(err.message || 'acquisition failed').slice(0, 500), code });
+              : code === ERROR_CODES.TIMEOUT ? 504 : 502;
+        console.warn(`[acq-service] ${jobId} phase=${phase} elapsedMs=${Date.now() - startedAt} code=${code}`);
+        if (!res.destroyed && !res.headersSent) {
+          const error = code === ERROR_CODES.TIMEOUT ? 'Worker download or mux exceeded its time budget.' : String(err.message || 'acquisition failed').slice(0, 500);
+          json(res, status, { error, code });
+        }
+      } finally {
+        await fs.rm(jobDir, { recursive: true, force: true }).catch(() => {});
       }
     });
     return;
