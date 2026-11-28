@@ -22,3 +22,40 @@ transport, network-level egress restrictions, provider quota reconciliation,
 global render queue, cancellation cleanup and dashboard remain unimplemented.
 Validate with a permitted controlled stream and measure process tree RAM,
 network and filesystem usage before enabling. No production changes made.
+
+## Transport and staging configuration
+
+The authenticated worker/control-plane adapter exists and is disabled unless
+VIRACUT_LIVE_MODE is set. Worker mode requires VIRACUT_LIVE_TOKEN (32+ chars),
+VIRACUT_LIVE_NETWORK_ISOLATED=1, VIRACUT_LIVE_NETWORK_INTERFACE, a reconciled
+data/live-usage.json, VIRACUT_LIVE_BILLING_PERIOD, VIRACUT_LIVE_BUDGET_SECONDS
+and VIRACUT_LIVE_BUDGET_BYTES. Set VIRACUT_LIVE_MODE=control and
+VIRACUT_LIVE_WORKER_URL to the fixed HTTPS worker origin on the staging control
+plane with the same token. Keep token values in secret configuration. Worker
+mode blocks normal app/static routes. The existing dashboard uses its polling
+and clip routes, and remote downloads require account ownership.
+
+The isolation flag is an explicit operator assertion, not a firewall. Before
+setting it, enforce and test Linux outbound rules for loopback, private,
+link-local, metadata and IPv6 ranges, including redirects and DNS resolution
+changes. Worker admission rejects missing or invalid provider-period ledger
+state. A staging operator must reconcile actual provider usage and outstanding
+VOD reservations before seeding or rotating it. Linux interface counters cap
+observed session bytes. The ledger debits estimated session time and transfer,
+and charges downloads by file byte length before serving them. Automatic
+provider API reconciliation is still absent.
+
+Use a separate test instance with process-group termination on service stop.
+Do not change the existing acquisition worker, production Render service, or
+DNS. Roll back staging by clearing VIRACUT_LIVE_MODE and stopping the staging
+worker; main remains cea74b3.
+
+Local evidence: authenticated controlled NASA replay with real offline Whisper,
+three stream-copy segments (3,006,308 bytes), 2,790,861 HTTP source bytes and a
+19,040,924-byte, 20-second H.264 1080x1920 clip downloaded and fully decoded.
+Start-to-ready was 9.78 seconds on Windows. Source resolution and framing were
+fixture-injected; no cloud resource result, rollover, or automatic highlight
+result is claimed. Render forwarding and fail-safe credits passed mocked
+loopback tests. Remote live renders currently return synchronously; durable
+async live jobs, range playback and mid-render cancellation need validation
+or implementation before a public rollout.

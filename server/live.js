@@ -170,7 +170,7 @@ export function validateStreamUrl(inputUrl) {
   catch { throw new Error('That is not a valid URL. Use a public HTTPS link from YouTube, Twitch, or Kick.'); }
   const host = parsed.hostname.toLowerCase();
   const allowed = ['youtube.com', 'youtu.be', 'twitch.tv', 'kick.com'];
-  if (parsed.protocol !== 'https:' || !allowed.some(d => host === d || host.endsWith(`.${d}`))) {
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !allowed.some(d => host === d || host.endsWith(`.${d}`))) {
     throw new Error('Use a public HTTPS link from YouTube, Twitch, or Kick.');
   }
   return parsed.toString();
@@ -354,7 +354,7 @@ export function createLiveManager(deps) {
   if (bounds && (!Number.isSafeInteger(bounds.seconds) || bounds.seconds < 1 ||
       !Number.isSafeInteger(bounds.kbps) || bounds.kbps < 1 ||
       !Number.isSafeInteger(bounds.diskBytes) || bounds.diskBytes < 1 ||
-      typeof bounds.reserve !== 'function')) throw new Error('Invalid bounded live configuration.');
+      typeof bounds.reserve !== 'function' || typeof bounds.networkBytes !== 'function' || typeof bounds.validateMediaUrl !== 'function')) throw new Error('Invalid bounded live configuration.');
 
   function publicSession(s) {
     const levels = s.levelsDb || [];
@@ -400,7 +400,7 @@ export function createLiveManager(deps) {
       const list = [...sessions.values()].map(s => {
         const pub = publicSession(s);
         delete pub.loudnessHistory;
-        return { ...pub, loudnessHistory: (s.loudnessHistory || []).slice(-40),
+        return { ...pub, owner: s.owner || null, loudnessHistory: (s.loudnessHistory || []).slice(-40),
                  segDurations: s.segDurations || {}, recoveryAttempted: !!s.recoveryAttempted };
       });
       fs.writeFileSync(sessionsFile, JSON.stringify(list, null, 2));
@@ -430,6 +430,22 @@ export function createLiveManager(deps) {
   // server never waits on yt-dlp before it can serve the UI.
   setTimeout(() => {
     for (const s of sessions.values()) {
+      if (bounds && s.status === 'interrupted') {
+        s.status = 'error';
+        s.error = 'Worker restarted. Start a new live session.';
+        for (const clip of s.clips || []) {
+          if (clip.status !== 'processing') continue;
+          clip.status = 'failed';
+          clip.error = 'Worker restarted during rendering.';
+          if (/^liveclip-[a-z0-9-]+$/i.test(clip.id)) {
+            try { fs.rmSync(path.join(exportsDir, clip.id + '.mp4'), { force: true }); } catch {}
+          }
+        }
+        if (/^[a-z0-9-]+$/i.test(s.id)) {
+          try { fs.rmSync(segmentDir(s), { recursive: true, force: true }); } catch {}
+        }
+        persist();
+      }
       if (!bounds && s.status === 'interrupted' && !s.recoveryAttempted) {
         recoverSession(s).catch(err => console.warn('Live recovery failed:', err.message));
       }
@@ -466,6 +482,8 @@ export function createLiveManager(deps) {
     s.clips.unshift(clip); persist(); broadcast('clip_status', { sessionId: s.id, clip });
 
     const workDir = path.join(segmentDir(s), `work-${clipId}`);
+    const filename = `${clipId}.mp4`;
+    const outputPath = path.join(exportsDir, filename);
     try {
       const segments = listSegments(s);
       if (!segments.length) throw new Error('The rolling buffer is empty — wait for the first segment to finish recording.');
@@ -500,8 +518,6 @@ export function createLiveManager(deps) {
         const requestedFrameLayout = s.frameLayout || 'split';
         try { framing = await buildVerticalFilter(trimmed, 0, durationSec, requestedFrameLayout); }
         catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false }; }
-        const filename = `${clipId}.mp4`;
-        const outputPath = path.join(exportsDir, filename);
         const args = ['-y', '-i', trimmed];
         if (cues.length > 0) {
           const assPath = path.join(workDir, 'captions.ass');
@@ -532,8 +548,9 @@ export function createLiveManager(deps) {
       }
     } catch (err) {
       clip.status = 'failed';
-      clip.error = err.message;
-      broadcast('live_error', { sessionId: s.id, clipId, error: err.message });
+      clip.error = bounds ? 'Live render failed.' : err.message;
+      try { fs.rmSync(outputPath, { force: true }); } catch {}
+      broadcast('live_error', { sessionId: s.id, clipId, error: clip.error });
     } finally {
       try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* best effort */ }
       persist();
@@ -548,7 +565,12 @@ export function createLiveManager(deps) {
     // Serialize exports per session so live transcription/exports don't pile up.
     const reserved = listSegments(s).filter(seg => segEndAt(s, seg.index) > opts.startSec && segStartAt(s, seg.index) < opts.startSec + opts.durationSec);
     for (const { name } of reserved) s.inUse.set(name, (s.inUse.get(name) || 0) + 1);
-    const run = s.clipChain.then(() => exportWindowClip(s, opts)).finally(() => {
+    const run = s.clipChain.then(async () => {
+      const release = deps.tryAcquireRender?.();
+      if (deps.tryAcquireRender && !release) throw new Error('Another video is rendering. Try again shortly.');
+      try { return await exportWindowClip(s, opts); }
+      finally { release?.(); }
+    }).finally(() => {
       for (const { name } of reserved) {
         const count = s.inUse.get(name) - 1;
         if (count) s.inUse.set(name, count);
@@ -910,10 +932,21 @@ export function createLiveManager(deps) {
     const segments = listSegments(s);
     if (bounds) {
       try {
-        const bytes = segments.reduce((sum, segment) => sum + fs.statSync(segment.filePath).size, 0);
+        let bytes = 0;
+        for (const segment of segments) {
+          const size = fs.statSync(segment.filePath).size;
+          bytes += size;
+          const previous = s.segmentBytes.get(segment.index) || 0;
+          s.ingestBytes += Math.max(0, size - previous);
+          s.segmentBytes.set(segment.index, size);
+        }
+        const sessionTransferLimit = Math.ceil(bounds.kbps * 125 * bounds.seconds * 1.25);
+        const wireBytes = bounds.networkBytes() - s.networkStart;
+        if (wireBytes < 0n) { await stop(s.id, 'Network counters reset.'); return; }
+        if (wireBytes >= BigInt(sessionTransferLimit) || s.ingestBytes >= sessionTransferLimit) { await stop(s.id, 'Recorded media byte limit reached.'); return; }
         if (bytes > bounds.diskBytes) { await stop(s.id, 'Rolling buffer disk limit reached.'); return; }
       } catch {
-        await stop(s.id, 'Could not verify rolling buffer disk usage.');
+        await stop(s.id, 'Could not verify recording disk or network usage.');
         return;
       }
     }
@@ -983,7 +1016,9 @@ export function createLiveManager(deps) {
     const rawUrls = (await runYtDlp(['-g', '-f', format, '-S', bounds ? 'br' : 'res:1080,fps,br',
       '--no-playlist', '--no-warnings', url], 90000, Boolean(bounds))).split(/\r?\n/).filter(Boolean);
     if (!rawUrls.length) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
-    const urls = await Promise.all(rawUrls.map(u => wrapTwitchPlaylistUrl(u)));
+    const urls = bounds
+      ? await Promise.all(rawUrls.map(u => bounds.validateMediaUrl(u)))
+      : await Promise.all(rawUrls.map(u => wrapTwitchPlaylistUrl(u)));
     const kinds = await probeMediaInputs(urls);
     if (!kinds.hasVideo) throw new Error('yt-dlp resolved that stream without a video track, so there is nothing to clip. Try the stream link again in a moment.');
     return { urls, hasAudio: kinds.hasAudio };
@@ -1104,33 +1139,39 @@ export function createLiveManager(deps) {
     }
     starting = true;
     try {
-      validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim()));
+      const networkStart = bounds.networkBytes();
+      await bounds.validateMediaUrl(validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim())));
       bounds.reserve({
         seconds: bounds.seconds + 300,
         bytes: Math.ceil(bounds.kbps * 125 * bounds.seconds * 1.25),
       });
-      return await startRecording(opts);
+      return await startRecording(opts, networkStart);
     } finally {
       starting = false;
     }
   }
 
-  async function startRecording(opts) {
+  async function startRecording(opts, networkStart) {
     const url = validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim()));
     // Fail cleanly and early when the toolchain is missing.
     try { await execFileP('ffmpeg', ['-version'], 15000); } catch { throw new Error('ffmpeg is not available on this machine, so live recording cannot start.'); }
-    const info = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(title)s', '--print', '%(is_live)s', '--print', '%(id)s', url], 90000, Boolean(bounds));
-    const [title = 'Live stream', isLiveRaw = '', streamId = ''] = info.split(/\r?\n/);
-    if (/^false$/i.test(isLiveRaw.trim())) {
-      throw new Error('That link is not a live stream right now (yt-dlp reports is_live=false). Paste a link to a stream that is currently live.');
+    let title, isLiveRaw, streamId, media;
+    if (deps.resolveControlledFixture) {
+      ({ title, streamId, media } = await deps.resolveControlledFixture(url));
+    } else {
+      const info = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(title)s', '--print', '%(is_live)s', '--print', '%(id)s', url], 90000, Boolean(bounds));
+      [title = 'Live stream', isLiveRaw = '', streamId = ''] = info.split(/\r?\n/);
+      if (/^false$/i.test(isLiveRaw.trim())) {
+        throw new Error('That link is not a live stream right now (yt-dlp reports is_live=false). Paste a link to a stream that is currently live.');
+      }
+      try { media = await resolveMediaInputs(url); }
+      catch (err) { throw new Error(err.message.startsWith('yt-dlp') ? err.message : `Could not resolve a playable stream URL: ${err.message.slice(-400)}`); }
+
     }
-    let media;
-    try { media = await resolveMediaInputs(url); }
-    catch (err) { throw new Error(err.message.startsWith('yt-dlp') ? err.message : `Could not resolve a playable stream URL: ${err.message.slice(-400)}`); }
 
     const id = `${Date.now().toString(36)}${createHash('md5').update(url + Date.now()).digest('hex').slice(0, 6)}`;
     const s = {
-      id, url, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,
+      id, url, owner: bounds ? opts.owner : null, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,
       creatorId: opts.creatorId || null, creatorName: opts.creatorName || null, autoMode: !!opts.autoMode,
       frameLayout: String(opts.frameLayout || 'split'),
       captionLayout: String(opts.captionLayout || 'middle'),
@@ -1157,6 +1198,7 @@ export function createLiveManager(deps) {
       audioBuf: Buffer.alloc(0), audioTotalBytes: 0, audioBaseSamples: 0, audioLevelSec: 0, audioStartSec: 0,
       audioPipeSeen: false, audioDead: false, audioStepBusy: false, lagWarned: false,
       hasAudioPipe: media.hasAudio,
+      segmentBytes: new Map(), ingestBytes: 0, networkStart,
     };
     sessions.set(id, s);
     startChat(s);
@@ -1175,7 +1217,17 @@ export function createLiveManager(deps) {
       clearInterval(s.timer);
       clearTimeout(s.deadline);
       if (reason) s.error = reason;
-      try { s.proc?.kill('SIGTERM'); } catch { /* already gone */ }
+      const recorder = s.proc;
+      const recordingClosed = bounds && recorder && recorder.exitCode === null && recorder.signalCode === null
+        ? new Promise(resolve => recorder.once('close', resolve)) : Promise.resolve();
+      try { recorder?.kill('SIGTERM'); } catch { /* already gone */ }
+      if (bounds && recorder && recorder.exitCode === null) {
+        const killTimer = setTimeout(() => {
+          if (recorder.exitCode === null) try { recorder.kill('SIGKILL'); } catch {}
+        }, 3000);
+        killTimer.unref();
+        recorder.once('close', () => clearTimeout(killTimer));
+      }
       try { s.chatSocket?.destroy(); } catch { /* already gone */ }
       s.chatOn = false;
       // Flush whatever audio is still waiting so the saved transcript is
@@ -1184,6 +1236,13 @@ export function createLiveManager(deps) {
         s.analysisChain = (s.analysisChain || Promise.resolve())
           .then(() => transcribeStep(s, true))
           .catch(err => console.warn('Final transcription flush failed:', err.message));
+      }
+      if (bounds) {
+        void Promise.allSettled([recordingClosed, s.analysisChain, s.clipChain]).then(() => {
+          try { fs.rmSync(segmentDir(s), { recursive: true, force: true }); } catch {}
+          s.audioBuf = Buffer.alloc(0);
+          s.segmentBytes?.clear();
+        });
       }
       persist();
       broadcast('live_status', { sessionId: s.id, status: 'ended' });
@@ -1591,6 +1650,7 @@ export function createLiveManager(deps) {
   }
 
   return {
+    sessionOwner: id => sessions.get(id)?.owner,
     start, stop, manualClip, clipPeak, shutdown, addRequest, listRequests, setRequestPaid, dismissRequest, clipRequest, makeRecap, addWatch, removeWatch, listWatch,
     listCreators, addCreator, addCreatorChannel, removeCreatorChannel, updateCreator, removeCreator, recordCreator,
     getActiveSession: () => {

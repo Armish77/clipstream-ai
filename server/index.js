@@ -7,6 +7,8 @@ import { exec, execFile, execSync } from 'child_process';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
+import { createLiveTransport } from './live-transport.js';
+import { createLiveBudget } from './live-budget.js';
 import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
 import { createCampaignFeed } from './campaigns.js';
@@ -2400,6 +2402,44 @@ async function judgeLiveWindow(cues, windowStart) {
   }));
 }
 
+const remoteLiveMode = process.env.VIRACUT_LIVE_MODE || '';
+const workerMode = remoteLiveMode === 'worker';
+if (workerMode && (process.env.VIRACUT_LIVE_NETWORK_ISOLATED !== '1' || !/^[\w.-]{1,32}$/.test(process.env.VIRACUT_LIVE_NETWORK_INTERFACE || ''))) {
+  throw new Error('Remote live worker requires verified private-network egress isolation.');
+}
+const liveBounds = workerMode ? {
+  seconds: Number(process.env.VIRACUT_LIVE_SECONDS || 1800),
+  kbps: Number(process.env.VIRACUT_LIVE_KBPS || 1500),
+  diskBytes: Number(process.env.VIRACUT_LIVE_DISK_BYTES || 320000000),
+  networkBytes() {
+    const base = '/sys/class/net/' + process.env.VIRACUT_LIVE_NETWORK_INTERFACE + '/statistics/';
+    const read = name => {
+      const value = fs.readFileSync(base + name, 'utf8').trim();
+      if (!/^\d+$/.test(value)) throw new Error('Invalid network counters.');
+      return BigInt(value);
+    };
+    return read('rx_bytes') + read('tx_bytes');
+  },
+  async validateMediaUrl(url) {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password || parsed.port) throw Error('Invalid media endpoint.');
+    const validated = await new SourceValidator({ allowedProtocols: ['https:'] }).validate(url);
+    return validated.url;
+  },
+  ...createLiveBudget({
+    file: path.join(DATA_DIR, 'live-usage.json'),
+    period: process.env.VIRACUT_LIVE_BILLING_PERIOD,
+    maxSeconds: Number(process.env.VIRACUT_LIVE_BUDGET_SECONDS),
+    maxBytes: Number(process.env.VIRACUT_LIVE_BUDGET_BYTES),
+    requireExisting: true,
+  }),
+} : null;
+let hdExportActive = false;
+function tryAcquireRender() {
+  if (hdExportActive) return null;
+  hdExportActive = true;
+  return () => { hdExportActive = false; };
+}
 const live = createLiveManager({
   downloadsDir: DOWNLOADS_DIR,
   exportsDir: EXPORTS_DIR,
@@ -2412,6 +2452,8 @@ const live = createLiveManager({
   driveUpload,
   broadcast: broadcastSSE,
   judgeLiveWindow,
+  liveBounds,
+  tryAcquireRender,
 });
 
 function sendJson(res, status, obj) {
@@ -2430,9 +2472,20 @@ function readJsonBody(req) {
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
 const getCampaigns = createCampaignFeed();
 const hdExports = new Map();
-let hdExportActive = false;
+const remoteLive = createLiveTransport({
+  mode: remoteLiveMode, token: process.env.VIRACUT_LIVE_TOKEN, workerUrl: process.env.VIRACUT_LIVE_WORKER_URL,
+  live, auth, billing, exportsDir: EXPORTS_DIR, sendJson,
+  reserveTransfer: workerMode ? bytes => liveBounds.reserve({ seconds: 0, bytes }) : null,
+});
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  if (remoteLive && (workerMode || url.pathname.startsWith('/api/live/'))) {
+    remoteLive(req, res, url).catch(() => {
+      if (!res.headersSent && !res.destroyed) sendJson(res, 503, { error: 'Remote live unavailable.' });
+      else res.destroy();
+    });
+    return;
+  }
 
   if (url.pathname === '/api/campaigns' && req.method === 'GET') {
     getCampaigns().then(data => sendJson(res, 200, data)).catch(error => sendJson(res, 503, { error: error.message }));
@@ -3865,7 +3918,7 @@ await persister.init([
 ]);
 loadAcquisitionQuota();
 
-setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
+if (!workerMode) setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
 setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
 setInterval(() => {
   if (loadCleanupSettings().enabled) { try { runCleanup(); } catch (err) { console.warn('Cleanup:', err.message); } }
