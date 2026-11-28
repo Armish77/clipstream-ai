@@ -536,3 +536,26 @@ behaviour changes are additive or admin-gated, and live clipping stays
 - Also fixed: `tests/remote-mode-integration.test.mjs` expected the
   pre-7c5acecf acquisition request shape; it now expects the shipped
   `timeoutMs` field.
+- **Follow-up (same evening): owner-gate correction + live reliability
+  fixes.** Production verification of the commit above caught the new
+  owner gate passing non-admin requests on Render (the platform router
+  can present as loopback, so the loopback allowance proved nothing
+  hosted). `isLoopbackRequest` now returns false whenever
+  `RENDER=true`; the allowance remains only for the owner's local PC.
+  Verified locally in hosted mode (403) and local mode (owner flow
+  intact). Also fixed, from a read-only reliability review of the bounded
+  live subsystem (its 10 tests passed before and after): a stale
+  `live-usage.json.pending` file left by a crash bricked every future
+  reservation with EEXIST (now cleared before write); a corrupt/null
+  ledger threw a raw parse error instead of the reconciliation error;
+  bounded starts reserved the full never-refunded session budget before
+  the is-live/media probes, so failed starts burned quota (reservation
+  now happens after probes succeed); the ffmpeg spawn-error path leaked
+  the poll timer and chat socket and could permanently trip the
+  single-session guard (one shared `onIngestEnded` cleanup now runs on
+  both death paths and releases the process handle); the bounded disk
+  cap ignored clip work dirs (now counted); session persistence is
+  atomic (tmp + rename); non-bounded restart recovery now reaches a
+  terminal `error` status instead of sitting in `interrupted` forever.
+  Two ledger regression tests added (`tests/live-bounds.test.mjs`, 12/12
+  live tests green). Production live remains `VIRACUT_LIVE_MODE=off`.

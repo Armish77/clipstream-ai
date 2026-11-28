@@ -2538,6 +2538,11 @@ function readJsonBody(req) {
 // gameplay management, Drive/YouTube connection) require an admin session —
 // or a loopback request, which is the owner's own PC running the local app.
 function isLoopbackRequest(req) {
+  // Hosted (Render): the platform router can present as loopback, so a
+  // loopback source proves nothing there — owner routes need the admin
+  // session. The loopback allowance is only for the owner's own PC,
+  // where the local app runs without the RENDER env marker.
+  if (process.env.RENDER === 'true') return false;
   const a = String(req.socket?.remoteAddress || '');
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }

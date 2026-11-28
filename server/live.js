@@ -404,7 +404,9 @@ export function createLiveManager(deps) {
         return { ...pub, owner: s.owner || null, loudnessHistory: (s.loudnessHistory || []).slice(-40),
                  segDurations: s.segDurations || {}, recoveryAttempted: !!s.recoveryAttempted };
       });
-      fs.writeFileSync(sessionsFile, JSON.stringify(list, null, 2));
+      const tmpFile = sessionsFile + '.tmp';
+      fs.writeFileSync(tmpFile, JSON.stringify(list, null, 2));
+      fs.renameSync(tmpFile, sessionsFile);
     } catch (err) { console.warn('Could not persist live sessions:', err.message); }
   }
 
@@ -953,6 +955,14 @@ export function createLiveManager(deps) {
           s.ingestBytes += Math.max(0, size - previous);
           s.segmentBytes.set(segment.index, size);
         }
+        try {
+          for (const entry of fs.readdirSync(segmentDir(s))) {
+            if (!entry.startsWith('work-')) continue;
+            for (const f of fs.readdirSync(path.join(segmentDir(s), entry))) {
+              try { bytes += fs.statSync(path.join(segmentDir(s), entry, f)).size; } catch {}
+            }
+          }
+        } catch {}
         const sessionTransferLimit = Math.ceil(bounds.kbps * 125 * bounds.seconds * 1.25);
         const wireBytes = bounds.networkBytes() - s.networkStart;
         if (wireBytes < 0n) { await stop(s.id, 'Network counters reset.'); return; }
@@ -1040,6 +1050,19 @@ export function createLiveManager(deps) {
   // ── Session lifecycle ──────────────────────────────────────────────────────
   // Spawn the ffmpeg ingest for a session. startNumber continues the segment
   // numbering when a recording is resumed after a restart.
+  // One cleanup for every ingest-death path: the poll timer, the bounded
+  // deadline and the chat socket must all die with the recorder, and the
+  // process handle must be released — the bounded single-session guard
+  // reads a leftover handle as "still running" and would block every
+  // future start.
+  function onIngestEnded(s) {
+    clearInterval(s.timer);
+    if (s.deadline) { clearTimeout(s.deadline); s.deadline = null; }
+    if (s.chatSocket) { try { s.chatSocket.destroy(); } catch {} s.chatSocket = null; }
+    s.chatOn = false;
+    s.proc = null;
+  }
+
   function beginIngest(s, mediaUrls, startNumber) {
     fs.mkdirSync(segmentDir(s), { recursive: true });
     if (s.audioStartSec == null) s.audioStartSec = startNumber > 0 ? segStartAt(s, startNumber) : 0;
@@ -1075,13 +1098,14 @@ export function createLiveManager(deps) {
     proc.on('error', err => {
       if (s.status !== 'recording') return;
       s.status = 'error'; s.error = `ffmpeg failed to start: ${err.message}`;
+      onIngestEnded(s);
       broadcast('live_error', { sessionId: s.id, error: s.error }); persist();
     });
     proc.on('exit', code => {
       if (s.status !== 'recording') return;
       s.status = 'error';
       s.error = `Recording stopped unexpectedly (ffmpeg exit ${code}).` + (bounds ? '' : ` ${stderrTail.slice(-300)}`);
-      clearInterval(s.timer);
+      onIngestEnded(s);
       broadcast('live_error', { sessionId: s.id, error: s.error }); persist();
     });
     s.timer = setInterval(() => poll(s).catch(err => console.warn('Live poll failed:', err.message)), 5000);
@@ -1117,16 +1141,19 @@ export function createLiveManager(deps) {
       const [, isLiveRaw = '', streamId = ''] = info.split(/\r?\n/);
       if (/^false$/i.test(isLiveRaw.trim())) {
         s.error = 'Server restarted; this stream is no longer live, so recording was not resumed.';
+        s.status = 'error'; s.endedAt = new Date().toISOString();
         persist(); return;
       }
       if (s.streamId && streamId && streamId.trim() !== s.streamId) {
         s.error = 'Server restarted; the channel is live again but with a different stream, so the old session was not resumed.';
+        s.status = 'error'; s.endedAt = new Date().toISOString();
         persist(); return;
       }
       let media;
       try { media = await resolveMediaInputs(s.url); }
       catch {
         s.error = 'Server restarted; could not re-resolve the stream to resume recording.';
+        s.status = 'error'; s.endedAt = new Date().toISOString();
         persist(); return;
       }
       const existing = listSegments(s);
@@ -1141,6 +1168,7 @@ export function createLiveManager(deps) {
       persist();
     } catch (err) {
       s.error = `Server restarted; the resume check failed (${String(err.message).slice(0, 120)})`;
+      s.status = 'error'; s.endedAt = new Date().toISOString();
       persist();
     }
   }
@@ -1154,17 +1182,19 @@ export function createLiveManager(deps) {
     try {
       const networkStart = bounds.networkBytes();
       await bounds.validateMediaUrl(validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim())));
-      bounds.reserve({
+      // Reserve only after startRecording's probes succeed (ffmpeg present,
+      // stream actually live, media resolved): reservations are never
+      // refunded, so a failed start must not burn a full session of quota.
+      return await startRecording(opts, networkStart, () => bounds.reserve({
         seconds: bounds.seconds + 300,
         bytes: Math.ceil(bounds.kbps * 125 * bounds.seconds * 1.25),
-      });
-      return await startRecording(opts, networkStart);
+      }));
     } finally {
       starting = false;
     }
   }
 
-  async function startRecording(opts, networkStart) {
+  async function startRecording(opts, networkStart, onProbed) {
     const url = validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim()));
     // Fail cleanly and early when the toolchain is missing.
     try { await execFileP('ffmpeg', ['-version'], 15000); } catch { throw new Error('ffmpeg is not available on this machine, so live recording cannot start.'); }
@@ -1182,6 +1212,7 @@ export function createLiveManager(deps) {
 
     }
 
+    if (onProbed) onProbed();
     const id = `${Date.now().toString(36)}${createHash('md5').update(url + Date.now()).digest('hex').slice(0, 6)}`;
     const s = {
       id, url, owner: bounds ? opts.owner : null, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,

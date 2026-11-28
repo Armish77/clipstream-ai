@@ -202,3 +202,24 @@ test('bounded buffer rolls over: segments older than the buffer are deleted whil
   const removed = await waitFor(() => !fs.existsSync(segDir), 15000, 500);
   assert.ok(removed, 'stop should remove the segment directory');
 });
+
+test('ledger recovers from a stale .pending file left by a crash', async t => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'live-ledger-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'u.json');
+  fs.writeFileSync(file + '.pending', '{"period":"p","seconds":999');
+  const budget = createLiveBudget({ file, period: 'p', maxSeconds: 100, maxBytes: 100 });
+  assert.deepEqual(budget.reserve({ seconds: 10, bytes: 10 }), { period: 'p', seconds: 10, bytes: 10 });
+  assert.equal(fs.existsSync(file + '.pending'), false);
+});
+
+test('corrupt ledger fails with the reconciliation error, not a raw parse error', async t => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'live-ledger-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'u.json');
+  const budget = createLiveBudget({ file, period: 'p', maxSeconds: 100, maxBytes: 100 });
+  fs.writeFileSync(file, 'not json at all');
+  assert.throws(() => budget.reserve({ seconds: 1, bytes: 1 }), /needs reconciliation/);
+  fs.writeFileSync(file, 'null');
+  assert.throws(() => budget.reserve({ seconds: 1, bytes: 1 }), /needs reconciliation/);
+});
