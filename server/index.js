@@ -1246,6 +1246,13 @@ const framingCache = new Map();
 // Podcast framing crops the original speaker shot to the shape of one panel.
 // Count each face location once per sample and share the crop between hosts
 // when the second face is persistent and appeared alongside the first.
+function podcastPanel(width, height, position) {
+  // Size from display aspect ratio before converting to square pixels.
+  const scale = `scale=w='ceil(max(${width},${height}*dar)/2)*2':h='ceil(max(${height},${width}/dar)/2)*2':flags=lanczos,setsar=1`;
+  const crop = position ? `:x='(iw-ow)*${position}':y=(ih-oh)/2` : '';
+  return `${scale},crop=${width}:${height}${crop}`;
+}
+
 async function podcastFraming(videoPath, start, duration) {
   const analysis = await runPythonJson(path.join(__dirname, 'face_worker.py'), [videoPath, start, duration, 'shot'], 180000).catch(() => null);
   const travel = Math.max(0, (analysis?.width || 0) - (analysis?.height || 0) * 1080 / 960);
@@ -1259,15 +1266,17 @@ async function podcastFraming(videoPath, start, duration) {
     return `if(lt(t,${Math.max(0, shots[mid].t - 0.0001)}),${positionAt(first, mid - 1)},${positionAt(mid, last)})`;
   }
   const position = shots[0].position;
-  const graph = `scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960:x='(iw-ow)*${positionAt(0, shots.length - 1)}':y=(ih-oh)/2`;
+  const podcastPosition = positionAt(0, shots.length - 1);
+  const graph = podcastPanel(1080, 960, podcastPosition);
   const fps = Number(analysis?.fps);
-  return { graph, mode: 'podcast 50/50', complex: false, podcastHalf: true, gameplayKey: path.basename(videoPath) + '|' + start, isSplit: true, previewCenters: [position * 100], fps: fps >= 1 && fps <= 120 ? Number(fps.toFixed(3)) : 30 };
+  return { graph, podcastPosition, mode: 'podcast 50/50', complex: false, podcastHalf: true, gameplayKey: path.basename(videoPath) + '|' + start, isSplit: true, previewCenters: [position * 100], fps: fps >= 1 && fps <= 120 ? Number(fps.toFixed(3)) : 30 };
 }
 
-function podcastStack(framing) {
-  const bottom = 'scale=1080:960:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos:reset_sar=1,crop=1080:960';
+function podcastStack(framing, width = 1080, height = 960) {
+  const top = podcastPanel(width, height, framing.podcastPosition);
+  const bottom = podcastPanel(width, height);
   const timing = `fps=${framing.fps},setpts=PTS-STARTPTS`;
-  return `[0:v]${framing.graph},${timing}[top];[1:v]${bottom},${timing}[bot];[top][bot]vstack=inputs=2:shortest=1,drawbox=x=0:y=ih/2-ih/960:w=iw:h=max(1\\,ih/480):color=black@0.55:t=fill`;
+  return `[0:v]${top},${timing}[top];[1:v]${bottom},${timing}[bot];[top][bot]vstack=inputs=2:shortest=1,drawbox=x=0:y=ih/2-ih/960:w=iw:h=max(1\\,ih/480):color=black@0.55:t=fill`;
 }
 
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
@@ -2366,8 +2375,7 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
             const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
             try {
               fs.writeFileSync(subtitlePath, buildKaraokeAss(clip.timedCaptions, false, clip.captionStyle || 'podcast', clip.title, hexToAssColor(loadBrand().color), 'podcast-heading'));
-              const small = { ...framing, fps: 24, graph: framing.graph.replaceAll('1080:960', '360:320') };
-              const stack = podcastStack(small).replaceAll('1080:960', '360:320');
+              const stack = podcastStack({ ...framing, fps: 24 }, 360, 320);
               const ass = assFilterArg(subtitlePath);
               await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(sTime), '-t', String(clipDur), '-i', videoInfo.localPath,
                 '-stream_loop', '-1', '-t', String(clipDur), '-i', filler, '-filter_complex', `${stack},${ass}[preview]`, '-map', '[preview]', '-map', '0:a?',
