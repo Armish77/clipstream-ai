@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://viracut.dpdns.org/sitemap.xml
