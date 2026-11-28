@@ -51,15 +51,13 @@ describe('Regression: Missing subprocess / startup failure', () => {
 });
 
 describe('Regression: Accurate /api/health reporting', () => {
-  it('reports potProvider and warp as stopped/unhealthy when disabled and acquisition enabled', { timeout: 30_000 }, async () => {
+  it('reports health without any access-avoidance subsystem', { timeout: 30_000 }, async () => {
     const testPort = 17861;
     const child = spawn(process.execPath, ['server/index.js'], {
       cwd: ROOT_DIR,
       env: {
         ...process.env,
         PORT: String(testPort),
-        ENABLE_POT_PROVIDER: '0',
-        ENABLE_WARP: '0',
         USE_ACQUISITION_SERVICE: '1',
         DATABASE_URL: '',
       },
@@ -94,15 +92,13 @@ describe('Regression: Accurate /api/health reporting', () => {
       assert.ok(health, `Timed out waiting for /api/health. stderr: ${stderrLog}`);
       assert.equal(health.ok, true);
 
-      assert.equal(health.subsystems.potProvider.configured, false);
-      assert.equal(health.subsystems.potProvider.status, 'stopped');
-      assert.equal(health.subsystems.potProvider.reachable, false);
-      assert.equal(health.subsystems.potProvider.healthy, false);
-
-      assert.equal(health.subsystems.warp.configured, false);
-      assert.equal(health.subsystems.warp.status, 'stopped');
-      assert.equal(health.subsystems.warp.reachable, false);
-      assert.equal(health.subsystems.warp.healthy, false);
+      // The bypass legs were deleted outright on 2026-11-28: health must not
+      // advertise a PO-token provider, a WARP egress or a GitHub fetch worker.
+      assert.equal(health.potProvider, undefined);
+      assert.equal(health.warp, undefined);
+      assert.equal(health.ghWorker, undefined);
+      assert.equal(health.subsystems.potProvider, undefined);
+      assert.equal(health.subsystems.warp, undefined);
 
       assert.equal(health.subsystems.acquisition.enabled, true);
     } finally {
@@ -179,6 +175,61 @@ describe('Regression: Acquisition provider unavailable', () => {
         () => service.acquire('https://www.youtube.com/watch?v=jNQXAC9IVRw'),
         (err) => err instanceof AcquisitionError && err.code === ERROR_CODES.BOTWALL && err.retryable === false,
       );
+    } finally {
+      await fs.rm(baseDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Regression: BOTWALL stops acquisition after exactly one attempt', () => {
+  it('calls the provider once, never falls back, and reports a non-retryable BOTWALL', async () => {
+    const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipstream-botwall-once-'));
+    try {
+      let primaryAttempts = 0;
+      let fallbackAttempts = 0;
+      const registry = new ProviderRegistry();
+      registry.register('ytdlp', {
+        supports: () => true,
+        acquire: async () => {
+          primaryAttempts += 1;
+          throw new Error(
+            'ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you are not a bot. Use --cookies-from-browser or --cookies for the authentication.',
+          );
+        },
+      });
+      registry.register('alternate', {
+        supports: () => true,
+        acquire: async () => {
+          fallbackAttempts += 1;
+          return { filePath: path.join(baseDir, 'should-never-exist.mp4') };
+        },
+      });
+
+      const service = new VideoAcquisitionService({
+        providers: registry,
+        storageOptions: { baseDir },
+        validator: {
+          validate: async (u) => ({
+            valid: true,
+            url: u,
+            hostname: 'www.youtube.com',
+            resolvedAddresses: ['142.250.190.78'],
+          }),
+        },
+      });
+
+      await assert.rejects(
+        () => service.acquire('https://www.youtube.com/watch?v=jNQXAC9IVRw'),
+        (err) => {
+          assert.ok(err instanceof AcquisitionError);
+          assert.equal(err.code, ERROR_CODES.BOTWALL);
+          assert.equal(err.retryable, false, 'a bot wall is a stop signal, not a retry');
+          return true;
+        },
+      );
+
+      assert.equal(primaryAttempts, 1, 'exactly one acquisition attempt');
+      assert.equal(fallbackAttempts, 0, 'no alternate provider is consulted');
     } finally {
       await fs.rm(baseDir, { recursive: true, force: true });
     }

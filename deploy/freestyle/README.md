@@ -154,9 +154,10 @@ its local yt-dlp legs; no data migration, no state.
    Do not add evasion.
 2. **"Not production application hosting."** Freestyle's docs position VMs as workbenches
    (`api.freestyle.sh`, "Sole Application Hosting"). Treat this worker as a best-effort, on-demand
-   job runner with no SLA, not as an SLA'd service. The app already degrades safely: remote failures
-   are classified (`PROVIDER_UNAVAILABLE`, `PROXY_ERROR`, `BOTWALL`, `TIMEOUT`) and fall back to the
-   local leg, so a dead worker never breaks a job that would otherwise work.
+   job runner with no SLA, not as an SLA'd service. The app classifies remote failures
+   (`PROVIDER_UNAVAILABLE`, `PROXY_ERROR`, `BOTWALL`, `TIMEOUT`) and reports them; it does **not**
+   silently rerun the job on the local leg. If the worker dies, delete `ACQUISITION_PROVIDER` on
+   Render (§5 rollback) and local yt-dlp is the default leg again.
 3. **Free quotas are hard.** Exceeding 200 vCPU-h / 50 GB pauses the VM until the month resets, and
    Terms §5 allows reclaiming free-tier resources after inactivity. The deploy is fully reproducible
    from this folder, so the recovery path is re-running `deploy.mjs`.

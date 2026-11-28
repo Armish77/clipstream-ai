@@ -96,13 +96,18 @@ worker recovery automated within the Free tier; no paid service, no card, no lap
 BOTWALL policy     ErrorClassifier -> retryable: false (was true)
                    BOTWALL_RETRY_DELAYS_MS default '' (was 90s,240s,420s — 3 background re-attempts)
                    user-facing text no longer promises automatic retries
-Workarounds OFF    ALLOW_ACCESS_WORKAROUNDS gates: Piped mirrors, GitHub fetch worker,
-                   bgutil PO-token provider + its --extractor-args, WARP SOCKS egress -> YTDLP_PROXY
-                   server/fetch_pytube.py deleted; pytubefix dropped from the Dockerfile
-Tests              37/37 offline pass after the change (BOTWALL assertions updated to retryable:false)
+Workarounds GONE   Deleted, not gated: ALLOW_ACCESS_WORKAROUNDS, Piped mirrors, GitHub fetch worker
+                   (+ .github/workflows/fetch-worker.yml), bgutil PO-token provider + --extractor-args,
+                   WARP SOCKS egress, server/fetch_pytube.py, fetchViaPytubeFix(). Dockerfile loses the
+                   bgutil clone, the WARP download and the git/PySocks packages that only served them.
+Tests              38/38 offline pass, including a new case proving a BOTWALL makes exactly one
+                   provider call with no fallback (tests/regression.test.mjs)
                    2 live-network E2E still FAIL with BOTWALL on this host — unchanged, reported honestly
-Remote integration RemoteAcquisitionProvider -> worker -> archive.org (permitted source)
-                   51 040 074 bytes in 5947 ms, sha256:b6e5e4d0…, 1280x720 h264 76.8 s, title decoded
+Remote integration deploy/freestyle/verify.mjs over the public edge: 5/5 (health, identity, 401,
+                   SSRF 400, archive.org) — 48.7 MB in 5961 ms, 1280x720 h264 76.8 s, sha256:b6e5e4d0…
+Rollback           deleting ACQUISITION_PROVIDER alone returns the default leg to local yt-dlp
+                   (providers ['ytdlp','remote'], resolution -> ytdlp); deleting the URL unregisters
+                   remote entirely (providers ['ytdlp']) — measured, not assumed
 Recovery           deploy/freestyle/ensure.mjs run against the live VM: first /healthz timed out on a
                    cold resume, it started the VM once, re-checked -> healthy, exit 0, token unchanged
                    .github/workflows/acquisition-recovery.yml: monthly + manual, needs 2 repo secrets
@@ -242,11 +247,11 @@ Test suite (`npm test`): `tests 24 | pass 24 | fail 0`, ~13 s, including
 ## Unfinished / blocked
 
 1. **YouTube on Render** — mechanism now understood (per-ASN reputation, see
-   `docs/CLOUD_ARCHITECTURE.md` §1). In-repo mitigations: bgutil PO-token provider (`ENABLE_POT_PROVIDER`),
-   Cloudflare WARP egress (`ENABLE_WARP`), GitHub Actions fetch worker (`GH_FETCH_TOKEN` +
-   `.github/workflows/fetch-worker.yml`), Piped instances, `server/fetch_pytube.py`, and the new
-   remote-acquisition split. Only the split is exercised locally; **none is proven on a cloud host**.
-   A deploy is required — do not claim otherwise.
+   `docs/CLOUD_ARCHITECTURE.md` §1). Every in-repo evasion leg (bgutil PO-token provider, Cloudflare
+   WARP egress, GitHub Actions fetch worker, Piped instances, `server/fetch_pytube.py`) has been
+   **deleted**, so the only supported answer is the remote-acquisition split — and that split is now
+   verified end-to-end against the deployed worker (5/5, archive.org permitted media). YouTube itself
+   from a cloud host stays unproven; do not claim otherwise.
 2. **Cloud staging test** — not done: no Render or Leapcell credentials here, and production must not
    be modified without approval. Nothing on this VM is evidence about Render.
 3. **Leapcell egress ASN** — unknown until the owner runs the two commands in §7 of the architecture

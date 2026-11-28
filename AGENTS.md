@@ -96,9 +96,11 @@ Useful env vars (all optional, never commit values):
   proxy or CAPTCHA evasion; a `BOTWALL` (429) is a stop signal, not a bug to route around.
   Enforced since 2026-11-28: `ErrorClassifier` marks `BOTWALL` **non-retryable**, the job runner's
   timed bot-wall retries default to **empty** (`BOTWALL_RETRY_DELAYS_MS`), and every access-avoidance
-  leg (Piped mirrors, the GitHub fetch worker, the bgutil PO-token provider, the WARP SOCKS egress
-  auto-wired into `YTDLP_PROXY`) is **off unless `ALLOW_ACCESS_WORKAROUNDS=1`**. `server/fetch_pytube.py`
-  was deleted. Keep it that way: a refusal is reported to the user, not worked around.
+  leg has been **deleted outright** — Piped mirrors, the GitHub fetch worker and its workflow, the
+  bgutil PO-token provider plus its `--extractor-args`, the WARP SOCKS egress auto-wired into
+  `YTDLP_PROXY`, `server/fetch_pytube.py`, `fetchViaPytubeFix()`, and the `ALLOW_ACCESS_WORKAROUNDS`
+  flag that used to gate them. `tests/regression.test.mjs` asserts that a `BOTWALL` produces exactly
+  one acquisition attempt and no fallback. Keep it that way: a refusal is reported, not worked around.
 - Fresh Python installs break transcription when PyAV 19 is installed — `av<19` is pinned in
   `server/asr-requirements.txt` for this reason.
 - `server/face_worker.py` needs OpenCV 4.x (`cv2.CascadeClassifier` was removed in 5).

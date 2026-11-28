@@ -1,10 +1,9 @@
 import http from 'http';
-import net from 'net';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
-import { exec, execFile, execSync, spawn } from 'child_process';
+import { exec, execFile, execSync } from 'child_process';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import https from 'https';
 import { createLiveManager } from './live.js';
@@ -17,8 +16,6 @@ import { buildPeakCutAss } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
-import { Readable } from 'stream';
-import { pipeline } from 'stream/promises';
 
 // Process safety net (added 2026-11-27): jobs live in memory, so one stray
 // async error anywhere (a timer, a background sync, a fire-and-forget
@@ -118,8 +115,8 @@ const acquisitionService = new VideoAcquisitionService({
 // Split acquisition (2026-11-27): when ACQUISITION_REMOTE_URL is set, the
 // download can run on another free host whose egress YouTube accepts, while
 // this instance keeps the UI, Whisper and ffmpeg. ACQUISITION_PROVIDER=remote
-// makes it the default leg; the local yt-dlp legs stay registered as the
-// fallback, so a dead remote service degrades instead of breaking jobs.
+// makes it the default leg; the local yt-dlp provider stays registered, so
+// deleting that one env var (the rollback) puts local yt-dlp back first.
 if (process.env.ACQUISITION_REMOTE_URL) {
   acquisitionService.providers.register(
     'remote',
@@ -195,11 +192,9 @@ function publicErrorMessage(err) {
 const BOTWALL_RETRY_DELAYS_MS = String(process.env.BOTWALL_RETRY_DELAYS_MS || '')
   .split(',').map(v => Number(v)).filter(v => Number.isFinite(v) && v >= 0);
 
-// Access-avoidance fallbacks — Piped mirrors, a GitHub fetch worker, and a
-// Cloudflare WARP SOCKS egress auto-wired into YTDLP_PROXY — exist to get around
-// a source's own access controls. They are OFF unless an operator opts in, so a
-// refusal is reported as a refusal instead of being routed around.
-const ALLOW_ACCESS_WORKAROUNDS = process.env.ALLOW_ACCESS_WORKAROUNDS === '1';
+// There is no access-avoidance path left in this file: no Piped mirror, no
+// GitHub fetch worker, no PO-token provider, no WARP egress. A refusal from a
+// source is reported to the user as a refusal.
 let driveFolderId = null;
 
 // Load private local settings without exposing them through the public static directory.
@@ -1735,180 +1730,6 @@ async function transcribeCachedSource(file, language) {
   return job;
 }
 
-async function fetchYouTubeViaPiped(videoId, outputPath) {
-  const envInstances = (process.env.PIPED_INSTANCES || '')
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean);
-  const instances = envInstances.length ? envInstances : ['https://api.piped.private.coffee'];
-
-  const byQualityDesc = (a, b) => (parseInt(b.quality, 10) || 0) - (parseInt(a.quality, 10) || 0);
-  const byBitrateDesc = (a, b) => (b.bitrate || 0) - (a.bitrate || 0);
-  const isAvcVideo = v => v.format === 'MPEG_4' || /video\/mp4/i.test(v.mimeType || '') || /avc1/i.test(v.codec || '');
-  const isAacAudio = a => a.format === 'M4A' || /audio\/mp4/i.test(a.mimeType || '') || /mp4a/i.test(a.codec || '');
-
-  for (const base of instances) {
-    const pending = `${outputPath}.${randomBytes(6).toString('hex')}.tmp.mp4`;
-    try {
-      const res = await fetch(`${base}/streams/${videoId}`, { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) {
-        console.warn(`Piped ${base} returned HTTP ${res.status}`);
-        continue;
-      }
-      const data = await res.json();
-      const videoStreams = (data.videoStreams || []).filter(v => v.url);
-      const audioStreams = (data.audioStreams || []).filter(a => a.url);
-
-      const combinedMp4 = videoStreams
-        .filter(v => !v.videoOnly && (v.format === 'MPEG_4' || /mp4/i.test(v.mimeType || '')))
-        .sort(byQualityDesc)[0];
-      const mp4VideoOnly = videoStreams
-        .filter(v => v.videoOnly && (parseInt(v.quality, 10) || 0) <= 1080 && isAvcVideo(v))
-        .sort(byQualityDesc)[0];
-      const m4aAudio = audioStreams.filter(isAacAudio).sort(byBitrateDesc)[0];
-      const fallbackVideo = videoStreams
-        .filter(v => v.videoOnly && (parseInt(v.quality, 10) || 0) <= 1080)
-        .sort(byQualityDesc)[0];
-      const fallbackAudio = audioStreams.slice().sort(byBitrateDesc)[0];
-
-      let ffArgs = null;
-      if (combinedMp4) {
-        ffArgs = ['-y', '-i', combinedMp4.url, '-c', 'copy', '-movflags', '+faststart', pending];
-      } else if (mp4VideoOnly && m4aAudio) {
-        ffArgs = ['-y', '-i', mp4VideoOnly.url, '-i', m4aAudio.url, '-c', 'copy', '-movflags', '+faststart', pending];
-      } else if (data.hls) {
-        ffArgs = ['-y', '-i', data.hls, '-c', 'copy', '-movflags', '+faststart', pending];
-      } else if (fallbackVideo && fallbackAudio) {
-        const vCodec = isAvcVideo(fallbackVideo) ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22'];
-        const aCodec = isAacAudio(fallbackAudio) ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '128k'];
-        ffArgs = ['-y', '-i', fallbackVideo.url, '-i', fallbackAudio.url, ...vCodec, ...aCodec, '-movflags', '+faststart', pending];
-      }
-
-      if (!ffArgs) {
-        console.warn(`Piped ${base}: no usable streams for ${videoId}`);
-        continue;
-      }
-
-      await new Promise((resolve, reject) => execFile('ffmpeg', ffArgs, { timeout: 600000, windowsHide: true }, err => err ? reject(err) : resolve()));
-      if (fs.existsSync(pending) && fs.statSync(pending).size >= 50000) {
-        fs.renameSync(pending, outputPath);
-        return { title: data.title || 'YouTube Video', duration: Number(data.duration) || 0 };
-      }
-      console.warn(`Piped ${base}: output file missing or too small`);
-    } catch (err) {
-      console.warn(`Piped ${base} failed:`, err.message || err);
-    } finally {
-      fs.rmSync(pending, { force: true });
-    }
-  }
-  return null;
-}
-
-
-// ── GitHub Actions fetch worker ─────────────────────────────────────────────
-// When YouTube refuses this server's own IP, the download can be handed to a
-// GitHub Actions runner (see .github/workflows/fetch-worker.yml): the runner
-// downloads the video on GitHub's machines and hands it back as a private
-// release asset, which we download here and then delete. Enabled only when
-// GH_FETCH_TOKEN is set (a fine-grained token that lives in Render env / the
-// local .env, never in code). Returns { title, duration } like
-// fetchYouTubeViaPiped, or null on any failure.
-async function ghDownloadToFile(url, headers, destPath, timeoutMs) {
-  let res = await fetch(url, { headers: { ...headers, Accept: 'application/octet-stream' }, redirect: 'manual', signal: AbortSignal.timeout(60000) });
-  if ([301, 302, 303, 307, 308].includes(res.status)) {
-    const loc = res.headers.get('location');
-    if (!loc) return false;
-    res = await fetch(loc, { signal: AbortSignal.timeout(timeoutMs) });
-  }
-  if (!res.ok || !res.body) return false;
-  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(destPath));
-  return true;
-}
-
-async function fetchViaGitHubWorker(inputUrl, outputPath) {
-  const token = (process.env.GH_FETCH_TOKEN || '').trim();
-  if (!token) return null;
-  const repo = (process.env.GH_FETCH_REPO || 'Armish77/clipstream-ai').trim();
-  const apiBase = (process.env.GH_FETCH_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
-  const waitMs = Number(process.env.GH_FETCH_TIMEOUT_MS) || 360000;
-  const headers = {
-    'Authorization': `Bearer ${token}`,
-    'Accept': 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'viracut-fetch-worker',
-    'Content-Type': 'application/json'
-  };
-  const jobKey = randomBytes(8).toString('hex');
-  try {
-    const dispatch = await fetch(`${apiBase}/repos/${repo}/actions/workflows/fetch-worker.yml/dispatches`, {
-      method: 'POST', headers, signal: AbortSignal.timeout(30000),
-      body: JSON.stringify({ ref: 'main', inputs: { url: inputUrl, job_key: jobKey } })
-    });
-    if (!dispatch.ok) { console.warn('[gh-worker] dispatch failed: HTTP', dispatch.status); return null; }
-    console.log(`[gh-worker] dispatched fetch job ${jobKey}; waiting for the runner...`);
-    const deadline = Date.now() + waitMs;
-    let release = null;
-    while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 15000));
-      const res = await fetch(`${apiBase}/repos/${repo}/releases/tags/fetch-${jobKey}`, { headers, signal: AbortSignal.timeout(30000) }).catch(() => null);
-      if (res && res.ok) { release = await res.json(); break; }
-    }
-    if (!release) { console.warn('[gh-worker] timed out waiting for the runner result'); return null; }
-    const cleanup = () => fetch(`${apiBase}/repos/${repo}/releases/${release.id}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(15000) }).catch(() => {});
-    const assets = release.assets || [];
-    const videoAsset = assets.find(a => a.name === 'video.mp4');
-    if (!videoAsset) { console.warn('[gh-worker] runner produced no video (its download failed too)'); cleanup(); return null; }
-    let meta = {};
-    const metaAsset = assets.find(a => a.name === 'meta.json');
-    if (metaAsset) {
-      const tmpMeta = outputPath + '.meta.json';
-      if (await ghDownloadToFile(`${apiBase}/repos/${repo}/releases/assets/${metaAsset.id}`, headers, tmpMeta, 60000).catch(() => false)) {
-        try { meta = JSON.parse(fs.readFileSync(tmpMeta, 'utf8')); } catch { /* defaults below */ }
-        fs.rmSync(tmpMeta, { force: true });
-      }
-    }
-    const pending = outputPath + '.ghpart';
-    const ok = await ghDownloadToFile(`${apiBase}/repos/${repo}/releases/assets/${videoAsset.id}`, headers, pending, 900000).catch(() => false);
-    cleanup();
-    if (!ok || !fs.existsSync(pending) || fs.statSync(pending).size < 50000) {
-      fs.rmSync(pending, { force: true });
-      console.warn('[gh-worker] asset download failed or file too small');
-      return null;
-    }
-    fs.renameSync(pending, outputPath);
-    console.log(`[gh-worker] fetch job ${jobKey} delivered the video`);
-    return { title: meta.title || 'YouTube Video', duration: Number(meta.duration) || 0 };
-  } catch (err) {
-    console.warn('[gh-worker] failed:', err.message);
-    return null;
-  }
-}
-// ── pytubefix fetch worker ──────────────────────────────────────────────────
-// Last-resort fallback: pytubefix (a different download library) talks to
-// YouTube with a different request pattern than yt-dlp; when a proxy refuses
-// one pattern, the other may still pass. Routes through YTDLP_PROXY when set.
-// Returns { title, duration } like fetchYouTubeViaPiped, or null on failure.
-async function fetchViaPytubeFix(inputUrl, outputPath) {
-  try {
-    const script = path.join(__dirname, 'fetch_pytube.py');
-    if (!fs.existsSync(script)) return null;
-    let proxy = String(process.env.YTDLP_PROXY || '').replace(/\s+/g, '');
-    if (proxy && !/^[a-z][a-z0-9+.-]*:\/\//i.test(proxy)) proxy = `http://${proxy}`;
-    if (proxy) { try { new URL(proxy); } catch { proxy = ''; } }
-    const args = proxy ? [inputUrl, outputPath, proxy] : [inputUrl, outputPath];
-    const res = await runPythonJson(script, args, 300000);
-    if (res && res.ok && fs.existsSync(outputPath) && fs.statSync(outputPath).size >= 50000) {
-      console.log(`[pytubefix] delivered the video (client ${res.client || '?'})`);
-      return { title: res.title || 'YouTube Video', duration: Number(res.duration) || 0 };
-    }
-    console.warn('[pytubefix] failed:', (res && res.error) || 'no result');
-    return null;
-  } catch (err) {
-    console.warn('[pytubefix] error:', err.message || err);
-    return null;
-  }
-}
-
 async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', options = {}) {
   if (USE_ACQUISITION_SERVICE) {
     await acquisitionService.validator.validate(inputUrl);
@@ -1954,12 +1775,10 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     }
   })();
   const proxyArgs = normProxy ? ['--proxy', normProxy, '--no-check-certificates'] : [];
-  const potArgs = (ALLOW_ACCESS_WORKAROUNDS && potProc)
-    ? ['--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416'] : [];
   const proxyErrorRe = /Unable to connect to proxy|Tunnel connection failed|ProxyError/i;
   let proxyDisabled = false;
   const run = async (args, timeout) => {
-    const commonFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github', ...potArgs];
+    const commonFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github'];
     let activeFlags = (!proxyDisabled && proxyArgs.length) ? [...commonFlags, ...proxyArgs] : commonFlags;
     let activeErr;
     try {
@@ -2014,30 +1833,12 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       fs.rmSync(staging, { force: true });
     }
   }
-  const isYouTube = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
   const cachedDuration = fs.existsSync(cachedPath) ? await probeDurationSeconds(cachedPath).catch(() => 0) : 0;
-  let pipedMeta = null;
   let info = '';
   if (cachedDuration) {
     info = [fallbackId, fallbackId, cachedDuration].join('\n');
   } else {
-    try {
-      info = await run([...formatArgs, '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-playlist', '--no-warnings', '-o', path.join(DOWNLOADS_DIR, '%(id)s.%(ext)s'), '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
-    } catch (ytErr) {
-      if (isYouTube && fallbackId) {
-        if (ALLOW_ACCESS_WORKAROUNDS) {
-          pipedMeta = await fetchYouTubeViaPiped(fallbackId, cachedPath);
-          if (!pipedMeta) pipedMeta = await fetchViaGitHubWorker(inputUrl, cachedPath);
-        }
-        if (pipedMeta) {
-          info = [fallbackId, pipedMeta.title, pipedMeta.duration || (await probeDurationSeconds(cachedPath).catch(() => 0))].join('\n');
-        } else {
-          throw ytErr;
-        }
-      } else {
-        throw ytErr;
-      }
-    }
+    info = await run([...formatArgs, '--write-auto-subs', '--write-subs', '--sub-lang', 'hi,en', '--convert-subs', 'vtt', '--skip-download', '--no-playlist', '--no-warnings', '-o', path.join(DOWNLOADS_DIR, '%(id)s.%(ext)s'), '--print', '%(id)s', '--print', '%(title)s', '--print', '%(duration)s', '--print', '%(height)s', inputUrl], 90000);
   }
   const lines = info.split(/\r?\n/);
   const actualId = (lines[0] || fallbackId).replace(/[^\w-]/g, '').slice(0, 120) || fallbackId;
@@ -2131,13 +1932,9 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       )) {
         throw err;
       }
-      let pipedOk = (ALLOW_ACCESS_WORKAROUNDS && !cached && isYouTube && actualId)
-        ? await fetchYouTubeViaPiped(actualId, finalVideo) : null;
-      if (ALLOW_ACCESS_WORKAROUNDS && !pipedOk && !cached && isYouTube) {
-        pipedOk = await fetchViaGitHubWorker(inputUrl, finalVideo);
-      }
-      if (!cached && !pipedOk) throw err;
-      if (cached && !pipedOk) console.warn('Higher-resolution download unavailable; using the cached source.');
+      // No alternate source is tried here: a failed acquisition is reported.
+      if (!cached) throw err;
+      console.warn('Higher-resolution download unavailable; using the cached source.');
     } finally {
       fs.rmSync(pending, { force: true });
     }
@@ -2695,14 +2492,6 @@ const server = http.createServer((req, res) => {
       const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
       const hasCookies = fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20;
       const groqActive = Boolean(process.env.GROQ_API_KEY);
-      const [potReachable, warpReachable] = await Promise.all([
-        potState.configured && potState.installed ? probePotProvider(1000) : Promise.resolve(false),
-        warpStateObj.configured && warpStateObj.installed ? probeTcpPort('127.0.0.1', 40000, 1000) : Promise.resolve(false),
-      ]);
-      potState.reachable = potReachable;
-      potState.healthy = potReachable && potState.status === 'running';
-      warpStateObj.reachable = warpReachable;
-      warpStateObj.healthy = warpReachable && warpState === 'on' && warpStateObj.status === 'running';
       sendJson(res, 200, {
         ok: true,
         brand: 'ViraCut',
@@ -2711,26 +2500,7 @@ const server = http.createServer((req, res) => {
         ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
         driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
         cookiesConfigured: hasCookies,
-        potProvider: potState.healthy,
-        ghWorker: Boolean((process.env.GH_FETCH_TOKEN || '').trim()),
-        warp: warpStateObj.healthy,
         subsystems: {
-          potProvider: {
-            configured: potState.configured,
-            installed: potState.installed,
-            status: potState.status,
-            reachable: potState.reachable,
-            healthy: potState.healthy,
-            error: potState.error,
-          },
-          warp: {
-            configured: warpStateObj.configured,
-            installed: warpStateObj.installed,
-            status: warpStateObj.status,
-            reachable: warpStateObj.reachable,
-            healthy: warpStateObj.healthy,
-            error: warpStateObj.error,
-          },
           acquisition: {
             enabled: USE_ACQUISITION_SERVICE,
             providers: acquisitionService.providers.list(),
@@ -2953,8 +2723,6 @@ const server = http.createServer((req, res) => {
         billingEnabled: billing.isGatewayConfigured(),
         cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
         proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
-        potProvider: Boolean(potProc) || fs.existsSync("/opt/bgutil/server/build/main.js"),
-        ghWorker: Boolean((process.env.GH_FETCH_TOKEN || "").trim()),
       }
     });
     return;
@@ -3591,11 +3359,10 @@ function appendWatermarkToAss(assText, durationSec) {
 
         // Validate the URL before any job starts, not only inside the
         // acquisition service (2026-11-27). Every leg that can touch the
-        // network - the acquisition service, the legacy inline yt-dlp path
-        // when USE_ACQUISITION_SERVICE=0, Piped and the GitHub fetch worker -
-        // receives this same string, so the SSRF/DNS-rebinding gate has to
-        // sit in front of all of them, or disabling the service disables the
-        // check with it.
+        // network - the acquisition service, or the legacy inline yt-dlp path
+        // when USE_ACQUISITION_SERVICE=0 - receives this same string, so the
+        // SSRF/DNS-rebinding gate sits in front of both, or disabling the
+        // service would disable the check with it.
         try {
           await sourceValidator.validate(inputUrl);
         } catch (validationErr) {
@@ -4084,281 +3851,6 @@ function appendWatermarkToAss(assText, durationSec) {
 });
 
 const PORT = process.env.PORT || 3001;
-const POT_ENTRY = '/opt/bgutil/server/build/main.js';
-const WARP_BIN = '/opt/warp/warp-plus';
-let potProc = null;
-let potRestarts = 0;
-const potState = {
-  configured: process.env.ENABLE_POT_PROVIDER === '1',
-  installed: fs.existsSync(POT_ENTRY),
-  status: 'stopped',
-  reachable: false,
-  healthy: false,
-  pid: null,
-  error: null,
-};
-let warpState = 'off';
-let warpProc = null;
-const warpStateObj = {
-  configured: process.env.ENABLE_WARP === '1',
-  installed: fs.existsSync(WARP_BIN),
-  status: 'stopped',
-  reachable: false,
-  healthy: false,
-  pid: null,
-  error: null,
-};
-
-function sanitizeDiagError(err) {
-  return String((err && err.message) || err || 'unknown error')
-    .replace(/https?:\/\/[^@\s]+@/gi, 'http://***@')
-    .slice(0, 240);
-}
-
-function probePotProvider(timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port: 4416, path: '/ping', timeout: timeoutMs }, (res) => {
-      res.resume();
-      resolve(res.statusCode >= 200 && res.statusCode < 500);
-    });
-    req.on('timeout', () => { req.destroy(); resolve(false); });
-    req.on('error', () => resolve(false));
-  });
-}
-
-function probeTcpPort(host, port, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const socket = net.createConnection({ host, port });
-    let done = false;
-    const finish = (ok) => {
-      if (done) return;
-      done = true;
-      socket.destroy();
-      resolve(ok);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-  });
-}
-
-function startPotProvider() {
-  potState.configured = process.env.ENABLE_POT_PROVIDER === '1';
-  potState.installed = fs.existsSync(POT_ENTRY);
-  if (!potState.configured) {
-    potState.status = 'stopped';
-    potState.reachable = false;
-    potState.healthy = false;
-    potState.error = null;
-    return;
-  }
-  if (!potState.installed) {
-    potState.status = 'failed';
-    potState.reachable = false;
-    potState.healthy = false;
-    potState.error = 'bgutil PO Token provider entry not installed';
-    console.warn('[bgutil-pot]', JSON.stringify({ event: 'startup_failed', reason: 'not_installed', entry: POT_ENTRY }));
-    return;
-  }
-  try {
-    potState.status = 'starting';
-    potState.reachable = false;
-    potState.healthy = false;
-    potState.error = null;
-    const proc = spawn(process.execPath, [POT_ENTRY, '--host', '127.0.0.1', '--port', '4416'], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
-    });
-    potProc = proc;
-    potState.pid = proc.pid || null;
-    proc.stdout?.on('data', d => console.log('[bgutil-pot]', String(d).trim()));
-    proc.stderr?.on('data', d => console.warn('[bgutil-pot]', String(d).trim()));
-    proc.on('error', (err) => {
-      const msg = sanitizeDiagError(err);
-      potProc = null;
-      potState.pid = null;
-      potState.status = 'failed';
-      potState.reachable = false;
-      potState.healthy = false;
-      potState.error = msg;
-      console.warn('[bgutil-pot]', JSON.stringify({ event: 'spawn_error', error: msg }));
-    });
-    proc.on('exit', (code, signal) => {
-      potProc = null;
-      potState.pid = null;
-      potState.reachable = false;
-      potState.healthy = false;
-      potState.status = 'failed';
-      potState.error = `exited (${code ?? signal ?? 'unknown'})`;
-      console.warn('[bgutil-pot]', JSON.stringify({ event: 'process_exit', code, signal, restarts: potRestarts }));
-      if (potRestarts < 6) {
-        potRestarts += 1;
-        setTimeout(startPotProvider, 5000).unref();
-      }
-    });
-    (async () => {
-      for (let i = 0; i < 15; i += 1) {
-        await new Promise(r => setTimeout(r, 1000));
-        if (potProc !== proc) return;
-        if (await probePotProvider(1500)) {
-          potState.status = 'running';
-          potState.reachable = true;
-          potState.healthy = true;
-          potState.error = null;
-          console.log('[bgutil-pot]', JSON.stringify({ event: 'ready', host: '127.0.0.1', port: 4416, pid: potState.pid }));
-          return;
-        }
-      }
-      if (potProc === proc) {
-        potState.status = 'failed';
-        potState.reachable = false;
-        potState.healthy = false;
-        potState.error = 'readiness probe /ping timed out';
-        console.warn('[bgutil-pot]', JSON.stringify({ event: 'probe_timeout', host: '127.0.0.1', port: 4416 }));
-      }
-    })().catch((err) => {
-      potState.status = 'failed';
-      potState.error = sanitizeDiagError(err);
-      console.warn('[bgutil-pot]', JSON.stringify({ event: 'probe_error', error: potState.error }));
-    });
-  } catch (err) {
-    potProc = null;
-    potState.pid = null;
-    potState.status = 'failed';
-    potState.reachable = false;
-    potState.healthy = false;
-    potState.error = sanitizeDiagError(err);
-    console.warn('[bgutil-pot]', JSON.stringify({ event: 'startup_exception', error: potState.error }));
-  }
-}
-// Both are bypass infrastructure: a PO-token provider and a WARP egress. Only
-// start them when an operator has explicitly opted in.
-if (ALLOW_ACCESS_WORKAROUNDS) startPotProvider();
-
-// Cloudflare WARP egress (added 2026-11-27): opt-in via ENABLE_WARP=1.
-// warp-plus is a single userspace binary (shipped in Docker at /opt/warp/warp-plus)
-// that exposes a SOCKS5 proxy on 127.0.0.1:40000. When enabled and verified
-// (TCP reachable + Cloudflare trace reports warp=on), YTDLP_PROXY is pointed at it
-// unless an operator proxy is already configured.
-let warpRestarts = 0;
-function checkWarpEgress() {
-  return new Promise(resolve => {
-    const py = process.env.CLIPSTREAM_PYTHON || 'python3';
-    const code = "import socks, socket, urllib.request\nsocks.set_default_proxy(socks.SOCKS5, '127.0.0.1', 40000, rdns=True)\nsocket.socket = socks.socksocket\nprint(urllib.request.urlopen('https://www.cloudflare.com/cdn-cgi/trace', timeout=12).read().decode())";
-    execFile(py, ['-c', code], { timeout: 20000, windowsHide: true }, (err, stdout) => {
-      resolve(!err && /warp=on/.test(stdout || ''));
-    });
-  });
-}
-function startWarp() {
-  warpStateObj.configured = process.env.ENABLE_WARP === '1';
-  warpStateObj.installed = fs.existsSync(WARP_BIN);
-  if (!warpStateObj.configured) {
-    warpState = 'off';
-    warpStateObj.status = 'stopped';
-    warpStateObj.reachable = false;
-    warpStateObj.healthy = false;
-    warpStateObj.error = null;
-    return;
-  }
-  if (!warpStateObj.installed) {
-    warpState = 'off';
-    warpStateObj.status = 'failed';
-    warpStateObj.reachable = false;
-    warpStateObj.healthy = false;
-    warpStateObj.error = 'warp-plus binary not installed';
-    console.warn('[warp]', JSON.stringify({ event: 'startup_failed', reason: 'not_installed', bin: WARP_BIN }));
-    return;
-  }
-  try {
-    const warpDir = path.join(DATA_DIR, 'warp');
-    fs.mkdirSync(warpDir, { recursive: true });
-    warpStateObj.status = 'starting';
-    warpStateObj.reachable = false;
-    warpStateObj.healthy = false;
-    warpStateObj.error = null;
-    const proc = spawn(WARP_BIN, ['-b', '127.0.0.1:40000', '--cache-dir', warpDir], {
-      cwd: warpDir,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
-    });
-    warpProc = proc;
-    warpStateObj.pid = proc.pid || null;
-    proc.stdout?.on('data', d => console.log('[warp]', String(d).trim().slice(0, 300)));
-    proc.stderr?.on('data', d => console.warn('[warp]', String(d).trim().slice(0, 300)));
-    proc.on('error', (err) => {
-      const msg = sanitizeDiagError(err);
-      warpProc = null;
-      warpState = 'off';
-      warpStateObj.pid = null;
-      warpStateObj.status = 'failed';
-      warpStateObj.reachable = false;
-      warpStateObj.healthy = false;
-      warpStateObj.error = msg;
-      console.warn('[warp]', JSON.stringify({ event: 'spawn_error', error: msg }));
-    });
-    proc.on('exit', (code, signal) => {
-      warpProc = null;
-      warpStateObj.pid = null;
-      warpStateObj.reachable = false;
-      warpStateObj.healthy = false;
-      warpStateObj.status = 'failed';
-      warpStateObj.error = `exited (${code ?? signal ?? 'unknown'})`;
-      console.warn('[warp]', JSON.stringify({ event: 'process_exit', code, signal, restarts: warpRestarts }));
-      if (warpState === 'on') {
-        warpState = 'off';
-        if ((process.env.YTDLP_PROXY || '') === 'socks5h://127.0.0.1:40000') delete process.env.YTDLP_PROXY;
-      }
-      if (warpRestarts < 6) { warpRestarts += 1; setTimeout(startWarp, 10000).unref(); }
-    });
-    console.log('[warp]', JSON.stringify({ event: 'starting', host: '127.0.0.1', port: 40000, pid: warpStateObj.pid }));
-    (async () => {
-      for (let i = 0; i < 30 && warpState !== 'on'; i += 1) {
-        await new Promise(r => setTimeout(r, 4000));
-        if (warpProc !== proc) return;
-        const tcpOk = await probeTcpPort('127.0.0.1', 40000, 1500);
-        warpStateObj.reachable = tcpOk;
-        if (tcpOk && await checkWarpEgress()) {
-          warpState = 'on';
-          warpStateObj.status = 'running';
-          warpStateObj.reachable = true;
-          warpStateObj.healthy = true;
-          warpStateObj.error = null;
-          if (!(process.env.YTDLP_PROXY || '').trim()) {
-            process.env.YTDLP_PROXY = 'socks5h://127.0.0.1:40000';
-            console.log('[warp]', JSON.stringify({ event: 'ready', proxySet: true }));
-          } else {
-            console.log('[warp]', JSON.stringify({ event: 'ready', proxySet: false, reason: 'operator_proxy_present' }));
-          }
-          return;
-        }
-      }
-      if (warpState !== 'on' && warpProc === proc) {
-        warpStateObj.status = 'failed';
-        warpStateObj.healthy = false;
-        warpStateObj.error = warpStateObj.reachable ? 'egress trace check failed' : 'TCP 127.0.0.1:40000 unreachable';
-        console.warn('[warp]', JSON.stringify({ event: 'probe_timeout', reachable: warpStateObj.reachable, error: warpStateObj.error }));
-      }
-    })().catch(err => {
-      warpStateObj.status = 'failed';
-      warpStateObj.healthy = false;
-      warpStateObj.error = sanitizeDiagError(err);
-      console.warn('[warp]', JSON.stringify({ event: 'probe_error', error: warpStateObj.error }));
-    });
-  } catch (err) {
-    warpProc = null;
-    warpState = 'off';
-    warpStateObj.pid = null;
-    warpStateObj.status = 'failed';
-    warpStateObj.reachable = false;
-    warpStateObj.healthy = false;
-    warpStateObj.error = sanitizeDiagError(err);
-    console.warn('[warp]', JSON.stringify({ event: 'startup_exception', error: warpStateObj.error }));
-  }
-}
-if (ALLOW_ACCESS_WORKAROUNDS) startWarp();
-
 await persister.init([
   'users.json',
   'wallets.json',
@@ -4382,8 +3874,6 @@ server.listen(PORT, () => console.log(`🚀 ClipStream AI Engine live on http://
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    try { potProc?.kill(); } catch {}
-    try { warpProc?.kill(); } catch {}
     live.shutdown();
     persister.close();
     server.close(() => process.exit(0));
