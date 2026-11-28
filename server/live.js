@@ -120,8 +120,16 @@ async function pythonBin() {
   throw new Error('Python is not available on this machine, so yt-dlp cannot run.');
 }
 
-async function runYtDlp(args, timeout = 90000) {
+async function runYtDlp(args, timeout = 90000, directOnly = false) {
   const bin = await pythonBin();
+  if (directOnly) {
+    try {
+      return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--no-plugin-dirs',
+        '--proxy', '', '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
+    } catch {
+      throw new Error('The source denied access, timed out, or has no permitted format within the live limits.');
+    }
+  }
   const cookiesPath = path.join(PROJECT_DATA_DIR, 'cookies.txt');
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const rawProxy = (process.env.YTDLP_PROXY || '').trim();
@@ -341,6 +349,12 @@ export function createLiveManager(deps) {
           buildVerticalFilter, buildKaraokeAss, makeKaraokeCues, driveUpload, broadcast, judgeLiveWindow } = deps;
   const sessionsFile = path.join(dataDir, 'live-sessions.json');
   const sessions = new Map();
+  const bounds = deps.liveBounds || null;
+  let starting = false;
+  if (bounds && (!Number.isSafeInteger(bounds.seconds) || bounds.seconds < 1 ||
+      !Number.isSafeInteger(bounds.kbps) || bounds.kbps < 1 ||
+      !Number.isSafeInteger(bounds.diskBytes) || bounds.diskBytes < 1 ||
+      typeof bounds.reserve !== 'function')) throw new Error('Invalid bounded live configuration.');
 
   function publicSession(s) {
     const levels = s.levelsDb || [];
@@ -416,7 +430,7 @@ export function createLiveManager(deps) {
   // server never waits on yt-dlp before it can serve the UI.
   setTimeout(() => {
     for (const s of sessions.values()) {
-      if (s.status === 'interrupted' && !s.recoveryAttempted) {
+      if (!bounds && s.status === 'interrupted' && !s.recoveryAttempted) {
         recoverSession(s).catch(err => console.warn('Live recovery failed:', err.message));
       }
     }
@@ -770,7 +784,7 @@ export function createLiveManager(deps) {
     watchSpikes(s);
     // Transcribe in ~7-second steps, serialized with everything else.
     const pendingSec = (Math.floor(s.audioTotalBytes / 2) - s.audioBaseSamples) / AUDIO_SR;
-    if (pendingSec >= AUDIO_STEP_SECONDS && !s.audioStepBusy) {
+    if (pendingSec >= (bounds ? AUDIO_MAX_STEP_SECONDS : AUDIO_STEP_SECONDS) && !s.audioStepBusy) {
       s.audioStepBusy = true;
       s.analysisChain = (s.analysisChain || Promise.resolve())
         .then(() => transcribeStep(s))
@@ -792,7 +806,7 @@ export function createLiveManager(deps) {
       if (!s.lagWarned) { s.lagWarned = true; addVerdict(s, s.audioStartSec + s.audioBaseSamples / AUDIO_SR, 'Live transcription fell behind; skipped 60s of audio to catch up'); }
     }
     const baseSec = (s.audioStartSec || 0) + s.audioBaseSamples / AUDIO_SR;
-    const cutSec = flush ? Math.min(pendingSec, AUDIO_MAX_STEP_SECONDS) : pickQuietCutSecond(s.levelsDb, baseSec, pendingSec);
+    const cutSec = flush || bounds ? Math.min(pendingSec, AUDIO_MAX_STEP_SECONDS) : pickQuietCutSecond(s.levelsDb, baseSec, pendingSec);
     const cutSamples = Math.max(1, Math.floor(cutSec * AUDIO_SR));
     const pcm = s.audioBuf.subarray(0, cutSamples * 2);
     const wavPath = path.join(segmentDir(s), `step-${Math.round(baseSec * 10)}.wav`);
@@ -894,6 +908,15 @@ export function createLiveManager(deps) {
   async function poll(s) {
     if (s.status !== 'recording') return;
     const segments = listSegments(s);
+    if (bounds) {
+      try {
+        const bytes = segments.reduce((sum, segment) => sum + fs.statSync(segment.filePath).size, 0);
+        if (bytes > bounds.diskBytes) { await stop(s.id, 'Rolling buffer disk limit reached.'); return; }
+      } catch {
+        await stop(s.id, 'Could not verify rolling buffer disk usage.');
+        return;
+      }
+    }
     // A segment is "complete" when a newer segment exists (ffmpeg closed it).
     const complete = segments.slice(0, -1);
     // Keep the true-duration time map current either way (one cheap ffprobe
@@ -955,7 +978,10 @@ export function createLiveManager(deps) {
   }
 
   async function resolveMediaInputs(url) {
-    const rawUrls = (await runYtDlp(['-g', '-f', 'best[height>=720][height<=1080][vcodec!=none][acodec!=none]/bestvideo[height<=1080]+bestaudio/best', '-S', 'res:1080,fps,br', '--no-playlist', '--no-warnings', url], 90000)).split(/\r?\n/).filter(Boolean);
+    const format = bounds ? `best[tbr<=${bounds.kbps}][vcodec!=none][acodec!=none]`
+      : 'best[height>=720][height<=1080][vcodec!=none][acodec!=none]/bestvideo[height<=1080]+bestaudio/best';
+    const rawUrls = (await runYtDlp(['-g', '-f', format, '-S', bounds ? 'br' : 'res:1080,fps,br',
+      '--no-playlist', '--no-warnings', url], 90000, Boolean(bounds))).split(/\r?\n/).filter(Boolean);
     if (!rawUrls.length) throw new Error('yt-dlp could not resolve a playable stream URL for that link.');
     const urls = await Promise.all(rawUrls.map(u => wrapTwitchPlaylistUrl(u)));
     const kinds = await probeMediaInputs(urls);
@@ -986,6 +1012,12 @@ export function createLiveManager(deps) {
     if (s.hasAudioPipe !== false) args.push('-vn', '-ac', '1', '-ar', String(AUDIO_SR), '-f', 's16le', 'pipe:1');
     else s.audioDead = true;
     const proc = spawn('ffmpeg', args, { windowsHide: true });
+    if (bounds) {
+      s.deadline = setTimeout(() => stop(s.id, 'Live session time limit reached.').catch(() => {}),
+        bounds.seconds * 1000);
+      s.deadline.unref();
+      proc.once('close', () => clearTimeout(s.deadline));
+    }
     try { if (proc && proc.pid) os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
     s.proc = proc;
     proc.stdout.on('data', d => feedAudio(s, d));
@@ -1000,7 +1032,7 @@ export function createLiveManager(deps) {
     proc.on('exit', code => {
       if (s.status !== 'recording') return;
       s.status = 'error';
-      s.error = `Recording stopped unexpectedly (ffmpeg exit ${code}). ${stderrTail.slice(-300)}`;
+      s.error = `Recording stopped unexpectedly (ffmpeg exit ${code}).` + (bounds ? '' : ` ${stderrTail.slice(-300)}`);
       clearInterval(s.timer);
       broadcast('live_error', { sessionId: s.id, error: s.error }); persist();
     });
@@ -1066,10 +1098,28 @@ export function createLiveManager(deps) {
   }
 
   async function start(opts) {
+    if (!bounds) return startRecording(opts);
+    if (starting || [...sessions.values()].some(s => s.status === 'recording' || s.proc?.exitCode === null && !s.proc?.signalCode)) {
+      throw new Error('A bounded live session is already running.');
+    }
+    starting = true;
+    try {
+      validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim()));
+      bounds.reserve({
+        seconds: bounds.seconds + 300,
+        bytes: Math.ceil(bounds.kbps * 125 * bounds.seconds * 1.25),
+      });
+      return await startRecording(opts);
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function startRecording(opts) {
     const url = validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim()));
     // Fail cleanly and early when the toolchain is missing.
     try { await execFileP('ffmpeg', ['-version'], 15000); } catch { throw new Error('ffmpeg is not available on this machine, so live recording cannot start.'); }
-    const info = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(title)s', '--print', '%(is_live)s', '--print', '%(id)s', url], 90000);
+    const info = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(title)s', '--print', '%(is_live)s', '--print', '%(id)s', url], 90000, Boolean(bounds));
     const [title = 'Live stream', isLiveRaw = '', streamId = ''] = info.split(/\r?\n/);
     if (/^false$/i.test(isLiveRaw.trim())) {
       throw new Error('That link is not a live stream right now (yt-dlp reports is_live=false). Paste a link to a stream that is currently live.');
@@ -1091,7 +1141,7 @@ export function createLiveManager(deps) {
       transcribePeaks: !!opts.transcribePeaks,
       clipsPerHour: clamp(opts.clipsPerHour, 1, 60, 4),
       minGapMin: clamp(opts.minGapMin, 0, 60, 2),
-      bufferMin: clamp(opts.bufferMin, 5, 120, DEFAULT_BUFFER_MIN),
+      bufferMin: bounds ? DEFAULT_BUFFER_MIN : clamp(opts.bufferMin, 5, 120, DEFAULT_BUFFER_MIN),
       decideMode: opts.decideMode === 'either' ? 'either' : 'both',
       mustClipMin: clamp(opts.mustClipMin, 0, 240, 0),
       triggerWords: String(opts.triggerWords ?? 'clip it, clip that').slice(0, 200),
@@ -1116,19 +1166,21 @@ export function createLiveManager(deps) {
     return publicSession(s);
   }
 
-  async function stop(sessionId) {
+  async function stop(sessionId, reason) {
     const s = sessions.get(sessionId);
     if (!s) throw new Error('Live session not found.');
     if (s.status === 'recording') {
       s.elapsedSeconds = Math.floor((Date.now() - new Date(s.startedAt).getTime()) / 1000);
       s.status = 'ended'; s.endedAt = new Date().toISOString();
       clearInterval(s.timer);
+      clearTimeout(s.deadline);
+      if (reason) s.error = reason;
       try { s.proc?.kill('SIGTERM'); } catch { /* already gone */ }
       try { s.chatSocket?.destroy(); } catch { /* already gone */ }
       s.chatOn = false;
       // Flush whatever audio is still waiting so the saved transcript is
       // complete (no new AI checks are started after a user stop).
-      if (s.audioPipeSeen && !s.audioDead) {
+      if (!bounds && s.audioPipeSeen && !s.audioDead) {
         s.analysisChain = (s.analysisChain || Promise.resolve())
           .then(() => transcribeStep(s, true))
           .catch(err => console.warn('Final transcription flush failed:', err.message));
