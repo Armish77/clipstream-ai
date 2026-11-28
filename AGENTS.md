@@ -49,7 +49,7 @@ Useful env vars (all optional, never commit values):
 | `ACQUISITION_*` | max concurrent jobs, max duration, max file bytes, monthly bytes, timeout |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | optional AI engines; without them the local scorer + rules engine run |
 | `ACQUISITION_REMOTE_URL` / `ACQUISITION_REMOTE_TOKEN` | split acquisition: fetch media through `scripts/acquisition-service.mjs` on a host whose egress YouTube accepts |
-| `ACQUISITION_PROVIDER` | `remote` makes the remote leg the default; unset keeps local yt-dlp first |
+| `ACQUISITION_PROVIDER` | `remote` makes the remote leg the default **and disables every local yt-dlp call** (metadata probe, subtitles, cookies, `YTDLP_PROXY`); unset keeps local yt-dlp first |
 | `ACQUISITION_SERVICE_TOKEN` | required by the microservice (it refuses to start without one) |
 
 ## Layout
@@ -92,7 +92,11 @@ Useful env vars (all optional, never commit values):
 
 - YouTube blocks the Render free instance's IP ("Sign in to confirm you're not a bot"). The supported
   answer is the **split acquisition** worker on a host whose egress is accepted — Freestyle Free is the
-  measured one (`deploy/freestyle/`, `docs/CLOUD_ARCHITECTURE.md` §2a). Do **not** add cookie, PO-token,
+  measured one (`deploy/freestyle/`, `docs/CLOUD_ARCHITECTURE.md` §2a). In `ACQUISITION_PROVIDER=remote`
+  the app must issue **no** local yt-dlp request: a leftover metadata/subtitle probe there failed
+  production on 2026-11-28 as `ProxyError: Tunnel connection failed: 403 Forbidden` before the worker
+  was reached. `tests/remote-mode-integration.test.mjs` enforces that (no `-m yt_dlp` invocation, one
+  `POST /acquire` per job, delivered MP4 as the source). Do **not** add cookie, PO-token,
   proxy or CAPTCHA evasion; a `BOTWALL` (429) is a stop signal, not a bug to route around.
   Enforced since 2026-11-28: `ErrorClassifier` marks `BOTWALL` **non-retryable**, the job runner's
   timed bot-wall retries default to **empty** (`BOTWALL_RETRY_DELAYS_MS`), and every access-avoidance
