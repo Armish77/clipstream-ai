@@ -17,6 +17,7 @@ import { createPersister } from './persist.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
+import { remoteRenderEnabled, runRemoteExport } from './render-remote.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
 
 // Process safety net (added 2026-11-27): jobs live in memory, so one stray
@@ -3806,19 +3807,36 @@ function appendWatermarkToAss(assText, durationSec) {
         );
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
-        await new Promise((resolve, reject) => {
-          const child = execFile('ffmpeg', ffmpegArgs, { timeout: 900000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
-            error => error ? reject(error) : resolve());
-          let buffer = '';
-          child.stdout.on('data', chunk => {
-            const lines = (buffer + chunk).split('\n');
-            buffer = lines.pop();
-            for (const line of lines) {
-              const match = /^out_time_us=(\d+)/.exec(line);
-              if (match) job.state.progress = Math.max(job.state.progress, Math.min(98, Math.floor(Number(match[1]) / (duration * 10000))));
-            }
+        if (remoteRenderEnabled()) {
+          // Remote HD render (Freestyle worker): the exact argument array
+          // assembled above runs on the worker under its quota ledger; the
+          // finished MP4 lands at outputPath, so the reaction/music/Drive/
+          // credit steps below are unchanged. Falls back to local rendering
+          // whenever the RENDER_* env vars are unset.
+          await runRemoteExport({
+            ffmpegArgs,
+            assPath,
+            fontsDir: FONTS_DIR,
+            outputPath,
+            onProgress: (outTimeUs) => {
+              job.state.progress = Math.max(job.state.progress, Math.min(98, Math.floor(outTimeUs / (duration * 10000))));
+            },
           });
-        });
+        } else {
+          await new Promise((resolve, reject) => {
+            const child = execFile('ffmpeg', ffmpegArgs, { timeout: 900000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+              error => error ? reject(error) : resolve());
+            let buffer = '';
+            child.stdout.on('data', chunk => {
+              const lines = (buffer + chunk).split('\n');
+              buffer = lines.pop();
+              for (const line of lines) {
+                const match = /^out_time_us=(\d+)/.exec(line);
+                if (match) job.state.progress = Math.max(job.state.progress, Math.min(98, Math.floor(Number(match[1]) / (duration * 10000))));
+              }
+            });
+          });
+        }
         {
           let reactionApplied = false;
           if (reactionFile) {

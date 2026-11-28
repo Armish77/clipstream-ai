@@ -416,3 +416,43 @@ Checked with node --check, git diff --check, five remote acquisition
 regressions, and an isolated real FFmpeg preview test. It received HTTP
 202 without a wallet, denied polling without the token, and generated
 a 360x640 square-pixel MP4 using a fixture cue. HD encoding was unchanged.
+
+## Remote HD rendering (2026-11-28, production worker live)
+
+Codex's credits ended mid-task; Muse finished the remaining items. Codex's
+interrupted ledger initialisation had NOT executed: no render service, unit
+or ledger existed on the VM or in the repo (only `.before-7c5acec` backups of
+the acquisition files show Codex's in-place update there).
+
+- **Worker** — `scripts/render-service.mjs`, deployed to the existing
+  acquisition VM as `viracut-render.service` (port 8081,
+  `https://viracut-render.style.dev`), alongside — never replacing — the
+  acquisition service. The app assembles the exact ffmpeg argument array;
+  the worker validates it (every `-i` must name an uploaded file, the only
+  absolute path allowed is the worker fonts dir, output must be `out.mp4`)
+  and executes it with no shell in a per-job directory.
+- **Persistent quota ledger** — `/var/lib/viracut-render/ledger.json`
+  (0600, atomic writes, monthly rollover). Owner-approved caps enforced by
+  worst-case reservation before a job starts, settled with measured values:
+  20 vCPU-hours/month (settled wall × vCPUs), 40 GiB-hours memory (peak RSS
+  × wall), 5 GB combined transfer (bytes in + out; inside the plan's 25 GB
+  alongside ~3.6 GB used, a 10 GB acquisition reserve and 5 GB safety),
+  1 concurrent render, per job ≤ 10 awake minutes and ≤ 500 MB.
+- **Routing** — `server/render-remote.js`; enabled only by
+  `RENDER_REMOTE_URL` + `RENDER_REMOTE_TOKEN` + `RENDER_PROVIDER=remote`.
+  Unset = local rendering, unchanged. Reaction/music/Drive/credit steps are
+  untouched because the finished MP4 lands at the normal output path.
+- **Verification (production worker, app from main + this change)** — the
+  authorised 51,040,074-byte NASA source was transcribed locally (Whisper
+  base, 33 segments) and a 30 s clip exported remotely: 13,494,501 bytes,
+  1080×1920 H.264/AAC, full decode passed, sampled frame shows burned
+  karaoke captions and the free-tier watermark; owner-only polling held
+  (wrong token → 404); with `CREDIT_ENFORCEMENT=1` a second export debited
+  exactly one credit (3 → 2). The VM ledger settled job 1 at 56 awake s,
+  112 CPU s, 37 GiB·s, 64,540,393 transfer bytes. Live stayed
+  `VIRACUT_LIVE_MODE=off`; the acquisition worker stayed healthy.
+- **Activation still owner-side** — set the three `RENDER_*` variables in
+  the Render dashboard and redeploy. Rollback is deleting them (or
+  `systemctl stop viracut-render` on the VM).
+- Tests: `tests/render-service.test.mjs` (3 tests: auth + caps, a real
+  render settling into the ledger, undeclared-input rejection + quota 429).
