@@ -5,7 +5,7 @@ name: Docker image verify
 # deploy anything and never runs on main unless this file is merged there.
 on:
   push:
-    branches: ['freebuff/8ad6709d6f924506f0a06d97']
+    branches: ['freebuff/8ad6709d6f924506f0a06d97', 'codex/caption-accuracy']
   workflow_dispatch:
 
 jobs:
@@ -60,6 +60,28 @@ jobs:
           code=$(curl -s -o /tmp/index.html -w '%{http_code}' --max-time 10 http://127.0.0.1:7860/)
           echo "GET / -> $code, $(wc -c < /tmp/index.html) bytes"
           grep -q -i "<html" /tmp/index.html || { echo "ROOT IS NOT HTML"; exit 1; }
+
+      - name: Linux caption evidence
+        if: github.ref_name == 'codex/caption-accuracy'
+        run: |
+          mkdir -p caption-evidence
+          docker run --rm -v "$PWD/caption-evidence:/evidence" viracut:verify sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends espeak-ng
+            if ! python3 -c "import faster_whisper"; then
+              echo "Production image lacks local Whisper; installing it for this test only." | tee /evidence/asr-runtime.txt
+              pip3 install --no-cache-dir --break-system-packages faster-whisper
+            fi
+            node tests/linux-caption-verify.mjs
+          '
+
+      - name: Caption evidence artifacts
+        if: always() && github.ref_name == 'codex/caption-accuracy'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-caption-evidence
+          path: caption-evidence/
+          retention-days: 3
 
       - name: Cleanup
         if: always()
