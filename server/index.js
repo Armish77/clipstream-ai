@@ -4018,15 +4018,40 @@ function appendWatermarkToAss(assText, durationSec) {
 
   if (isMedia) {
     const range = req.headers.range;
+    // Byte ranges, parsed per RFC 9110: "bytes=A-B", "bytes=A-", and the
+    // suffix form "bytes=-N" (the LAST N bytes — what a player requests
+    // when the file's index/metadata sits at the end). The end is clamped
+    // to the real file size: the previous handler returned the file's
+    // head for suffix requests and promised bytes past EOF for oversized
+    // ends, so players stalled after the first seconds waiting for data
+    // that could never arrive. Unparseable/multi-range headers are
+    // ignored and the full body is served below.
+    let rangeStart = null;
+    let rangeEnd = null;
+    let rangeInvalid = false;
     if (range) {
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = parts[0] ? parseInt(parts[0], 10) : 0;
-      const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-      const chunksize = Math.max(0, end - start + 1);
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+      if (m && (m[1] !== '' || m[2] !== '')) {
+        if (m[1] === '') {
+          rangeStart = Math.max(0, stat.size - parseInt(m[2], 10));
+          rangeEnd = stat.size - 1;
+        } else {
+          rangeStart = parseInt(m[1], 10);
+          rangeEnd = m[2] === '' ? stat.size - 1 : Math.min(parseInt(m[2], 10), stat.size - 1);
+        }
+        if (rangeStart >= stat.size || rangeStart > rangeEnd) rangeInvalid = true;
+      }
+    }
+    if (rangeInvalid) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}`, 'Accept-Ranges': 'bytes' });
+      res.end();
+      return;
+    }
+    if (rangeStart !== null) {
       res.writeHead(206, {
-        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+        'Content-Range': `bytes ${rangeStart}-${rangeEnd}/${stat.size}`,
         'Accept-Ranges': 'bytes',
-        'Content-Length': chunksize,
+        'Content-Length': rangeEnd - rangeStart + 1,
         'Content-Type': contentType,
         'Cache-Control': cacheControl
       });
@@ -4034,7 +4059,7 @@ function appendWatermarkToAss(assText, durationSec) {
         res.end();
         return;
       }
-      fs.createReadStream(filePath, { start, end }).pipe(res);
+      fs.createReadStream(filePath, { start: rangeStart, end: rangeEnd }).pipe(res);
       return;
     }
     if (req.method === 'HEAD') {

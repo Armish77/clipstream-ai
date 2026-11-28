@@ -559,3 +559,25 @@ behaviour changes are additive or admin-gated, and live clipping stays
   terminal `error` status instead of sitting in `interrupted` forever.
   Two ledger regression tests added (`tests/live-bounds.test.mjs`, 12/12
   live tests green). Production live remains `VIRACUT_LIVE_MODE=off`.
+- **Preview playback fix (2026-11-28, late).** Normal-clip previews played
+  1–2 s then stopped. Two root causes, both in the serving/playback path,
+  not the clips: (1) the static file handler's byte-range support was
+  broken — suffix ranges (`bytes=-N`, how a player fetches a file whose
+  index sits at the end) returned the file's HEAD, and ends past EOF were
+  promised unclamped (a 51 MB file "promised" ~1 GB), so players stalled
+  waiting for bytes that could never arrive. Ranges are now parsed per
+  RFC 9110 (suffix supported, end clamped, start-past-EOF → 416,
+  unparseable ignored), verified byte-for-byte with curl. (2) The
+  frontend preview used a `#t=start,end` media fragment plus the native
+  `loop` attribute (which restarts at 0:00 of the source, not the clip);
+  the fragment is gone, the clip window is enforced purely in JS
+  (seek on load, loop-back on timeupdate/ended), and starting one
+  preview now pauses all others. Previews remain free — the preview path
+  never touches billing; only HD exports debit. Also recorded: two
+  hosted process jobs on 2026-11-28 ~18:07–18:19 UTC failed with
+  "Remote worker timed out before returning media" — the acquisition
+  worker's downloads stalled in that window (its service log shows
+  download/mux TIMEOUT at 337 s/366 s); minutes later the same file
+  measured 5 s via yt-dlp and 13.7 s via curl from the VM, and a
+  production API job completed end-to-end, so the stall was a transient
+  upstream/egress slowdown, not a code regression.

@@ -2251,9 +2251,13 @@ function renderClips(clips, title, heatMap) {
   if (!grid) return;
   grid.innerHTML = clips.map((clip, idx) => {
     const videoSrc = clip.videoUrl || activeVideoUrl || '';
-    const timeHash = videoSrc ? `${videoSrc}#t=${clip.startTime},${clip.endTime}` : '';
     const centers = (clip.previewCenters || []).map(x => Math.max(0, Math.min(100, Number.isFinite(Number(x)) ? Number(x) : 50)));
-    const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${timeHash}" loop playsinline preload="metadata"></video>`;
+    // No "#t=start,end" media fragment and no native `loop`: fragments
+    // make the player depend on fragile range/fragment negotiation, and
+    // native loop restarts at 0:00 of the SOURCE, not the clip start.
+    // The clip window is enforced in JS below (seek on load, loop-back
+    // on timeupdate/ended), which is deterministic in every browser.
+    const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${videoSrc}" playsinline preload="metadata"></video>`;
 
     return `
     <div id="clip-card-${idx}" class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4 flex flex-col hover:border-purple-500/50 transition">
@@ -2412,6 +2416,25 @@ function renderClips(clips, title, heatMap) {
         vid.currentTime = clip.startTime;
         if (vidBg) vidBg.currentTime = clip.startTime;
       }
+    });
+
+    // Only one preview plays at a time: starting this clip pauses every
+    // other clip's video (and resets its play button), so previews never
+    // compete for bandwidth or talk over each other.
+    vid.addEventListener('play', () => {
+      document.querySelectorAll('video[id^="vid-"]').forEach(other => {
+        if (other === vid || other.paused) return;
+        other.pause();
+        const otherBtn = document.getElementById('playbtn-' + other.id.slice(4));
+        if (otherBtn) otherBtn.innerHTML = `<i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>`;
+      });
+      window.lucide?.createIcons();
+    });
+    // If the source itself ends inside the clip window, loop back to the
+    // clip start (the timeupdate handler covers the mid-file clip end).
+    vid.addEventListener('ended', () => {
+      vid.currentTime = clip.startTime;
+      vid.play().catch(() => {});
     });
 
     const updateCaption = () => {
