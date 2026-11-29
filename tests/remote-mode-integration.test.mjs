@@ -230,7 +230,8 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     assert.equal(requests.length, 1, `worker received ${requests.length} requests, stderr: ${stderrLog}`);
     assert.equal(requests[0].auth, 'Bearer test-token');
     assert.equal(requests[0].body.url, SOURCE_URL);
-    assert.deepEqual(Object.keys(requests[0].body).sort(), ['maxBytes', 'timeoutMs', 'url']);
+    assert.deepEqual(Object.keys(requests[0].body).sort(), ['maxBytes', 'quality', 'timeoutMs', 'url']);
+    assert.equal(requests[0].body.quality, 'auto');
     assert.equal(requests[0].headers['x-proxy'], undefined);
 
     // The delivered MP4 became the source file, so the remote leg really ran.

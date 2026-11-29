@@ -1953,12 +1953,15 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
         const jobScope = String(options.jobId || randomBytes(6).toString('hex')).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48);
         const scopedJobId = `${userScope}_${jobScope}`;
         let acqResult = null;
+        let sourceHeight = 0;
+        let sourceSizeBytes = 0;
         try {
           try {
             acqResult = await acquisitionService.acquire(inputUrl, {
               jobId: scopedJobId,
               proxyUrl: normProxy || undefined,
               provider: process.env.ACQUISITION_PROVIDER || undefined,
+              quality: options.quality || 'auto',
             });
           } catch (primaryAcqErr) {
             const canLowMemFallback = process.env.LOW_MEMORY === '1'
@@ -1973,6 +1976,8 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
             });
           }
           persistAcquisitionQuota();
+          sourceHeight = Number(acqResult.height) || 0;
+          sourceSizeBytes = Number(acqResult.sizeBytes) || 0;
           // The acquisition service already probed the file; use that duration
           // instead of relying on yt-dlp's printed metadata.
           if (!(duration > 0) && Number(acqResult.durationSec) > 0) duration = Number(acqResult.durationSec);
@@ -2056,7 +2061,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       .then(file => console.log(`Google Drive source sync complete: ${file?.name || finalVideo}`))
       .catch(err => console.warn('Google Drive source sync:', err.message));
   }
-  return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null };
+  return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null, sourceHeight, sourceSizeBytes };
 }
 
 async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
@@ -3465,6 +3470,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const payload = JSON.parse(body || '{}');
         const inputUrl = (payload.url || '').trim();
         const captionLang = ['english', 'hi'].includes(payload.captionLang) ? payload.captionLang : 'hinglish';
+        const sourceQuality = ['360', '480', '720', '1080'].includes(String(payload.quality)) ? String(payload.quality) : 'auto';
         const captionStyle = payload.captionStyle || 'hormozi';
         const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
 
@@ -3491,7 +3497,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const acqUserId = sessUser?.id || 'anon';
         const jobId = `job_${randomBytes(6).toString('hex')}`;
         const runJob = async () => {
-          const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang, { userId: acqUserId, jobId });
+          const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang, { userId: acqUserId, jobId, quality: sourceQuality });
           if (videoInfo.downloadFailed || !videoInfo.videoUrl) {
             throw new Error('Could not download video. Please check URL.');
           }
@@ -3501,6 +3507,8 @@ function appendWatermarkToAss(assText, durationSec) {
             videoTitle: videoInfo.title,
             videoUrl: videoInfo.videoUrl,
             totalDuration: videoInfo.duration,
+            sourceHeight: videoInfo.sourceHeight || null,
+            sourceSizeBytes: videoInfo.sourceSizeBytes || null,
             transcriptSource: videoInfo.transcriptSource,
             selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
             chatInfo: globalThis.lastChatInfo || null,
@@ -3936,8 +3944,16 @@ function appendWatermarkToAss(assText, durationSec) {
             assPath,
             fontsDir: FONTS_DIR,
             outputPath,
+            // Phase floors keep the progress bar honest: without them the
+            // bar sat at 0% for the whole upload of the source file
+            // (the longest single phase) and looked frozen to users.
+            onPhase: (phase) => {
+              const floor = phase === 'upload' ? 3 : phase === 'render' ? 10 : phase === 'download' ? 95 : 0;
+              job.state.progress = Math.max(job.state.progress, floor);
+            },
             onProgress: (outTimeUs) => {
-              job.state.progress = Math.max(job.state.progress, Math.min(98, Math.floor(outTimeUs / (duration * 10000))));
+              const pct = Math.floor(outTimeUs / (duration * 10000));
+              job.state.progress = Math.max(job.state.progress, Math.min(90, 10 + Math.floor(pct * 0.8)));
             },
           });
         } else {

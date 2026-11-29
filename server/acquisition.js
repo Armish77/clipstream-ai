@@ -23,6 +23,21 @@ export const ERROR_CODES = Object.freeze({
   PROVIDER_UNAVAILABLE: 'PROVIDER_UNAVAILABLE',
 });
 
+// ── Source quality selection ─────────────────────────────────────────
+// User-facing source quality for VOD/podcast acquisition. 'auto' keeps
+// the provider's configured selector (today: AVC1-first, <=720p). A
+// fixed tier caps the requested height — yt-dlp never upscales, so a
+// source below the tier simply returns its best available format, and
+// the existing max-filesize budget still rejects oversized downloads.
+export const SOURCE_QUALITIES = Object.freeze(['auto', '360', '480', '720', '1080']);
+
+export function qualityFormatSelector(quality) {
+  const q = String(quality || 'auto').toLowerCase();
+  if (!SOURCE_QUALITIES.includes(q) || q === 'auto') return null;
+  const h = Number(q);
+  return `bv*[height<=${h}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${h}][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b`;
+}
+
 export class AcquisitionError extends Error {
   constructor(code, message, options = {}) {
     super(message, options.cause ? { cause: options.cause } : undefined);
@@ -293,6 +308,27 @@ export class ErrorClassifier {
       };
     }
 
+    // Access refusals are classified BEFORE timeouts: an execFile error
+    // message echoes the full command line, which legitimately contains
+    // the literal text "--socket-timeout" — a bot-wall refusal would
+    // otherwise be misread as a (retryable) timeout.
+    if (
+      lower.includes('sign in to confirm') ||
+      lower.includes("confirm you're not a bot") ||
+      lower.includes('confirm you’re not a bot') ||
+      lower.includes('bot detection') ||
+      lower.includes('captcha') ||
+      lower.includes('po token') ||
+      lower.includes('http error 429') ||
+      lower.includes('too many requests') ||
+      statusCode === 429
+    ) {
+      // Deliberately NOT retryable. A bot wall is the source telling us to stop;
+      // retrying it is both useless and a way of leaning on someone else's
+      // access controls. The caller surfaces this and stops.
+      return { code: ERROR_CODES.BOTWALL, retryable: false, message: msg };
+    }
+
     if (
       errCode === 'ETIMEDOUT' ||
       errCode === 'ABORT_ERR' ||
@@ -329,23 +365,6 @@ export class ErrorClassifier {
       lower.includes('proxy') && (lower.includes('403') || lower.includes('502') || lower.includes('refused'))
     ) {
       return { code: ERROR_CODES.PROXY_ERROR, retryable: true, message: msg };
-    }
-
-    if (
-      lower.includes('sign in to confirm') ||
-      lower.includes("confirm you're not a bot") ||
-      lower.includes('confirm you’re not a bot') ||
-      lower.includes('bot detection') ||
-      lower.includes('captcha') ||
-      lower.includes('po token') ||
-      lower.includes('http error 429') ||
-      lower.includes('too many requests') ||
-      statusCode === 429
-    ) {
-      // Deliberately NOT retryable. A bot wall is the source telling us to stop;
-      // retrying it is both useless and a way of leaning on someone else's
-      // access controls. The caller surfaces this and stops.
-      return { code: ERROR_CODES.BOTWALL, retryable: false, message: msg };
     }
 
     if (
@@ -678,7 +697,7 @@ export class YtdlpProvider {
     return true;
   }
 
-  buildArgs({ sourceUrl, outputTemplate, maxFileSizeBytes, poToken, proxyUrl }) {
+  buildArgs({ sourceUrl, outputTemplate, maxFileSizeBytes, poToken, proxyUrl, formatSelector }) {
     const args = [
       '--no-playlist',
       '--no-warnings',
@@ -686,8 +705,21 @@ export class YtdlpProvider {
       '--restrict-filenames',
       '--merge-output-format',
       'mp4',
+      // Fail fast on a dead/slow mirror node: yt-dlp's defaults (10
+      // retries, long socket waits) can burn the whole job deadline on
+      // one bad redirect target — observed as ~5-minute stalls followed
+      // by a timeout, while a healthy node finishes in seconds. Three
+      // retries with a 20s socket timeout surface the failure quickly,
+      // and callers that retry (the acquisition worker) get a fresh
+      // attempt inside the same deadline.
+      '--socket-timeout',
+      '20',
+      '--retries',
+      '3',
+      '--fragment-retries',
+      '3',
       '-f',
-      this.formatSelector,
+      formatSelector || this.formatSelector,
       '--print-json',
       '-o',
       outputTemplate,
@@ -711,7 +743,7 @@ export class YtdlpProvider {
     return args;
   }
 
-  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl, timeoutMs, signal }) {
+  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl, timeoutMs, signal, formatSelector }) {
     const outputTemplate = path.join(jobDir, 'source.%(ext)s');
     const args = this.buildArgs({
       sourceUrl,
@@ -719,6 +751,7 @@ export class YtdlpProvider {
       maxFileSizeBytes,
       poToken,
       proxyUrl,
+      formatSelector,
     });
 
     const effectiveProxy = Boolean(proxyUrl ?? this.proxyUrl);
@@ -824,7 +857,7 @@ export class RemoteAcquisitionProvider {
     return Boolean(this.baseUrl);
   }
 
-  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes }) {
+  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, quality }) {
     if (!this.baseUrl) {
       throw new AcquisitionError(ERROR_CODES.PROVIDER_UNAVAILABLE, 'No remote acquisition service configured');
     }
@@ -843,7 +876,7 @@ export class RemoteAcquisitionProvider {
           ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         },
         // Leave room inside the existing deadline for wake, probe and response.
-        body: JSON.stringify({ url: sourceUrl, maxBytes: cap, timeoutMs: this.timeoutMs - Math.min(30_000, Math.floor(this.timeoutMs / 4)) }),
+        body: JSON.stringify({ url: sourceUrl, maxBytes: cap, timeoutMs: this.timeoutMs - Math.min(30_000, Math.floor(this.timeoutMs / 4)), quality: SOURCE_QUALITIES.includes(String(quality || 'auto')) ? String(quality || 'auto') : 'auto' }),
         signal: controller.signal,
       });
     } catch (err) {
@@ -998,6 +1031,8 @@ export class VideoAcquisitionService {
           maxFileSizeBytes: this.budget.maxFileSizeBytes,
           poToken: options.poToken,
           proxyUrl: options.proxyUrl,
+          quality: options.quality,
+          formatSelector: qualityFormatSelector(options.quality) || undefined,
         });
 
         const mediaInfo = await this.mediaValidator.validate(rawResult.filePath);

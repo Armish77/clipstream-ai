@@ -139,3 +139,17 @@ The acquisition service now requests **AVC1 (H.264) first** at 720p and in the 4
 `server/asr-requirements.txt` pins `av<19` and `opencv-python-headless<5`. faster-whisper calls `av.open(..., metadata_errors="ignore")`, which PyAV 19 removed, so a fresh install made every transcription fail with `open() got an unexpected keyword argument 'metadata_errors'`; OpenCV 5 removed `cv2.CascadeClassifier`, which `face_worker.py` needs.
 
 `npm test` runs `node --test tests/` (24 tests; the two E2E tests download a real YouTube video and render a real 1080×1920 clip). Full evidence and open items: `docs/VIRACUT_ENGINEERING_STATUS.md`; working rules for agents: `AGENTS.md`.
+
+### Preview fix, acquisition stall fix, quality selection (2026-11-29)
+
+**Preview playback (commit `093f9ce6`, live):** the static file handler's byte-range code returned the file head for suffix ranges and never clamped ends past EOF (promising ~950 MB), stalling `<video>` previews after 1–2 s; the frontend also used a `#t=start,end` fragment plus the native `loop` attribute (restarts at source 0:00). Ranges are now RFC 9110-correct (suffix, clamping, 416), previews use a plain src + JS clip loop + an `ended` restart, and starting one preview pauses the others. Verified in a real browser on production (continuous playback, seek+loop, captions, one-at-a-time, credits unchanged).
+
+**Acquisition stalls:** archive.org redirects each request to a different mirror; yt-dlp's default retry policy burned the whole 5-minute deadline on a dead node (worker journal: 314–366 s timeouts vs 8 s successes on the same file). `YtdlpProvider.buildArgs` now passes `--socket-timeout 20 --retries 3 --fragment-retries 3`, and the acquisition worker retries a TIMEOUT exactly once inside the remaining deadline (refusals never retried). The error classifier checks access refusals (BOTWALL) BEFORE timeouts — the echoed command line now contains "--socket-timeout", which otherwise misclassifies every refusal as a retryable timeout; regression tests in `tests/quality-selection.test.mjs`. The worker half is deployed on the `viracut-acquisition` VM (backups `*.before-final2`); the app half ships with this commit.
+
+**Source quality selection:** the process popup offers Auto/360p/480p/720p/1080p (VOD + podcast). `qualityFormatSelector(quality)` in `server/acquisition.js` caps the AVC1-first selector at the chosen height (yt-dlp never upscales; the 500 MB budget still applies); the choice flows to the remote worker per job; results show the actual source height + size.
+
+**Export progress:** remote exports report phases (upload 3% → render 10–90% → download 95%) instead of sitting at 0% during the upload phase.
+
+**Auth:** the degraded-mode constant fallback secret was removed (env-derived or per-process random). Sessions: 30-day HttpOnly/Secure/SameSite=Lax cookie, HMAC token, Postgres-persisted signing secret — persistence verified across a sandbox restart and a production redeploy. Logout clears the cookie only; the stateless token is not server-revoked (documented trade-off).
+
+**Caption baseline (measured, local large-v3):** LibriVox "The Raven" vs Gutenberg #1065, 172 words — app English-caption mode WER 12.21% raw / 8.82% adjusted vs 17.44% / 14.12% for a forced-English transcribe config. Hinglish WER unmeasured (no reference transcript). Full suite: 73 tests, 71 pass, 0 fail, 2 skipped (live-YouTube E2Es skip loudly where the sandbox blocks YouTube/TLS).

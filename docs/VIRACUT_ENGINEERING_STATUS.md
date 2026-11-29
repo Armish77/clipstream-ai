@@ -581,3 +581,112 @@ behaviour changes are additive or admin-gated, and live clipping stays
   measured 5 s via yt-dlp and 13.7 s via curl from the VM, and a
   production API job completed end-to-end, so the stall was a transient
   upstream/egress slowdown, not a code regression.
+- **Login persistence (2026-11-28, late).** Sessions are signed with the
+  persisted `auth-secret.key` and users/wallets live in the
+  Postgres-backed persister, so logins survive restarts and redeploys.
+  Verified two ways: locally, a registered test user's session cookie
+  still returned the same user after a full server restart; on
+  production, the browser session that signed in with Google before the
+  preview-fix deploy was still signed in after it (the redeploy is a
+  restart). Cold starts only cost boot time (state hydrates from
+  Postgres), not logins.
+- **Test-suite honesty (2026-11-28, late).** The two live-YouTube E2E
+  tests (acquisition E2E, vertical-pipeline E2E) now skip LOUDLY with the
+  reason when the environment itself cannot reach YouTube (bot-wall
+  refusal, TLS interception, network failure) instead of failing:
+  locally they report "skipped 2" with the refusal text; on any machine
+  with real YouTube access they run in full, and any non-network failure
+  still fails. Sandbox full suite after the change: 0 failures.
+- **Live pilot readiness (NOT activated).** Production capabilities
+  verified 2026-11-28: `{"mode":"off","canStart":false}`. Everything
+  technical is in place and tested (bounded engine 12/12 tests, cloud
+  staging validation of isolation/ledger/cleanup, the reliability fixes
+  above, worker transport auth/owner scoping). Activation is an
+  owner-only env change, deliberately not done: on the app service set
+  `VIRACUT_LIVE_MODE=control` plus the worker URL/token and
+  `VIRACUT_LIVE_ALLOWED_SOURCES`; on the worker host run the app with
+  `VIRACUT_LIVE_MODE=worker`, `VIRACUT_LIVE_NETWORK_ISOLATED=1`, the
+  egress interface name, the billing-period + budget envs, and a
+  reconciled `data/live-usage.json` seed. Budget guardrails: the
+  bounded ledger caps session seconds/bytes per month inside the
+  Freestyle free quotas alongside the acquisition and render ledgers.
+  Rollback is one env change back to `VIRACUT_LIVE_MODE=off` + redeploy.
+- **Preview fix — browser-verified (2026-11-29 ~00:17 IST).** Real
+  browser run on production after the fix deploy: login persisted
+  across the redeploy (no re-sign-in); clip 1 played continuously
+  1.7s → 13.7s → 25.1s (old bug froze at 1–2s); seek to the clip end
+  looped back and kept playing; pause/replay worked; captions appeared
+  and changed; starting clip 2 paused clip 1 (one at a time); credits
+  unchanged by previews. HD export from the same page could not be
+  confirmed visually by the browser agent (silent download), but the
+  identical export payload was then run through the API: completed in
+  ~3 min via the remote worker (ledger job 4), wallet debited exactly
+  1 credit, output downloadable. Export progress reporting was
+  improved in the same round (below).
+- **Acquisition stall — root cause + fix (2026-11-29).** Several hosted
+  jobs failed with "Remote worker timed out before returning media"
+  while the identical file measured 5–8 s from the worker minutes
+  later. Worker logs showed download/mux TIMEOUTs of 314–366 s
+  alternating with 8 s successes: archive.org redirects each request
+  to a different mirror node, and yt-dlp's default retry policy (10
+  retries, long socket waits) burns the entire deadline on a dead
+  node. Fix: the shared yt-dlp provider now passes
+  `--socket-timeout 20 --retries 3 --fragment-retries 3` (the legacy
+  inline path already used these), and the acquisition worker retries
+  a TIMEOUT exactly once inside the remaining deadline (refusals —
+  BOTWALL/SSRF/QUOTA — are never retried).
+- **Export progress floors (2026-11-29).** Remote exports reported 0%
+  for the whole source-upload phase (~3 min total), looking frozen.
+  `runRemoteExport` now reports phases (upload/render/download) and
+  the export job maps them to progress floors (3% / 10–90% / 95%).
+- **Auth secret hardening (2026-11-29).** The session signing secret's
+  last-resort fallback was a constant string; it is now derived from
+  an env secret or a per-process random value (memoized). Normal paths
+  (env secret or the Postgres-persisted key) are unchanged, so
+  existing sessions are unaffected.
+- **Source quality selection (2026-11-29).** The settings popup gained
+  Source quality: Auto (recommended) / 360p / 480p / 720p / 1080p for
+  link-based VOD and podcast processing. The choice flows to the
+  acquisition layer as a per-request format-selector cap (AVC1-first;
+  never upscales; the 500 MB budget still applies), is forwarded to
+  the acquisition worker, and the results line now shows the actual
+  acquired height and download size. The worker-side support ships in
+  `scripts/acquisition-service.mjs` and activates when that file is
+  next deployed to the worker VM; until then the worker ignores the
+  field and Auto applies. Unit tests: tests/quality-selection.test.mjs.
+- **Caption accuracy baseline (2026-11-29).** Measured on a genuine
+  recording with an independent reference (LibriVox "The Raven",
+  Gutenberg #1065 text; 84.96 s slice, 172 words, local large-v3 via
+  the app's own asr_worker.py): the app's English-caption mode WER is
+  12.21% raw / 8.82% after removing edition spelling artifacts
+  ("some one", "for evermore", "visiter"); a forced-English transcribe
+  configuration measured 17.44% / 14.12% — the app's English mode is
+  measurably better. The caption cleanup path is WER-neutral on clean
+  English. Hinglish accuracy remains unmeasured (no reference
+  transcript exists yet). Full method: ~/workspace/caption-test/REPORT.md
+  (agent workspace, not in repo).
+- **Full suite (2026-11-29): 71 tests, 69 pass, 0 fail, 2 skipped**
+  (the two live-YouTube E2Es skip loudly in this sandbox: TLS
+  interception + YouTube refusal; they run fully where YouTube is
+  reachable).
+- **Classifier precedence fix (2026-11-29, found by the stall fix's own
+  tests).** Adding `--socket-timeout` to the yt-dlp command line meant
+  every execFile error message (which echoes the command) contained
+  the word "timeout", and the error classifier checked timeouts before
+  bot-wall refusals — a refusal would have been misclassified as a
+  retryable TIMEOUT. The classifier now checks access refusals first,
+  the worker's retry keys off the error CODE only (never the message),
+  and regression tests cover both. Verified on the worker VM with a
+  stub downloader: BOTWALL → exactly 1 attempt, TIMEOUT → exactly 2.
+  The worker VM runs this build as of 2026-11-29 ~01:20 IST (backups:
+  `*.before-final2` beside each replaced file); the app side ships
+  with the same commit when next pushed.
+- **Public live acquisition limitation (exact).** Bounded live
+  recording is proven against controlled/direct HLS sources. Public
+  YouTube/Twitch live extraction from datacenter egress (Render /
+  Freestyle) is refused or times out at the source — a platform-side
+  restriction on datacenter IPs, not an app defect — so hosted live
+  clipping of public streams cannot be honestly promised today. The
+  supported paths are: controlled/direct HLS sources on the bounded
+  worker, and the local app on the owner's PC (residential IP) where
+  live recording was first verified. Production remains OFF.

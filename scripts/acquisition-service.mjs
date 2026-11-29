@@ -36,6 +36,7 @@ import {
   SourceValidator,
   YtdlpProvider,
 } from '../server/acquisition.js';
+import { qualityFormatSelector } from '../server/acquisition.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const TOKEN = process.env.ACQUISITION_SERVICE_TOKEN || '';
@@ -120,7 +121,28 @@ const server = http.createServer(async (req, res) => {
         await fs.mkdir(jobDir, { recursive: true });
 
         phase = 'download/mux';
-        const result = await provider.acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes: cap, timeoutMs: payload.timeoutMs, signal: work.signal });
+        const formatSelector = qualityFormatSelector(payload.quality) || undefined;
+        let result;
+        try {
+          result = await provider.acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes: cap, timeoutMs: payload.timeoutMs, signal: work.signal, formatSelector });
+        } catch (firstErr) {
+          // One fresh attempt on a TIMEOUT only: mirror/redirect targets
+          // vary per attempt, and a stalled node otherwise burns the
+          // whole deadline (observed: 315s timeout, then 8s success on
+          // the identical file). Refusals (BOTWALL/SSRF/QUOTA) are final
+          // and never retried. The retry gets whatever deadline remains,
+          // minus a safety margin, and a clean sub-directory.
+          // Code only, never the message: an execFile error message echoes
+          // the command line, which contains the literal "--socket-timeout",
+          // so a message scan would call every failure a timeout.
+          const isTimeout = firstErr && firstErr.code === 'TIMEOUT';
+          const remaining = (Number(payload.timeoutMs) || 0) - (Date.now() - startedAt);
+          if (!isTimeout || work.signal.aborted || remaining < 60_000) throw firstErr;
+          console.warn(`[acq-service] ${jobId} first attempt timed out; retrying once with ${Math.round(remaining / 1000)}s left`);
+          const retryDir = path.join(jobDir, 'retry');
+          await fs.mkdir(retryDir, { recursive: true });
+          result = await provider.acquire({ jobId, sourceUrl, jobDir: retryDir, maxFileSizeBytes: cap, timeoutMs: remaining - 15_000, signal: work.signal, formatSelector });
+        }
         phase = 'media probe';
         const media = await mediaValidator.validate(result.filePath);
         if (media.sizeBytes > cap) {

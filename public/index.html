@@ -1493,6 +1493,9 @@
         <label class="flex items-center gap-2 cursor-pointer">Framing
           <select id="opt-framing" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="face" selected>Shot Cut — frame the subject once per shot (9:16)</option><option value="smooth">Smooth Follow — gentle, slow moves</option><option value="center">Center Lock — fixed centre crop</option><option value="speed">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option><option value="split">Split screen — speaker top, gameplay below</option></select>
         </label>
+        <label class="flex items-center gap-2 cursor-pointer">Source quality
+          <select id="opt-quality" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="auto" selected>Auto (recommended)</option><option value="360">360p — smallest download</option><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p — largest download</option></select>
+        </label>
       </div>
     </div>
 
@@ -1865,7 +1868,8 @@ async function startClipping() {
   try {
     const framingChoice = document.getElementById('opt-framing')?.value || document.getElementById('vod-quick-layout')?.value || chosenFraming || 'face';
     const res = await requestEpisodeClips(pendingUploadFile, urlInput, {
-      captionLang: chosenLang, captionStyle: chosenStyle, framingStyle: framingChoice
+      captionLang: chosenLang, captionStyle: chosenStyle, framingStyle: framingChoice,
+      quality: document.getElementById('opt-quality')?.value || 'auto'
     });
     pendingUploadFile = null;
     const data = await safeReadJson(res);
@@ -1878,7 +1882,7 @@ async function startClipping() {
     }
 
     setProgress(100);
-    setProgressText(`${data.clips.length} transcript highlights from "${data.videoTitle}"`, `${data.transcriptSource || 'Transcript analyzed'} · Selected with ${data.selectionEngine || 'transcript analysis'}${data.chatInfo ? ` · Chat replay: ${data.chatInfo.totalMessages.toLocaleString()} messages · ${data.chatInfo.spikes.length} spike${data.chatInfo.spikes.length === 1 ? '' : 's'} found` : ''}`);
+    setProgressText(`${data.clips.length} transcript highlights from "${data.videoTitle}"`, `${data.transcriptSource || 'Transcript analyzed'} · Selected with ${data.selectionEngine || 'transcript analysis'}${data.sourceHeight ? ` · Source: ${data.sourceHeight}p${data.sourceSizeBytes ? ` · ${(data.sourceSizeBytes / 1048576).toFixed(1)} MB` : ''}` : ''}${data.chatInfo ? ` · Chat replay: ${data.chatInfo.totalMessages.toLocaleString()} messages · ${data.chatInfo.spikes.length} spike${data.chatInfo.spikes.length === 1 ? '' : 's'} found` : ''}`);
     activeVideoUrl = data.videoUrl;
     if (data.driveSource?.url) {
       const driveStatus = document.getElementById('drive-status');
@@ -2023,7 +2027,8 @@ document.getElementById('podcast-form').addEventListener('submit', async event =
     const res = await requestEpisodeClips(file, url, {
       captionLang: document.getElementById('podcast-lang').value,
       captionStyle: document.getElementById('podcast-style').value,
-      framingStyle: 'podcast'
+      framingStyle: 'podcast',
+      quality: document.getElementById('opt-quality')?.value || 'auto'
     });
     const data = await safeReadJson(res);
     if (!res.ok || data.error) throw new Error(data.error || 'Could not process the episode.');

@@ -81,7 +81,7 @@ export function getRenderWorkerStatus() {
  * @param {string} job.outputPath    local destination for the finished MP4
  * @param {(outTimeUs:number)=>void} job.onProgress
  */
-export async function runRemoteExport({ ffmpegArgs, assPath, fontsDir, outputPath, onProgress }) {
+export async function runRemoteExport({ ffmpegArgs, assPath, fontsDir, outputPath, onProgress, onPhase }) {
   // Map every -i input to a job-local name, in order.
   const uploads = [];
   const nameByLocalPath = new Map();
@@ -123,6 +123,7 @@ export async function runRemoteExport({ ffmpegArgs, assPath, fontsDir, outputPat
   const jobId = created.id;
 
   try {
+    onPhase?.('upload');
     for (const { local, name } of uploads) {
       const stat = fs.statSync(local);
       await api(`/jobs/${jobId}/files/${name}`, {
@@ -132,6 +133,7 @@ export async function runRemoteExport({ ffmpegArgs, assPath, fontsDir, outputPat
         duplex: 'half',
       });
     }
+    onPhase?.('render');
     await api(`/jobs/${jobId}/run`, { method: 'POST' });
 
     const deadline = Date.now() + CLIENT_TIMEOUT_MS;
@@ -147,6 +149,7 @@ export async function runRemoteExport({ ffmpegArgs, assPath, fontsDir, outputPat
       throw new Error(state.error || `Remote render ended with status ${state.status}.`);
     }
 
+    onPhase?.('download');
     const fileResponse = await api(`/jobs/${jobId}/file`);
     const tempOut = `${outputPath}.remote-tmp`;
     await pipeline(Readable.fromWeb(fileResponse.body), fs.createWriteStream(tempOut));

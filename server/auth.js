@@ -9,12 +9,14 @@ export function createAuthManager(dataDir, persister = null) {
   const usersFile = path.join(dataDir, 'users.json');
   const secretFile = path.join(dataDir, 'auth-secret.key');
 
+  let cachedSecret = null;
   function getSecret() {
-    if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
-    if (process.env.BILLING_SECRET) return process.env.BILLING_SECRET;
-    if (process.env.RAZORPAY_KEY_SECRET) return process.env.RAZORPAY_KEY_SECRET;
+    if (cachedSecret) return cachedSecret;
+    if (process.env.AUTH_SECRET) return (cachedSecret = process.env.AUTH_SECRET);
+    if (process.env.BILLING_SECRET) return (cachedSecret = process.env.BILLING_SECRET);
+    if (process.env.RAZORPAY_KEY_SECRET) return (cachedSecret = process.env.RAZORPAY_KEY_SECRET);
     try {
-      if (fs.existsSync(secretFile)) return fs.readFileSync(secretFile, 'utf8').trim();
+      if (fs.existsSync(secretFile)) return (cachedSecret = fs.readFileSync(secretFile, 'utf8').trim());
       const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
       const gen = envSeed
         ? createHash('sha256').update(`viracut-auth:${envSeed}`).digest('hex')
@@ -22,9 +24,19 @@ export function createAuthManager(dataDir, persister = null) {
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(secretFile, gen, 'utf8');
       persister?.sync('auth-secret.key', gen);
-      return gen;
+      return (cachedSecret = gen);
     } catch {
-      return 'viracut-dev-auth-secret';
+      // Degraded mode (no env secret, data dir unusable): NEVER fall back
+      // to a constant string — anyone who has read the source could forge
+      // a session for any account, including the owner. Derive from an
+      // env secret when one exists; otherwise use a per-process random
+      // secret: logins then last only until the next restart, but they
+      // cannot be forged.
+      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
+      cachedSecret = envSeed
+        ? createHash('sha256').update(`viracut-auth:${envSeed}`).digest('hex')
+        : randomBytes(32).toString('hex');
+      return cachedSecret;
     }
   }
 
