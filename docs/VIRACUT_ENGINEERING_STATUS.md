@@ -690,3 +690,62 @@ behaviour changes are additive or admin-gated, and live clipping stays
   supported paths are: controlled/direct HLS sources on the bounded
   worker, and the local app on the owner's PC (residential IP) where
   live recording was first verified. Production remains OFF.
+
+## Final production-completion mission (2026-11-29)
+
+- **Render memory restarts — root cause found and fixed.** Five
+  memory-limit restarts in 3 days (26 Nov ×2, 28 Nov ×3). Audit: all
+  media transfers already stream (acquisition download, render-worker
+  upload/download, user uploads); HD exports already serialize (429 on
+  a second). The unbounded surface was PROCESSING: any number of
+  process-video / process-upload pipelines could run at once, each
+  spawning the face-analysis Python worker + ffmpeg, and clip
+  enrichment ran 2 enrichments in parallel on hosted instances.
+  Measured on the sandbox with two concurrent uploads of the 51 MB
+  reference file (local-Whisper worst case): peak process-tree RSS
+  **808 MB** ungated vs **509 MB** serialized — the 512 MB hosted cap
+  sits between those numbers, which is the crash. Fix: a FIFO
+  heavy-pipeline gate (`withHeavySlot`, limit 1 on RENDER/LOW_MEMORY,
+  4 locally, `HEAVY_JOB_LIMIT` override) around process-video (async +
+  sync), process-upload, export framing analysis, local export renders
+  and podcast preview renders; queued async jobs show an honest
+  "In queue" status via the existing waiting-state message; hosted
+  enrichment parallelism 2 → 1; `framingCache` capped (500, mirroring
+  `subtitleCache`); upload writer respects backpressure.
+  `/api/health` now reports `memory` (rss/heap/external MB) and
+  `heavy` (limit/active/queued); slot releases and a 60 s watchdog
+  (RSS ≥ 400 MB) log `[memory]` lines for the host logs. Tests:
+  `tests/heavy-gate.test.mjs` (serialization, queue visibility, release
+  on throw). Production confirmation = health memory readings during
+  real jobs + restart absence; the gate makes the overlap that caused
+  the crashes structurally impossible.
+- **Hinglish captions — first measured baseline (local path).**
+  Fixture: a 103-word scripted Roman-Hinglish passage, TTS-spoken,
+  assembled with silence gaps (`~/workspace/hinglish-test/`). The app's
+  own `asr_worker.py` (large-v3, language auto → 'hi') transcribed it
+  mostly in Urdu script. Segment-level WER of the app's final Hinglish
+  caption text vs the script: **81.55% before** the fix below. Error
+  budget: ASR recognition errors on synthetic speech (the dominant
+  share), one ~5 s region dropped after a long pause (the same audio
+  transcribes fully in isolation — a faster-whisper decode miss; the
+  worker already runs `condition_on_previous_text: False` + VAD, so no
+  decode change was shipped unverified), and conversion losses.
+  Conversion fix shipped: the Urdu-script fallback
+  (`urduToArabicToRoman`) was the only Hinglish path NOT applying
+  loanword repair + spelling normalization — it now does, in both the
+  Hinglish and English branches, and the loanword map gained the
+  measured Urdu-skeleton forms JMI→GYM, TRINR→TRAINER, PROTIN→PROTEIN,
+  SHIK→SHAKE. Silence handling verified (0 cues start inside the two
+  >1.2 s gaps); karaoke line length max 28 chars vs the 32-char wrap.
+  English baseline unchanged (FM2: 12.21% raw / 8.82% adjusted WER,
+  local large-v3, 'The Raven'). After-fix WER is recorded in
+  `~/workspace/hinglish-test/converted-after.json` when the re-run
+  completes. Caveat: TTS speech is not field audio — treat the number
+  as a pipeline baseline, not a real-world accuracy claim. The hosted
+  path (Groq) returns Latin/Devanagari transcripts and does not hit
+  the Urdu fallback the same way.
+- **SEO:** SoftwareApplication JSON-LD added to the homepage head
+  (truthful fields only — no ratings/reviews). Sitemap, robots.txt,
+  canonical and Open Graph were already live. Search Console
+  verification + indexing remain the owner's step (needs his Google
+  login).

@@ -178,6 +178,71 @@ const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
 const processJobs = new Map();
 const gzipCache = new Map();
+
+// ─── Heavy-pipeline memory gate ─────────────────────────────────────────────
+// Root cause of the Nov 2026 Render memory-limit restarts (5 in 3 days):
+// process jobs were unbounded. One pipeline — Node + the face-analysis
+// Python worker + ffmpeg — peaks near the 512 MB hosted cap on its own;
+// two overlapping pipelines (or one pipeline plus an export's face
+// analysis) exceed it and the platform kills the process. Media transfers
+// already stream end-to-end (acquisition, render worker, uploads), so the
+// fix is admission control, not buffering: hosted runs serialize heavy
+// pipelines FIFO and extra jobs queue with a visible status instead of
+// piling into RAM. Local installs keep parallel throughput. The limit is
+// HEAVY_JOB_LIMIT when set, else 1 on hosted (RENDER / LOW_MEMORY), else 4.
+const HEAVY_JOB_LIMIT = (() => {
+  const fromEnv = parseInt(process.env.HEAVY_JOB_LIMIT || '', 10);
+  if (Number.isFinite(fromEnv) && fromEnv >= 1) return Math.min(fromEnv, 16);
+  return (process.env.RENDER === 'true' || process.env.LOW_MEMORY === '1') ? 1 : 4;
+})();
+let heavyActive = 0;
+const heavyWaiters = [];
+function heavySnapshot() {
+  return { limit: HEAVY_JOB_LIMIT, active: heavyActive, queued: heavyWaiters.length };
+}
+function memorySnapshot() {
+  const m = process.memoryUsage();
+  return {
+    rssMb: Math.round(m.rss / 1048576),
+    heapUsedMb: Math.round(m.heapUsed / 1048576),
+    externalMb: Math.round(m.external / 1048576),
+  };
+}
+function acquireHeavySlot() {
+  if (heavyActive < HEAVY_JOB_LIMIT) { heavyActive++; return Promise.resolve(); }
+  return new Promise((resolve) => heavyWaiters.push(resolve));
+}
+function releaseHeavySlot() {
+  const next = heavyWaiters.shift();
+  if (next) { next(); return; }
+  heavyActive = Math.max(0, heavyActive - 1);
+}
+const HEAVY_QUEUE_MESSAGE = 'In queue — another video is processing right now. Yours starts automatically.';
+// Runs fn holding one heavy slot. hooks.onQueued fires (once) when the
+// caller actually has to wait, so job state can show an honest "queued"
+// message; hooks.onAcquired fires when the slot is granted.
+async function withHeavySlot(fn, hooks = {}) {
+  if (heavyActive >= HEAVY_JOB_LIMIT) { try { hooks.onQueued?.(); } catch { /* status hint only */ } }
+  await acquireHeavySlot();
+  try { hooks.onAcquired?.(); } catch { /* status hint only */ }
+  const startedAt = Date.now();
+  try {
+    return await fn();
+  } finally {
+    releaseHeavySlot();
+    const mem = memorySnapshot();
+    console.log(`[memory] heavy slot released after ${Math.round((Date.now() - startedAt) / 1000)}s — rss ${mem.rssMb} MB, heap ${mem.heapUsedMb} MB, heavy ${heavySnapshot().active} active / ${heavySnapshot().queued} queued`);
+  }
+}
+// Watchdog line for the host logs: if RSS still climbs past the warn mark
+// with the gate in place, the next investigation has numbers, not guesses.
+setInterval(() => {
+  const mem = memorySnapshot();
+  if (mem.rssMb >= 400) {
+    const heavy = heavySnapshot();
+    console.warn(`[memory] WARN rss ${mem.rssMb} MB, heap ${mem.heapUsedMb} MB, external ${mem.externalMb} MB, heavy ${heavy.active} active / ${heavy.queued} queued, processJobs ${processJobs.size}`);
+  }
+}, 60_000).unref();
 const PROCESS_JOBS_FILE = path.join(DATA_DIR, 'process-jobs.json');
 // Processing jobs run in memory, but their public state is snapshotted to
 // disk (and to Postgres via the persister) on every transition, so a server
@@ -915,6 +980,11 @@ function devanagariToHinglish(text) {
 const ENGLISH_LOANWORDS = {
   KRIKET: 'CRICKET', VIKET: 'WICKET', BAITSMAN: 'BATSMAN', BAITING: 'BATTING',
   JIM: 'GYM', TEEM: 'TEAM', SKOOL: 'SCHOOL', KOLEJ: 'COLLEGE', INGLISH: 'ENGLISH',
+  // Urdu-script skeletons of the same loanwords (Whisper 'hi' often emits
+  // Urdu script for Hinglish speech; its romanizer drops short vowels, so
+  // جمی arrives as JMI, not JIM). Measured on a scripted Hinglish fixture,
+  // 2026-11-29. Only forms that are not ordinary Hindi words, as above.
+  JMI: 'GYM', TRINR: 'TRAINER', PROTIN: 'PROTEIN', SHIK: 'SHAKE',
   FON: 'PHONE', FOTO: 'PHOTO', KAMPYOOTAR: 'COMPUTER', INTARANET: 'INTERNET',
   KAIMRA: 'CAMERA', KALEJ: 'COLLEGE', KAFEE: 'COFFEE', SABSAKRAIB: 'SUBSCRIBE', CHAINL: 'CHANNEL', FIS: 'OFFICE',
   MOBAAIL: 'MOBILE', CHAARJAR: 'CHARGER', BAITAREE: 'BATTERY', KAIMARA: 'CAMERA',
@@ -1181,7 +1251,7 @@ async function convertSubtitleUncached(text, targetLang) {
     if (hasDevanagari || hasArabic) {
       const translated = await translateToEnglish(cleaned);
       if (translated && !/[\u0900-\u097F\u0600-\u06FF]/.test(translated)) return translated;
-      return hasArabic ? urduToArabicToRoman(cleaned) : restoreEnglishLoanwords(devanagariToHinglish(cleaned));
+      return hasArabic ? normalizeHinglishSpellings(restoreEnglishLoanwords(urduToArabicToRoman(cleaned))) : restoreEnglishLoanwords(devanagariToHinglish(cleaned));
     }
     return cleaned.toUpperCase();
   }
@@ -1213,7 +1283,10 @@ async function convertSubtitleUncached(text, targetLang) {
   if (hasArabic) {
     const translated = await translateToEnglish(cleaned);
     if (translated && !/[\u0900-\u097F\u0600-\u06FF]/.test(translated)) return normalizeHinglishSpellings(translated);
-    return urduToArabicToRoman(cleaned);
+    // The Urdu fallback gets the same loanword repair + spelling
+    // normalization as every other Hinglish path — it previously returned
+    // the raw romanization (JMI for "gym" stayed JMI). Measured 2026-11-29.
+    return normalizeHinglishSpellings(restoreEnglishLoanwords(urduToArabicToRoman(cleaned)));
   }
 
   return normalizeHinglishSpellings(restoreEnglishLoanwords(devanagariToHinglish(cleaned)));
@@ -2403,13 +2476,17 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
 
   // Podcast framing and preview rendering start on request. VOD still
   // analyses framing during processing and shares it with export.
-  await mapLimit(enrichJobs, (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 2 : 4, async (job) => {
+  // Hosted runs enrich one clip at a time: each enrichment spawns the
+  // face-analysis Python worker, and two in parallel plus Node approach
+  // the 512 MB hosted memory cap (see the heavy-pipeline gate above).
+  await mapLimit(enrichJobs, (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 1 : 4, async (job) => {
     const { clip, sTime, clipDur, cuesInSegment } = job;
     if (framingStyle === 'podcast') {
       clip.framingStyle = 'podcast';
       clip.previewMode = 'podcast 50/50';
     } else try {
       const framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, framingStyle === 'face' ? 'shot' : framingStyle);
+      if (framingCache.size > 500) framingCache.clear();
       framingCache.set(`${videoInfo.localPath}|${sTime}|${clipDur}|${framingStyle}`, framing);
       clip.framingStyle = framingStyle;
       clip.previewMode = framing.mode;
@@ -2603,6 +2680,8 @@ const server = http.createServer((req, res) => {
         ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
         driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
         cookiesConfigured: hasCookies,
+        memory: memorySnapshot(),
+        heavy: heavySnapshot(),
         subsystems: {
           acquisition: {
             enabled: USE_ACQUISITION_SERVICE,
@@ -3526,7 +3605,20 @@ function appendWatermarkToAss(assText, durationSec) {
           let ttlTimer = setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
           sendJson(res, 202, { jobId, status: 'running' });
           const attempt = (n) => {
-            runJob()
+            withHeavySlot(() => runJob(), {
+              onQueued: () => {
+                entry.status = 'waiting';
+                entry.message = HEAVY_QUEUE_MESSAGE;
+                persistProcessJobs();
+              },
+              onAcquired: () => {
+                if (entry.message === HEAVY_QUEUE_MESSAGE) {
+                  entry.status = 'running';
+                  delete entry.message;
+                  persistProcessJobs();
+                }
+              },
+            })
               .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; persistProcessJobs(); })
               .catch(err => {
                 if (isBotwallError(err) && n < BOTWALL_RETRY_DELAYS_MS.length) {
@@ -3553,7 +3645,7 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
 
-        const result = await runJob();
+        const result = await withHeavySlot(() => runJob());
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(result));
       } catch (err) {
@@ -3588,7 +3680,12 @@ function appendWatermarkToAss(assText, durationSec) {
     req.on('data', (chunk) => {
       received += chunk.length;
       if (received > 2 * 1024 * 1024 * 1024) { tooBig = true; req.destroy(); return; }
-      out.write(chunk);
+      // Respect the write stream's backpressure so a fast sender cannot
+      // grow an unbounded in-memory buffer ahead of the disk.
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once('drain', () => req.resume());
+      }
     });
     req.on('error', () => { try { out.destroy(); } catch {} });
     out.on('error', () => {});
@@ -3601,10 +3698,14 @@ function appendWatermarkToAss(assText, durationSec) {
         res.end(JSON.stringify({ error: 'That file is over the 2 GB upload limit.' }));
         return;
       }
+      let uploadSlotHeld = false;
       try {
         if (!fs.existsSync(savedPath) || fs.statSync(savedPath).size < 10000) throw new Error('The uploaded file looks empty or unreadable.');
         const duration = await probeDurationSeconds(savedPath);
         if (!duration) throw new Error('Could not read that video file. Try an MP4, MOV or WebM export.');
+        // The transcription + clip pipeline below is a heavy pipeline:
+        // it queues behind any running one on hosted instances.
+        await acquireHeavySlot(); uploadSlotHeld = true;
         const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
         const rawCues = asr.segments || [];
         if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
@@ -3642,6 +3743,11 @@ function appendWatermarkToAss(assText, durationSec) {
       } catch (err) {
         res.writeHead(422, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
+      }
+      if (uploadSlotHeld) {
+        releaseHeavySlot();
+        const mem = memorySnapshot();
+        console.log(`[memory] upload pipeline released — rss ${mem.rssMb} MB, heap ${mem.heapUsedMb} MB, heavy ${heavySnapshot().active} active / ${heavySnapshot().queued} queued`);
       }
     });
     return;
@@ -3770,8 +3876,8 @@ function appendWatermarkToAss(assText, durationSec) {
         let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`);
         if (!framing) {
           try {
-            framing = await buildVerticalFilter(inputVideo, startTime, duration, framingStyle === 'face' ? 'shot' : framingStyle);
-            if (template === 'podcast') framingCache.set(`${inputVideo}|${startTime}|${duration}|${framingStyle}`, framing);
+            framing = await withHeavySlot(() => buildVerticalFilter(inputVideo, startTime, duration, framingStyle === 'face' ? 'shot' : framingStyle));
+            if (template === 'podcast') { if (framingCache.size > 500) framingCache.clear(); framingCache.set(`${inputVideo}|${startTime}|${duration}|${framingStyle}`, framing); }
           } catch (frameError) {
             console.warn('Face analysis unavailable; using a centered crop:', frameError.message);
             framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false };
@@ -3781,11 +3887,11 @@ function appendWatermarkToAss(assText, durationSec) {
           const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
           fs.writeFileSync(assPath, buildKaraokeAss(timedCaptions, false, p.captionStyle || 'podcast', p.hookTitle || '', hexToAssColor(loadBrand().color), 'podcast-heading'));
           const stack = podcastStack({ ...framing, fps: 24 }, 360, 320);
-          await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo,
+          await withHeavySlot(() => new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo,
             '-stream_loop', '-1', '-t', String(duration), '-i', filler, '-filter_complex_threads', '1',
             '-filter_complex', `${stack},${assFilterArg(assPath)}[preview]`, '-map', '[preview]', '-map', '0:a?',
             '-t', String(duration), '-c:v', 'libx264', '-threads', '2', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-movflags', '+faststart', outputPath],
-            { timeout: 180000, windowsHide: true }, error => error ? reject(error) : resolve()));
+            { timeout: 180000, windowsHide: true }, error => error ? reject(error) : resolve())));
           if (!fs.statSync(outputPath).size) throw new Error('Podcast preview is empty.');
           completed = true;
           job.state = { status: 'done', progress: 100, downloadUrl: `/exports/${filename}` };
@@ -3957,7 +4063,7 @@ function appendWatermarkToAss(assText, durationSec) {
             },
           });
         } else {
-          await new Promise((resolve, reject) => {
+          await withHeavySlot(() => new Promise((resolve, reject) => {
             const child = execFile('ffmpeg', ffmpegArgs, { timeout: 900000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
               error => error ? reject(error) : resolve());
             let buffer = '';
@@ -3969,7 +4075,7 @@ function appendWatermarkToAss(assText, durationSec) {
                 if (match) job.state.progress = Math.max(job.state.progress, Math.min(98, Math.floor(Number(match[1]) / (duration * 10000))));
               }
             });
-          });
+          }));
         }
         {
           let reactionApplied = false;
@@ -4154,6 +4260,7 @@ if (BOOT_SERVICES) setInterval(() => {
 if (BOOT_SERVICES) server.listen(PORT, () => console.log(`🚀 ClipStream AI Engine live on http://localhost:${PORT}`));
 
 export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, devanagariToHinglish, convertSubtitle, makeKaraokeCues };
+export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
