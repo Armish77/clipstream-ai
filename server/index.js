@@ -1205,7 +1205,17 @@ function translateToEnglish(text) {
     const hasArabic = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF]/.test(text);
     if (!hasDevanagari && !hasArabic) return resolve(text.toUpperCase());
 
-    const fallback = () => hasArabic ? urduToArabicToRoman(text) : devanagariToHinglish(text);
+    // The offline fallback IS the caption text whenever Google is
+    // unreachable, and callers cannot tell it apart from a real
+    // translation (it is Latin, so it passes their script checks) — so
+    // it must go through the same loanword repair + spelling
+    // normalization here, or Urdu-script segments ship raw skeletons
+    // (JMI for "gym") while every other path is repaired. Both repair
+    // maps are idempotent, so callers re-applying them is harmless.
+    // Measured on the scripted Hinglish fixture, 2026-11-29.
+    const fallback = () => hasArabic
+      ? normalizeHinglishSpellings(restoreEnglishLoanwords(urduToArabicToRoman(text)))
+      : restoreEnglishLoanwords(devanagariToHinglish(text));
 
     const encoded = encodeURIComponent(text);
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encoded}`;

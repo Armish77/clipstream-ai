@@ -730,20 +730,28 @@ behaviour changes are additive or admin-gated, and live clipping stays
   transcribes fully in isolation — a faster-whisper decode miss; the
   worker already runs `condition_on_previous_text: False` + VAD, so no
   decode change was shipped unverified), and conversion losses.
-  Conversion fix shipped: the Urdu-script fallback
+  Conversion fix shipped (two rounds): the Urdu-script fallback
   (`urduToArabicToRoman`) was the only Hinglish path NOT applying
   loanword repair + spelling normalization — it now does, in both the
   Hinglish and English branches, and the loanword map gained the
   measured Urdu-skeleton forms JMI→GYM, TRINR→TRAINER, PROTIN→PROTEIN,
-  SHIK→SHAKE. Silence handling verified (0 cues start inside the two
-  >1.2 s gaps); karaoke line length max 28 chars vs the 32-char wrap.
-  English baseline unchanged (FM2: 12.21% raw / 8.82% adjusted WER,
-  local large-v3, 'The Raven'). After-fix WER is recorded in
-  `~/workspace/hinglish-test/converted-after.json` when the re-run
-  completes. Caveat: TTS speech is not field audio — treat the number
-  as a pipeline baseline, not a real-world accuracy claim. The hosted
-  path (Groq) returns Latin/Devanagari transcripts and does not hit
-  the Urdu fallback the same way.
+  SHIK→SHAKE. The first re-measurement was UNCHANGED (81.55%), which
+  exposed the actual live path: `translateToEnglish`'s offline
+  fallback returns the raw romanization, and because it is Latin it
+  passes the callers' script checks, so callers applied only spelling
+  normalization (or nothing) and never reached the repaired fallback.
+  The repair now happens inside `translateToEnglish`'s fallback
+  itself (both repair maps are idempotent, so callers re-applying
+  them is harmless). **After-fix segment WER: 77.67%** (edits 84 →
+  80 of 103 words; all four measured skeletons repaired, no other
+  output changed). Silence handling verified (0 cues start inside
+  the two >1.2 s gaps); karaoke line length max 28 chars vs the
+  32-char wrap. English baseline unchanged (FM2: 12.21% raw / 8.82%
+  adjusted WER, local large-v3, 'The Raven'). Caveat: TTS speech is
+  not field audio — treat the number as a pipeline baseline, not a
+  real-world accuracy claim. The hosted path (Groq) returns
+  Latin/Devanagari transcripts and does not hit the Urdu fallback
+  the same way.
 - **SEO:** SoftwareApplication JSON-LD added to the homepage head
   (truthful fields only — no ratings/reviews). Sitemap, robots.txt,
   canonical and Open Graph were already live. Search Console
