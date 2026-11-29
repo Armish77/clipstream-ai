@@ -38,8 +38,14 @@ function cleanWord(text) {
 
 // Per-font character advance factor so individual words sit cleanly side-by-side without overlapping.
 function fontWidthScale(fontName) {
-  if (fontName === 'Anton') return 0.80;
-  if (fontName === 'Luckiest Guy') return 0.96;
+  // Scales calibrated UP for Anton and Luckiest Guy: the old values made
+  // the width estimator systematically under-measure all-caps lines
+  // (Anton caps advance is ~0.55-0.62 em vs the 0.512 the estimator
+  // produced; Luckiest Guy ~0.72 vs 0.614), so a line "fitted" to the cap
+  // could render 10-15% wider than intended. Erring wider in the
+  // estimator only ever shrinks fitted text slightly — never overflows.
+  if (fontName === 'Anton') return 0.88;
+  if (fontName === 'Luckiest Guy') return 1.10;
   if (fontName === 'Titan One') return 1.04;
   if (fontName === 'Poppins Black') return 1.02;
   return 0.96;
@@ -76,7 +82,23 @@ function cuesToWords(cues) {
     const parts = String(cue.text || '').split(/\s+/).filter(Boolean);
     if (!parts.length) continue;
     if (cue.activeIndex === -1) {
-      words.push({ w: cleanWord(cue.text), s: Number(cue.start), e: Number(cue.end), phrase: true });
+      // No word timings (segment-level output, e.g. the Groq pipeline):
+      // split the phrase into word tokens with timings interpolated by
+      // character share, so grouping and width-fitting treat them like
+      // ordinary words. The previous behaviour pushed the WHOLE phrase
+      // as one token: it became a single group that could only shrink to
+      // the 36px floor and still overflow the 1080px frame (~1,490px
+      // wide for an 80-character phrase).
+      const start = Number(cue.start), end = Number(cue.end);
+      const totalChars = parts.reduce((a, p) => a + p.length, 0) || 1;
+      let acc = 0;
+      for (const part of parts) {
+        const w = cleanWord(part);
+        const s = start + (end - start) * (acc / totalChars);
+        acc += part.length;
+        const e = start + (end - start) * (acc / totalChars);
+        if (w) words.push({ w, s, e });
+      }
       continue;
     }
     const idx = Math.max(0, Math.min(parts.length - 1, Number(cue.activeIndex) || 0));
@@ -97,10 +119,25 @@ function cuesToWords(cues) {
   return words;
 }
 
+// A single token longer than ~24 chars (a merged ASR blob, a URL, a long
+// hashtag) can exceed the line-width cap on its own even at the minimum
+// font size. Chunk it into <=16-char pieces with subdivided timings so
+// the fitter always has something it can legally place.
+function chunkLongToken(w) {
+  if (!w || w.w.length <= 24) return [w];
+  const n = Math.ceil(w.w.length / 16);
+  const span = (w.e - w.s) / n;
+  const chunks = [];
+  for (let i = 0; i < n; i++) {
+    chunks.push({ w: w.w.slice(i * 16, (i + 1) * 16), s: w.s + span * i, e: w.s + span * (i + 1), phrase: w.phrase });
+  }
+  return chunks;
+}
+
 function groupWords(words, per) {
   const out = [];
   let cur = [];
-  for (const w of words) {
+  for (const w of (words || []).flatMap(chunkLongToken)) {
     if (w.phrase) {
       if (cur.length) out.push(cur);
       out.push([w]);

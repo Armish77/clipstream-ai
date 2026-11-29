@@ -164,7 +164,12 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
             # languages using segment timings when no word timings are available.
             attempts = [
                 ("https://api.groq.com/openai/v1/audio/transcriptions", base_fields + word_and_segment),
-                ("https://api.groq.com/openai/v1/audio/translations", base_fields + segment_only),
+                # Ask translations for word timings too: when Groq returns
+                # them, English-mode captions on non-English speech become
+                # word-timed (karaoke) instead of segment-timed. If the
+                # endpoint ignores or rejects the granularity, the bare
+                # fallback below still applies — no regression either way.
+                ("https://api.groq.com/openai/v1/audio/translations", base_fields + word_and_segment),
                 ("https://api.groq.com/openai/v1/audio/translations", base_fields),
             ]
         else:

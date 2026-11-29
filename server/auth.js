@@ -165,6 +165,7 @@ export function createAuthManager(dataDir, persister = null) {
   function signSession(user) {
     const payload = Buffer.from(JSON.stringify({
       email: user.email,
+      iat: Date.now(),
       exp: Date.now() + 30 * 24 * 3600 * 1000,
     })).toString('base64url');
     const sig = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
@@ -198,7 +199,16 @@ export function createAuthManager(dataDir, persister = null) {
       if (!data?.email || Date.now() > Number(data.exp || 0)) return null;
       const users = loadUsers();
       const u = users[normEmail(data.email)];
-      if (u) return publicUser(u);
+      if (u) {
+        // Server-side revocation: a logout (or future force-sign-out) stamps
+        // revokedBefore on the user record; every token issued before that
+        // instant is dead even if its cookie was copied. Tokens minted
+        // before this field existed carry no iat (= 0) and stay valid until
+        // the user's first revocation, so deploying this forces no logouts.
+        const revokedBefore = Number(u.revokedBefore || 0);
+        if (revokedBefore && Number(data.iat || 0) < revokedBefore) return null;
+        return publicUser(u);
+      }
       // Re-hydrate minimal session if Render ephemeral disk restarted
       if (normEmail(data.email) === ADMIN_EMAIL) {
         return upsertGoogleUser(ADMIN_EMAIL, 'Armish Khochikar');
@@ -220,6 +230,20 @@ export function createAuthManager(dataDir, persister = null) {
     res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
   }
 
+  // Revoke every session token issued so far for this user ("log out
+  // everywhere"). Persisted on the user record via saveUsers, so it
+  // survives restarts through the same disk + Postgres mirror as all
+  // other user state. Note: persister.sync is fire-and-forget (the same
+  // durability class as every state write in this app).
+  function revokeSessions(email) {
+    const users = loadUsers();
+    const u = users[normEmail(email)];
+    if (!u) return false;
+    u.revokedBefore = Date.now();
+    saveUsers(users);
+    return true;
+  }
+
   function listUsers() {
     const users = loadUsers();
     return Object.values(users).map(publicUser).sort((a, b) => String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || '')));
@@ -233,6 +257,7 @@ export function createAuthManager(dataDir, persister = null) {
     getSessionUser,
     setSessionHeader,
     clearSessionHeader,
+    revokeSessions,
     listUsers,
   };
 }

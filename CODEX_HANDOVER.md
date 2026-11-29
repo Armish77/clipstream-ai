@@ -165,3 +165,7 @@ The acquisition service now requests **AVC1 (H.264) first** at 720p and in the 4
 ### Rebrand: ViraCut → ClipNova, dual-serve phase (2026-11-29)
 
 Owner's final brand decision (risks presented + acknowledged): **ClipNova**, domain clipnova.dpdns.org (registration pending, owner-guided). Push 1: visible branding only + migration notice banner; canonical/OG/JSON-LD URLs still point at the old domain until the new domain is verified (push 2 switches them). NEVER rename localStorage keys, internal secret fallbacks, env vars, or VM slugs — they preserve accounts/credits. Permanent redirects from the old domain require the owner's separate approval. Full plan: CLIPNOVA_MIGRATION_PLAN.md.
+
+### Final Mission 4 — revocation, rate limiting, memory + caption fixes (2026-11-29)
+
+Domain migration is STOPPED by the owner: ClipNova brand, viracut.dpdns.org domain, permanently. Shipped: server-side session revocation (`iat` + per-user `revokedBefore` in auth.js; logout revokes), per-IP rate limiting (server/rate-limit.js; polling-safe limits; RATE_LIMIT=off kill-switch; XFF trusted only when RENDER=true), live-session memory pruning (bookkeeping + transcript + 25-ended-session registry cap), OAuth-state sweep, subtitleCache soft cap, legacy-renderer caption overflow fixes (phrase splitting, >24-char token chunking, Anton/Luckiest Guy estimator scales), Groq translations now request word timings, banner states the final brand/domain state. Suite: 86 tests, 84 pass, 0 fail, 2 env skips.

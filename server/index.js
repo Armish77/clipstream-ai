@@ -14,6 +14,7 @@ import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
 import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
+import { createRateLimiter } from './rate-limit.js';
 import { createPersister } from './persist.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
@@ -171,6 +172,14 @@ function persistAcquisitionQuota() {
   } catch (err) {
     console.warn('[acquisition] Could not persist quota file:', err.message);
   }
+}
+// OAuth state entries carry a 10-minute expiry that is enforced on read;
+// abandoned flows would otherwise accumulate forever. Sweep expired
+// entries opportunistically whenever a new state is minted.
+function sweepExpiredStates(map, getExp) {
+  if (map.size < 50) return;
+  const now = Date.now();
+  for (const [k, v] of map) if (getExp(v) <= now) map.delete(k);
 }
 const oauthStates = new Map();
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
@@ -1246,7 +1255,17 @@ async function convertSubtitle(text, targetLang) {
   const cacheKey = `${targetLang}|${text}`;
   if (subtitleCache.has(cacheKey)) return subtitleCache.get(cacheKey);
   const converted = await convertSubtitleUncached(text, targetLang);
-  if (subtitleCache.size > 5000) subtitleCache.clear();
+  // Soft cap: evict the oldest ~1000 entries instead of clearing the whole
+  // cache at the limit (a cliff-clear made every conversion after the cap
+  // pay full price until the cache refilled).
+  if (subtitleCache.size > 5000) {
+    let evicted = 0;
+    for (const k of subtitleCache.keys()) {
+      if (evicted >= 1000) break;
+      subtitleCache.delete(k);
+      evicted++;
+    }
+  }
   subtitleCache.set(cacheKey, converted);
   return converted;
 }
@@ -2638,6 +2657,19 @@ function isLoopbackRequest(req) {
   const a = String(req.socket?.remoteAddress || '');
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
+// Real client IP for rate limiting. Behind Render the socket address is
+// the platform router (shared by every visitor), so the first
+// x-forwarded-for hop is the client — trusted only when RENDER marks the
+// hosted deployment, mirroring isLoopbackRequest's proxy posture. On a
+// direct connection the header is ignored, so it cannot be spoofed.
+function clientIp(req) {
+  if (process.env.RENDER === 'true') {
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (xff) return xff.replace(/^::ffff:/, '');
+  }
+  return String(req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+}
+const rateLimiter = process.env.RATE_LIMIT === 'off' ? null : createRateLimiter();
 function requireOwnerAccess(req, res) {
   if (auth.getSessionUser(req)?.isAdmin || isLoopbackRequest(req)) return true;
   sendJson(res, 403, { error: 'Owner access required. Sign in as the owner.' });
@@ -2655,6 +2687,17 @@ const remoteLive = createLiveTransport({
 });
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  // Per-IP API rate limiting (server/rate-limit.js). Skipped on the
+  // bounded-live worker (its only client is the app server itself, and it
+  // is already bearer-token + single-flight protected) and for non-API
+  // traffic (static files and media ranges are not an abuse vector here).
+  if (!workerMode && rateLimiter && url.pathname.startsWith('/api/')) {
+    const verdict = rateLimiter.check({ ip: clientIp(req), method: req.method, pathname: url.pathname });
+    if (verdict.limited) {
+      res.setHeader('Retry-After', String(verdict.retryAfter));
+      return sendJson(res, 429, { error: 'Too many requests. Please slow down and try again in a few seconds.' });
+    }
+  }
   if (!workerMode && url.pathname === '/api/live/capabilities' && req.method === 'GET') {
     res.setHeader('Cache-Control', 'private, no-store');
     return sendJson(res, 200, {
@@ -2858,6 +2901,10 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
+    // Server-side revocation first: every token issued before now dies,
+    // including copies of this cookie held elsewhere. Then clear locally.
+    const me = auth.getSessionUser(req);
+    if (me) auth.revokeSessions(me.email);
     auth.clearSessionHeader(res);
     sendJson(res, 200, { ok: true });
     return;
@@ -2868,6 +2915,7 @@ const server = http.createServer((req, res) => {
     const proto = req.headers['x-forwarded-proto'] || (process.env.RENDER ? 'https' : 'http');
     const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${proto}://${req.headers.host}/drive/callback`;
     const state = randomBytes(16).toString('hex');
+    sweepExpiredStates(authOauthStates, v => v.exp);
     authOauthStates.set(state, { redirectUri, exp: Date.now() + 10 * 60 * 1000 });
     const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' });
     res.writeHead(302, { Location: `https://accounts.google.com/o/oauth2/v2/auth?${params}` });
@@ -3086,6 +3134,7 @@ function appendWatermarkToAss(assText, durationSec) {
     try {
       const auth = driveOAuthClient();
       const state = randomBytes(24).toString('hex');
+      sweepExpiredStates(oauthStates, v => v);
       oauthStates.set(state, Date.now() + 10 * 60 * 1000);
       const isYoutube = url.pathname === '/api/youtube/connect' || url.searchParams.get('service') === 'youtube';
       const targetScope = isYoutube

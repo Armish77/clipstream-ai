@@ -410,6 +410,18 @@ export function createLiveManager(deps) {
     } catch (err) { console.warn('Could not persist live sessions:', err.message); }
   }
 
+  // Ended sessions stay listed (their clips remain downloadable), but the
+  // registry itself must not grow forever: keep the newest 25 finished
+  // sessions in memory + the persisted file. Clip files on disk are not
+  // touched — only the session listing entry is retired.
+  const MAX_RETAINED_ENDED_SESSIONS = 25;
+  function pruneEndedSessions() {
+    const ended = [...sessions.values()].filter(s => s.status !== 'recording');
+    if (ended.length <= MAX_RETAINED_ENDED_SESSIONS) return;
+    ended.sort((a, b) => String(a.endedAt || a.startedAt || '').localeCompare(String(b.endedAt || b.startedAt || '')));
+    for (const s of ended.slice(0, ended.length - MAX_RETAINED_ENDED_SESSIONS)) sessions.delete(s.id);
+  }
+
   function loadPersisted() {
     try {
       if (!fs.existsSync(sessionsFile)) return;
@@ -425,6 +437,7 @@ export function createLiveManager(deps) {
           audioBuf: Buffer.alloc(0), audioTotalBytes: 0, audioBaseSamples: 0, audioLevelSec: 0, audioStartSec: 0,
           audioPipeSeen: false, audioDead: false, audioStepBusy: false, lagWarned: false, asrWarned: false });
       }
+      pruneEndedSessions();
     } catch (err) { console.warn('Could not load persisted live sessions:', err.message); }
   }
   loadPersisted();
@@ -880,6 +893,7 @@ export function createLiveManager(deps) {
       const series = await measureLoudnessSeries(seg.filePath);
       if (Number.isFinite(series.rmsDb)) {
         s.loudnessHistory.push({ segment: seg.name, at: atSec, rmsDb: Number(series.rmsDb.toFixed(2)), peakDb: Number((series.peakDb ?? -Infinity).toFixed?.(2) ?? series.peakDb) });
+        if (s.loudnessHistory.length > 600) s.loudnessHistory.splice(0, s.loudnessHistory.length - 600);
         broadcast('live_status', { sessionId: s.id, status: s.status, elapsedSeconds: publicSession(s).elapsedSeconds, loudness: s.loudnessHistory.at(-1) });
       }
       series.perSecondDb.forEach((db, i) => { s.levelsDb[atSec + i] = db; });
@@ -1005,7 +1019,20 @@ export function createLiveManager(deps) {
       const segStart = segStartAt(s, seg.index);
       if (newestStart - segStart > keepSec && !s.inUse.has(seg.name) && (!s.audioDead || s.processed.has(seg.name))) {
         try { fs.unlinkSync(seg.filePath); } catch { /* already gone */ }
+        // Prune the per-segment bookkeeping with the file: left alone,
+        // these three structures grew for the whole session even though
+        // the segment itself was long gone.
+        s.processed.delete(seg.name);
+        s.segmentBytes?.delete(seg.index);
+        if (segStart + (s.segDurations?.[seg.index] || 0) < (s.transcribedUpTo || 0)) delete s.segDurations[seg.index];
       }
+    }
+    // Transcript cues older than the retained buffer (+ a 2-minute clip
+    // lookback) can never be clipped — their segment files are gone — so
+    // drop them instead of accumulating the full session's speech.
+    if (Array.isArray(s.transcript) && s.transcript.length > 400) {
+      const cutoff = newestStart - keepSec - 120;
+      s.transcript = s.transcript.filter(c => (c.end ?? c.start ?? 0) >= cutoff);
     }
   }
 
@@ -1288,6 +1315,8 @@ export function createLiveManager(deps) {
           s.segmentBytes?.clear();
         });
       }
+      persist();
+      pruneEndedSessions();
       persist();
       broadcast('live_status', { sessionId: s.id, status: 'ended' });
     }

@@ -788,3 +788,45 @@ only on the owner's later approval. Migration plan:
   Cloud Console, verify sign-in on the new domain — then push 2
   switches canonical/OG/JSON-LD/sitemap/robots to the new domain and
   the banner gains the new address. The old domain stays active.
+
+## Final Mission 4 — launch-readiness completion (2026-11-29)
+
+Owner directive 2026-11-29: domain migration STOPPED; ClipNova brand
+on the existing viracut.dpdns.org domain is the final state. This batch:
+
+- **Session revocation (server-side):** session tokens now carry `iat`;
+  logout stamps `revokedBefore` on the user record (persisted via the
+  existing users.json + Postgres mirror) and `getSessionUser` rejects
+  any token issued before it — a copied cookie dies at logout. Legacy
+  tokens without `iat` stay valid until the user's first revocation
+  (no forced logouts on deploy). Tests: session-revocation (3).
+- **API rate limiting:** new `server/rate-limit.js`, hooked at the top
+  of the request handler for all `/api/*` (skipped in worker mode;
+  `RATE_LIMIT=off` kill-switch). Per-IP fixed 60s windows keyed on the
+  real client IP (first x-forwarded-for hop, trusted only on Render).
+  Classes sized from measured frontend polling (~120 GET/min peak):
+  polling GET 600/min, other GET 300/min, auth POST 10/min, writes
+  120/min; health + the live SSE stream exempt. Tests: rate-limit (5).
+- **Memory headroom:** live sessions no longer grow forever — segment
+  bookkeeping (processed/segmentBytes/segDurations) is pruned with the
+  rolling segment cleanup, transcript cues older than the retained
+  buffer + 2 min are dropped, loudnessHistory capped at 600, and the
+  ended-session registry keeps the newest 25 (persisted file pruned to
+  match; clip files untouched). OAuth state maps sweep expired entries;
+  subtitleCache evicts the oldest 1,000 instead of cliff-clearing.
+  Production idle footprint at deploy time: RSS 66 MB / heap 11 MB.
+- **Caption overflow (legacy/live renderer):** phrase cues (no word
+  timings) are split into word tokens with interpolated timings instead
+  of one giant token that could render ~1,490px wide on the 1,080px
+  frame; single tokens >24 chars are chunked to <=16 chars; Anton and
+  Luckiest Guy width-estimator scales corrected upward (they under-
+  measured all-caps lines by 10-15%). Tests: caption-overflow (3).
+- **Caption sync:** English-mode Groq now requests word granularities
+  from the translations endpoint too — when Groq returns word timings,
+  English captions on non-English speech become word-timed instead of
+  segment-timed; the bare-translations fallback is unchanged.
+- **Branding:** the migration banner now states the final state
+  ("ViraCut is now ClipNova — same tool, same account, same credits,
+  at the same address (viracut.dpdns.org)"); sitemap lastmod refreshed.
+  Canonical/OG/JSON-LD remain on viracut.dpdns.org by the owner's
+  decision.
