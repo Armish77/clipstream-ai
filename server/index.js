@@ -2684,7 +2684,7 @@ const server = http.createServer((req, res) => {
       const groqActive = Boolean(process.env.GROQ_API_KEY);
       sendJson(res, 200, {
         ok: true,
-        brand: 'ViraCut',
+        brand: 'ClipNova',
         cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
         asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
         ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
@@ -2975,7 +2975,7 @@ function formatAssTime(sec) {
 }
 function appendWatermarkToAss(assText, durationSec) {
   const end = formatAssTime(durationSec);
-  const line = `Dialogue: 5,0:00:00.00,${end},Default,,0,36,36,,{\\an9\\fnArial\\fs28\\b1\\1c&HFFFFFF&\\3c&H000000&\\bord1.5\\shad0\\alpha&H68&}ViraCut`;
+  const line = `Dialogue: 5,0:00:00.00,${end},Default,,0,36,36,,{\\an9\\fnArial\\fs28\\b1\\1c&HFFFFFF&\\3c&H000000&\\bord1.5\\shad0\\alpha&H68&}ClipNova`;
   return `${assText.trimEnd()}\n${line}\n`;
 }
 
@@ -3848,7 +3848,7 @@ function appendWatermarkToAss(assText, durationSec) {
         if (adUnlocked) usedAdTokens.add(adTokenStr);
         if (!previewOnly && p.removeWatermark && !isPaidUser && !adUnlocked) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the ViraCut watermark.', code: 'WATERMARK_AD_REQUIRED' }));
+          res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the ClipNova watermark.', code: 'WATERMARK_AD_REQUIRED' }));
           return;
         }
         const addWatermark = !isPaidUser && !adUnlocked;

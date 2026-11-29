@@ -757,3 +757,34 @@ behaviour changes are additive or admin-gated, and live clipping stays
   canonical and Open Graph were already live. Search Console
   verification + indexing remain the owner's step (needs his Google
   login).
+
+## Rebrand to ClipNova — dual-serve phase (2026-11-29)
+
+Owner decision (2026-11-29, with trademark/competition risks presented
+and acknowledged): the permanent brand is **ClipNova**, preferred
+domain **clipnova.dpdns.org**. Dual-serve first; permanent redirects
+only on the owner's later approval. Migration plan:
+`CLIPNOVA_MIGRATION_PLAN.md` (owner files).
+
+- Push 1 (this commit): all visible branding ViraCut → ClipNova
+  (page title/meta, sidebar/auth/footer copy, Razorpay checkout name,
+  export watermark text, `/api/health` brand, error strings) + a
+  dismissible migration notice ("ViraCut is becoming ClipNova — same
+  tool, same account, same credits. This web address keeps working.")
+  + the legal contact line no longer displays the unconfigured
+  support email.
+- **Preserved by design:** canonical / og:url / JSON-LD url still
+  point at viracut.dpdns.org until the new domain is verified live
+  (they switch in push 2); ALL localStorage keys (`viracut_wallet_id`,
+  `viracut_recovery_code`, `viracut_ad_unlock`, `viracut_pending_ref`,
+  `viracut.saved-campaigns.v1.`), the internal signing-secret fallback
+  strings, env var names, the repo name and the Freestyle VM
+  slugs/domains are unchanged — accounts, credits and saved clips are
+  unaffected.
+- Remaining (owner-guided): register clipnova.dpdns.org on DigitalPlat
+  (all five free namespaces NXDOMAIN on 2026-11-29; default 1-domain
+  account limit may need an exception), add it as a Render custom
+  domain (free HTTPS), add the new Google OAuth redirect URIs in
+  Cloud Console, verify sign-in on the new domain — then push 2
+  switches canonical/OG/JSON-LD/sitemap/robots to the new domain and
+  the banner gains the new address. The old domain stays active.
