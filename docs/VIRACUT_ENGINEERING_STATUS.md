@@ -830,3 +830,76 @@ on the existing viracut.dpdns.org domain is the final state. This batch:
   at the same address (viracut.dpdns.org)"); sitemap lastmod refreshed.
   Canonical/OG/JSON-LD remain on viracut.dpdns.org by the owner's
   decision.
+
+## Final Mission 5 — completion round (2026-11-29)
+
+- **Memory:** process-tree peak measured in the sandbox for the gated
+  pipeline (local-Whisper worst case): 471 MB baseline; subprocess
+  thread-pool caps (OMP/OpenCV/MKL=2) measured WORSE (528 MB) and were
+  NOT shipped. Production's actual Groq pipeline measured under a real
+  job: Node RSS peaked at 130 MB (health samples during a 92 s job) vs
+  the 512 MB cap. The hosted <400 MB target is met by the production
+  path with wide headroom; the local large-v3 path remains the heavy
+  worst case by design. Added: heavy-queue cap (`HEAVY_QUEUE_MAX`,
+  default 8) with a clear "Server busy" rejection, `queueMax` +
+  `uptimeSec` in /api/health.
+- **Duplicate jobs:** identical async URL submissions (same user, URL,
+  settings) return the in-flight job instead of starting a second
+  pipeline (`deduped: true` in the 202 response).
+- **Rate limiting, account-aware:** signed-in writes now also check a
+  per-account bucket, so IP rotation cannot multiply one account's
+  write allowance. Polling stays IP-keyed and generous.
+- **Captions (measured, hosted Groq, genuine speech):** LibriVox "The
+  Raven" (Gutenberg #1065 reference) through the PRODUCTION pipeline:
+  windowed WER 3.92% over the 102 reference words the clips covered
+  (local path measured 8.82% adjusted in FM2). Genuine Hinglish (mall
+  recording): coherent Roman Hinglish, 0 script leakage, 0 skeleton
+  suspects, word-timed cues. English-mode translations on Groq still
+  return segment timings only (word granularities requested since FM4;
+  Groq did not return them) — segment-timed, chunked to <=12 s cues.
+- **Live platforms — legitimacy audit (official docs, 2026-11-29):**
+  YouTube has NO official media-out API and its ToS bars downloading
+  without written permission; Kick's official API is metadata/chat
+  only. Twitch HAS an official creator-authorized route: Helix Create
+  Clip / Create Clip From VOD + Get Clips Download (GA 2025-26),
+  scopes `clips:edit` + `editor:manage:clips`/`channel:manage:clips`,
+  clips 5-60 s with landscape+portrait download URLs. Building it
+  needs the owner's Twitch developer app (client ID) — prepared in the
+  pilot package, not built. Public-platform limitation otherwise
+  stands; direct HLS + creator-supplied files remain the supported
+  paths. Production live stays OFF.
+- **SEO:** crawlable About + FAQ section added to the homepage
+  (server-rendered HTML, truthful feature copy, no live overclaims).
+
+## FM5 addendum — HD export intermittency diagnosed (2026-11-29)
+
+Browser E2E + an API reproduction caught HD exports failing: the
+remote render ran 224-319 s (worker ledger status "timeout", bytesOut
+0) against a normal 6-56 s, and the app errored with no credit charged
+(safe failure). Every component was then verified in isolation: worker
+ffmpeg benchmark fast, direct worker jobs with app-shaped args + the
+real NASA file + the exact production karaoke ASS all render in
+6-25 s, and a repeat production export completed end-to-end (worker
+awake 7 s, download 618,380 bytes, 1080x1920, exactly 1 credit
+debited). Conclusion: intermittent worker-VM slowness on the free tier
+during two windows on 2026-11-29 (13:57 and 14:16 IST), not an app or
+args defect; failures are safe (no charge) and self-recover. The FM5
+frontend batch adds the user-facing mitigations: an export-modal
+"Cancel waiting" control and a ~60 s cap on silent gateway-failure
+polling with a clear message. Also fixed from the same E2E: uploaded
+videos now return sourceHeight/sourceSizeBytes so the results line
+shows "Source: <height>p" for uploads as it already did for links.
+
+## FM5 addendum 2 — repeat-URL crash fixed (found by production verification, 2026-11-29)
+
+Production verification of the FM5 batch caught a live defect in the
+FM4 build: submitting a URL that was already in the acquisition cache
+failed with HTTP 500 "sourceHeight is not defined".
+fetchRealVideoAndCaptions declared sourceHeight/sourceSizeBytes
+inside the acquisition block, but its return statement uses them on
+every path; the cache-hit path (and any no-acquisition-service
+configuration) skipped the block and crashed. A first-time URL worked;
+any repeat URL failed. Fix: both variables are declared at function
+scope, and the cache-hit path now probes the cached file so the
+result still reports its real height and size. Included in the FM5
+batch.

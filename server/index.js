@@ -186,6 +186,15 @@ const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
 const processJobs = new Map();
+// Duplicate-submission protection: an identical async URL job (same
+// user, URL and settings) that is already waiting/running is returned
+// to the second submitter instead of starting a second pipeline that
+// would download and transcribe the same video twice.
+const activeJobKeys = new Map();
+function forgetProcessJob(jobId) {
+  processJobs.delete(jobId);
+  for (const [k, v] of activeJobKeys) if (v === jobId) activeJobKeys.delete(k);
+}
 const gzipCache = new Map();
 
 // ─── Heavy-pipeline memory gate ─────────────────────────────────────────────
@@ -206,8 +215,22 @@ const HEAVY_JOB_LIMIT = (() => {
 })();
 let heavyActive = 0;
 const heavyWaiters = [];
+// Queue cap: an unbounded FIFO turns a traffic burst (or abandoned
+// browser tabs) into a pile of stale jobs that each eventually burn a
+// full pipeline. Beyond this many waiting jobs, new heavy work is
+// rejected with a clear "server busy" instead of queueing forever.
+const HEAVY_QUEUE_MAX = (() => {
+  const fromEnv = parseInt(process.env.HEAVY_QUEUE_MAX || '', 10);
+  if (Number.isFinite(fromEnv) && fromEnv >= 0) return Math.min(fromEnv, 64);
+  return 8;
+})();
+function heavyQueueFullError() {
+  const err = new Error('Server busy — too many videos are already in the queue. Please try again in a few minutes.');
+  err.code = 'HEAVY_QUEUE_FULL';
+  return err;
+}
 function heavySnapshot() {
-  return { limit: HEAVY_JOB_LIMIT, active: heavyActive, queued: heavyWaiters.length };
+  return { limit: HEAVY_JOB_LIMIT, active: heavyActive, queued: heavyWaiters.length, queueMax: HEAVY_QUEUE_MAX };
 }
 function memorySnapshot() {
   const m = process.memoryUsage();
@@ -231,7 +254,10 @@ const HEAVY_QUEUE_MESSAGE = 'In queue — another video is processing right now.
 // caller actually has to wait, so job state can show an honest "queued"
 // message; hooks.onAcquired fires when the slot is granted.
 async function withHeavySlot(fn, hooks = {}) {
-  if (heavyActive >= HEAVY_JOB_LIMIT) { try { hooks.onQueued?.(); } catch { /* status hint only */ } }
+  if (heavyActive >= HEAVY_JOB_LIMIT) {
+    if (heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
+    try { hooks.onQueued?.(); } catch { /* status hint only */ }
+  }
   await acquireHeavySlot();
   try { hooks.onAcquired?.(); } catch { /* status hint only */ }
   const startedAt = Date.now();
@@ -1642,6 +1668,15 @@ function analyzeLocalNarrativeMoments(duration, rawCues, limit = 3) {
 
 // Duration of a local media file in seconds, via ffprobe when present and
 // an ffmpeg header parse otherwise. Returns 0 when neither works.
+function probeVideoHeight(filePath) {
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=height', '-of', 'csv=p=0', filePath],
+      { timeout: 30000, windowsHide: true }, (err, stdout) => {
+        const h = Number(String(stdout || '').trim());
+        resolve(!err && Number.isFinite(h) && h > 0 ? h : 0);
+      });
+  });
+}
 function probeDurationSeconds(filePath) {
   return new Promise((resolve) => {
     execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath],
@@ -2041,6 +2076,12 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     }
   }
   const cached = fs.existsSync(finalVideo) && fs.statSync(finalVideo).size >= 100000;
+  // Declared at function scope: the return statement below uses these on
+  // EVERY path, including the cache-hit path that skips the acquisition
+  // block entirely. (They previously lived inside that block, so any
+  // repeat URL crashed the job with "sourceHeight is not defined".)
+  let sourceHeight = 0;
+  let sourceSizeBytes = 0;
   let upgrade = false;
   if (cached && Number(lines[3]) > 0) {
     const height = await new Promise(resolve => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=height', '-of', 'csv=p=0', finalVideo],
@@ -2055,8 +2096,6 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
         const jobScope = String(options.jobId || randomBytes(6).toString('hex')).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48);
         const scopedJobId = `${userScope}_${jobScope}`;
         let acqResult = null;
-        let sourceHeight = 0;
-        let sourceSizeBytes = 0;
         try {
           try {
             acqResult = await acquisitionService.acquire(inputUrl, {
@@ -2162,6 +2201,11 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     driveUpload(finalVideo)
       .then(file => console.log(`Google Drive source sync complete: ${file?.name || finalVideo}`))
       .catch(err => console.warn('Google Drive source sync:', err.message));
+  }
+  if (!sourceHeight && fs.existsSync(finalVideo)) {
+    // Cache-hit path: report the cached file's real height/size.
+    sourceHeight = await probeVideoHeight(finalVideo);
+    try { sourceSizeBytes = fs.statSync(finalVideo).size; } catch { /* informational only */ }
   }
   return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null, sourceHeight, sourceSizeBytes };
 }
@@ -2697,6 +2741,20 @@ const server = http.createServer((req, res) => {
       res.setHeader('Retry-After', String(verdict.retryAfter));
       return sendJson(res, 429, { error: 'Too many requests. Please slow down and try again in a few seconds.' });
     }
+    // Account-aware second key for writes: a signed-in account keeps its
+    // write budget even if its IP changes (mobile networks, VPNs), so
+    // rotating IPs cannot multiply one account's write allowance. Read
+    // polling is unaffected — it stays keyed by IP only, generously.
+    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE') {
+      const sessUser = auth.getSessionUser(req);
+      if (sessUser?.id) {
+        const acctVerdict = rateLimiter.check({ ip: `acct:${sessUser.id}`, method: req.method, pathname: url.pathname });
+        if (acctVerdict.limited) {
+          res.setHeader('Retry-After', String(acctVerdict.retryAfter));
+          return sendJson(res, 429, { error: 'Too many requests from this account. Please slow down and try again in a few seconds.' });
+        }
+      }
+    }
   }
   if (!workerMode && url.pathname === '/api/live/capabilities' && req.method === 'GET') {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -2735,6 +2793,7 @@ const server = http.createServer((req, res) => {
         cookiesConfigured: hasCookies,
         memory: memorySnapshot(),
         heavy: heavySnapshot(),
+        uptimeSec: Math.round(process.uptime()),
         subsystems: {
           acquisition: {
             enabled: USE_ACQUISITION_SERVICE,
@@ -3658,10 +3717,20 @@ function appendWatermarkToAss(assText, durationSec) {
         };
 
         if (payload.async) {
+          const dedupeKey = createHash('sha256')
+            .update([acqUserId, inputUrl, captionLang, captionStyle, framingStyle, sourceQuality].join('|'))
+            .digest('hex');
+          const existingId = activeJobKeys.get(dedupeKey);
+          const existing = existingId ? processJobs.get(existingId) : null;
+          if (existing && (existing.status === 'running' || existing.status === 'waiting')) {
+            sendJson(res, 202, { jobId: existingId, status: existing.status, deduped: true });
+            return;
+          }
           const entry = { jobId, userId: acqUserId, status: 'running', createdAt: Date.now() };
           processJobs.set(jobId, entry);
+          activeJobKeys.set(dedupeKey, jobId);
           persistProcessJobs();
-          let ttlTimer = setTimeout(() => processJobs.delete(jobId), 30 * 60 * 1000).unref();
+          let ttlTimer = setTimeout(() => forgetProcessJob(jobId), 30 * 60 * 1000).unref();
           sendJson(res, 202, { jobId, status: 'running' });
           const attempt = (n) => {
             withHeavySlot(() => runJob(), {
@@ -3678,7 +3747,7 @@ function appendWatermarkToAss(assText, durationSec) {
                 }
               },
             })
-              .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; persistProcessJobs(); })
+              .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; activeJobKeys.delete(dedupeKey); persistProcessJobs(); })
               .catch(err => {
                 if (isBotwallError(err) && n < BOTWALL_RETRY_DELAYS_MS.length) {
                   // Never show the customer the sign-in/cookies error: park
@@ -3689,12 +3758,13 @@ function appendWatermarkToAss(assText, durationSec) {
                   entry.message = BOTWALL_WAIT_MESSAGE;
                   persistProcessJobs();
                   clearTimeout(ttlTimer);
-                  ttlTimer = setTimeout(() => processJobs.delete(jobId), 60 * 60 * 1000).unref();
+                  ttlTimer = setTimeout(() => forgetProcessJob(jobId), 60 * 60 * 1000).unref();
                   console.warn(`[jobs] ${jobId}: YouTube bot-wall on attempt ${n + 1}; background retry ${n + 1}/${BOTWALL_RETRY_DELAYS_MS.length} in ${Math.round(BOTWALL_RETRY_DELAYS_MS[n] / 1000)}s. Real error: ${err.message}`);
                   setTimeout(() => { entry.status = 'running'; delete entry.message; attempt(n + 1); }, BOTWALL_RETRY_DELAYS_MS[n]).unref();
                 } else {
                   entry.status = 'error';
                   entry.error = publicErrorMessage(err);
+                  activeJobKeys.delete(dedupeKey);
                   persistProcessJobs();
                   if (isBotwallError(err)) console.warn(`[jobs] ${jobId}: YouTube bot-wall retries exhausted. Real error: ${err.message}`);
                 }
@@ -3761,9 +3831,13 @@ function appendWatermarkToAss(assText, durationSec) {
       try {
         if (!fs.existsSync(savedPath) || fs.statSync(savedPath).size < 10000) throw new Error('The uploaded file looks empty or unreadable.');
         const duration = await probeDurationSeconds(savedPath);
+        const sourceHeight = await probeVideoHeight(savedPath);
+        let sourceSizeBytes = 0;
+        try { sourceSizeBytes = fs.statSync(savedPath).size; } catch { /* size is informational only */ }
         if (!duration) throw new Error('Could not read that video file. Try an MP4, MOV or WebM export.');
         // The transcription + clip pipeline below is a heavy pipeline:
         // it queues behind any running one on hosted instances.
+        if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
         await acquireHeavySlot(); uploadSlotHeld = true;
         const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
         const rawCues = asr.segments || [];
@@ -3776,6 +3850,8 @@ function appendWatermarkToAss(assText, durationSec) {
           rawCues,
           localPath: savedPath,
           transcriptSource: `local Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto-detected'}) · uploaded file`,
+          sourceHeight: sourceHeight || null,
+          sourceSizeBytes: sourceSizeBytes || null,
           driveSource: null,
           driveSourceError: null
         };
@@ -3791,6 +3867,8 @@ function appendWatermarkToAss(assText, durationSec) {
           videoTitle: videoInfo.title,
           videoUrl: videoInfo.videoUrl,
           totalDuration: videoInfo.duration,
+          sourceHeight: videoInfo.sourceHeight || null,
+          sourceSizeBytes: videoInfo.sourceSizeBytes || null,
           transcriptSource: videoInfo.transcriptSource,
           selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
           chatInfo: globalThis.lastChatInfo || null,
