@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://viracut.dpdns.org/sitemap.xml
+Sitemap: https://clipvoro.net/sitemap.xml
