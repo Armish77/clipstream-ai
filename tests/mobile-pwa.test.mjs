@@ -59,5 +59,5 @@ test('service worker can never cache private or dynamic surfaces', () => {
 test('server serves PWA assets with correct types and fresh sw.js', () => {
   assert.ok(server.includes("'.webmanifest': 'application/manifest+json'"), 'manifest MIME');
   assert.ok(server.includes("'.png': 'image/png'"), 'icon MIME');
-  assert.ok(server.includes("safePath === 'sw.js'"), 'sw.js is no-cache');
+  assert.ok(server.includes("safePath === '/sw.js'"), 'sw.js is no-cache (safePath keeps its leading slash)');
 });

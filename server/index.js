@@ -4584,7 +4584,7 @@ function appendWatermarkToAss(assText, durationSec) {
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   // The service worker script and the manifest must never be served stale:
   // a cached sw.js would delay PWA updates by a day.
-  const cacheControl = (ext === '.html' || ext === '.webmanifest' || safePath === 'sw.js') ? 'no-cache' : 'public, max-age=86400';
+  const cacheControl = (ext === '.html' || ext === '.webmanifest' || safePath === '/sw.js' || safePath === 'sw.js') ? 'no-cache' : 'public, max-age=86400';
   const isMedia = ext === '.mp4' || ext === '.webm';
 
   if (isMedia) {
