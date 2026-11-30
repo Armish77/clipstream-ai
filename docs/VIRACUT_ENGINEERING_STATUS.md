@@ -1,0 +1,905 @@
+# ViraCut — Engineering Status
+
+Living document. Update it in the same commit as any change it describes.
+Last updated: **2026-11-28** (bounded live staging tooling; branch `codex/final-live-production`).
+
+## Where things stand
+
+| Area | State |
+| --- | --- |
+| Local full pipeline (acquire → captions → select → reframe → render) | **Verified end-to-end on 2026-11-27** against the authorised NASA source |
+| Test suite | **35 / 35 passing** (`npm test`), including 2 live E2E that download real YouTube video |
+| H.264/AVC1 acquisition optimisation | **Done** (selector + low-memory leg) |
+| Export size/speed | **Fixed and benchmarked**: 25 MB / 8946 kbps → **7.90 MB / 2872 kbps**, 59.6 s → **14.4 s** |
+| YouTube acquisition mechanism | **Diagnosed: per-ASN reputation**, not code. Cookieless datacenter download works here (2.7 s) |
+| Split acquisition (remote microservice) | **Implemented, tested and live-verified** (`scripts/acquisition-service.mjs` + `RemoteAcquisitionProvider`). `ACQUISITION_PROVIDER=remote` now performs **no local yt-dlp call at all** (fixed 2026-11-28, see below) |
+| Freestyle Free acquisition worker | **Deployed and verified on the owner's own Free account (2026-11-28)**: `viracut-acquisition` VM (2 vCPU/4 GiB, 60 s idle), `https://viracut-acq.style.dev` live, **6/6 acceptance checks** incl. complete 51 MB and 161 MB MP4s, idle pause→wake measured (`deploy/freestyle/`) |
+| AI (model) clip selection | **Still unverified** — no `GEMINI_API_KEY`/`GROQ_API_KEY` in this environment; local scorer verified |
+| Zero-cost cloud staging deploy | **Not performed** — no Render/Leapcell credentials; production untouched. The verdict is in `docs/CLOUD_ARCHITECTURE.md` |
+| Bounded live worker (`codex/final-live-production`) | Engine, quota ledger and authenticated transport implemented by Codex on top of `cea74b3`. **Locally verified 2026-11-28**: `tests/live-bounds.test.mjs` (8 tests) proves ledger capacity/period enforcement, disk-cap and transfer-cap session stops, **buffer rollover** and stop cleanup against a controlled fixture. Staging tooling in `deploy/freestyle-live/` (orphan inspection, quota reconciliation, isolation-gated provisioning, resource sampler). **Cloud staging run completed 2026-11-28**: isolation enforced and probed on the VM, ledger reservations reconciled (715 awake seconds, ~293 MB), kernel tc/tbf refused so transfer enforcement is the app-level rate-and-time cap, service-stop process cleanup proven; a real cloud recording was blocked by source-platform extraction refusal from the datacenter egress (YouTube resolve >150 s, Twitch refused) — see `docs/BOUNDED_LIVE_STATUS.md` addendum 2 |
+
+## YouTube acquisition scope (2026-11-27, latest session)
+
+Narrowed to one question: can the acquisition worker live on a genuinely free host that YouTube's
+egress policy accepts, with complete MP4 delivery? Answer and evidence in
+`docs/CLOUD_ARCHITECTURE.md` §2a; runbook in `deploy/freestyle/README.md`.
+
+- **Leapcell is out.** Its docs cap HTTP responses at 5–6 MB and outbound at 2 GB/month, so the
+  streaming design can never deliver a real source. Nothing in the code streamed differently would fix
+  a cap on the response itself.
+- **Freestyle Free is the candidate.** 50 GB/month transfer both directions, 200 vCPU-h + 400 GiB-h,
+  4 vCPU/8 GiB per VM, free `<label>.style.dev` HTTPS domains, no card to start, and
+  `idleTimeoutSeconds` pause + wake-on-request — i.e. an on-demand worker that costs nothing while idle.
+- **Verified on that egress** (this host *is* a Freestyle VM, egress AS36320): 51 MB and 161 MB sources
+  acquired cookieless and delivered **complete** through a public HTTPS `*.style.dev` edge to an
+  external client, SHA-256 identical to the in-VM run. Auth (401) and the SSRF gate (400) still hold.
+- **New, additive only:** `deploy/freestyle/{README.md,deploy.mjs,bootstrap.sh,verify.mjs,package.json}`.
+  No application code, export path, UI or production setting was touched.
+
+## Deployed on the owner's own Free account (2026-11-28)
+
+Auth first: the workspace's injected `FREESTYLE_API_KEY` was a stale 22-byte key **id**; the real
+`token` from `freestyle tokens create` (67 bytes) is what authenticates. Never printed anywhere.
+
+```
+VM        viracut-acquisition · vm-6678a5b1… · 2 vCPU / 4 GiB (ubuntu-sm) · idle 60 s · egress 208.72.218.131 AS36320
+service   viracut-acquisition.service active (systemd, Restart=always) · yt-dlp 2026.11.23 · node v26.13.1 · ffmpeg 6.1.1
+edge      https://viracut-acq.style.dev  → /healthz ok (provider=ytdlp, maxBytes=524288000)
+idle      paused with runSeconds frozen at 116 across 95 s of silence; a public GET woke it in 1871 ms
+accept    6/6 — 401, SSRF 400, 51 040 074 B archive.org (sha256:b6e5e4d0…), 161 192 090 B YouTube (fmt 298+140)
+```
+
+- **Defect found by deploying, now fixed:** `/opt` had no `package.json`, so `server/acquisition.js`
+  was parsed as CommonJS and the service restart-looped (`Named export 'ERROR_CODES' not found`).
+  `bootstrap.sh` writes `{"type":"module"}` and runs an ESM import smoke test before systemd starts.
+- **Free plan caps found:** `autoDeleteSeconds = 2592000` (30 days not running ⇒ deleted). Recovery is
+  re-running `deploy.mjs`; nothing depends on the VM's disk.
+- **Not measurable:** the API has no usage endpoint, so remaining monthly transfer is documented-only
+  (50 GB, both directions). Render was **not** changed; steps are in `deploy/freestyle/README.md` §4.
+
+## Integration with main (2026-11-28, final session)
+
+`main` had moved once since this branch started (`3153bae`, a pytubefix last-resort fetch leg). It was
+merged, not rebased, so nothing on `main` is rewritten: **no conflict**, and the branch is now
+`main + 7` with all of production's code present.
+
+```
+merge            58c2988  (main 3153bae + branch) — auto-merged server/index.js, no markers
+files vs main    25 files: +4614 / −81   (server/index.js +565, acquisition.js new, tests +880, docs ~800)
+UI / scaffold    none — no file under public/ or src/ changed
+package.json     scripts only (test, probe, bench:export, acq-service)
+secrets          no .env / .token / key ever committed (history scanned); only .env.example
+```
+
+**Test results on the merged tree** (`node --test`, Node 24, ffmpeg/yt-dlp on PATH):
+
+```
+37 / 37 pass — acquisition, planning, remote-acquisition, regression suites (2 live-network tests skipped by name)
+2 live-network tests FAIL with BOTWALL on this host: Sign in to confirm you're not a bot
+```
+
+The BOTWALL is the documented per-request screen, not a regression: **the deployed worker fetched the
+same 161 192 091-byte source with HTTP 200 minutes later**, from an egress in the same range, with the
+identical yt-dlp arguments (no proxy, no PO token). Local test invocations are being challenged
+intermittently; the remote path is the supported one. Per `AGENTS.md`, a `BOTWALL` is a stop signal —
+no cookie/PO-token/proxy workaround was added.
+
+**`npm test` script fixed:** it was `node --test tests/`, which Node 24 resolves as a module path and
+fails with `Cannot find module '…/tests'`. It is now `node --test tests/*.test.mjs`, which works on
+Node 18+ and matches the documented `npm test`.
+
+## Production readiness (2026-11-28, final)
+
+Owner decisions applied: PR stays whole; access-avoidance fallbacks disabled; BOTWALL stops acquisition;
+worker recovery automated within the Free tier; no paid service, no card, no laptop in the loop.
+
+```
+BOTWALL policy     ErrorClassifier -> retryable: false (was true)
+                   BOTWALL_RETRY_DELAYS_MS default '' (was 90s,240s,420s — 3 background re-attempts)
+                   user-facing text no longer promises automatic retries
+Workarounds GONE   Deleted, not gated: ALLOW_ACCESS_WORKAROUNDS, Piped mirrors, GitHub fetch worker
+                   (+ .github/workflows/fetch-worker.yml), bgutil PO-token provider + --extractor-args,
+                   WARP SOCKS egress, server/fetch_pytube.py, fetchViaPytubeFix(). Dockerfile loses the
+                   bgutil clone, the WARP download and the git/PySocks packages that only served them.
+Tests              38/38 offline pass, including a new case proving a BOTWALL makes exactly one
+                   provider call with no fallback (tests/regression.test.mjs)
+                   2 live-network E2E still FAIL with BOTWALL on this host — unchanged, reported honestly
+Remote integration deploy/freestyle/verify.mjs over the public edge: 5/5 (health, identity, 401,
+                   SSRF 400, archive.org) — 48.7 MB in 5961 ms, 1280x720 h264 76.8 s, sha256:b6e5e4d0…
+Rollback           deleting ACQUISITION_PROVIDER alone returns the default leg to local yt-dlp
+                   (providers ['ytdlp','remote'], resolution -> ytdlp); deleting the URL unregisters
+                   remote entirely (providers ['ytdlp']) — measured, not assumed
+Recovery           deploy/freestyle/ensure.mjs run against the live VM: first /healthz timed out on a
+                   cold resume, it started the VM once, re-checked -> healthy, exit 0, token unchanged
+                   .github/workflows/acquisition-recovery.yml: monthly + manual, needs 2 repo secrets
+```
+
+The 30-day plan window is an **inactivity** clock (`ttlSeconds: never`, `autoDeleteFromPlan: true`), so
+any run resets it; the monthly job is normally a single health check (~1 s of VM time). If the VM was
+deleted, `ensure.mjs` recreates it from `ACQUISITION_SERVICE_TOKEN` in repo secrets, so the token Render
+already holds keeps working — that preservation is the whole reason the script refuses to run without it.
+
+## Remote-mode integration fix (2026-11-28)
+
+Production returned `ProxyError: Tunnel connection failed: 403 Forbidden` once
+`ACQUISITION_PROVIDER=remote` was set. The worker was fine; the defect was in
+`fetchRealVideoAndCaptions()`, which still ran the **local** yt-dlp metadata/subtitle probe
+(`--write-auto-subs --write-subs --skip-download`, plus `--cookies` and the legacy `YTDLP_PROXY`)
+before invoking `RemoteAcquisitionProvider`. That probe is the one network call the split exists to
+avoid, so it failed first from Render's egress and the remote leg was never reached.
+
+```
+remote mode    no local yt-dlp at all: no metadata probe, no subtitle pass, no cookie jar, and
+               YTDLP_PROXY is neither read nor forwarded. Title comes from the worker's
+               x-source-title header; duration/height from ffprobe on the delivered MP4; captions
+               from the existing transcribeCachedSource() Whisper pipeline
+BOTWALL fix    ''.split(',') is [''], and Number('') is 0, so the "empty" BOTWALL_RETRY_DELAYS_MS
+               default actually contained one 0 ms retry and a refusal was re-attempted once.
+               Empty entries are now filtered out, and a BOTWALL is rethrown even when a cached
+               copy of the source exists
+Tests          40/40 offline pass. New tests/remote-mode-integration.test.mjs boots the real server
+               against a stand-in worker and asserts: exactly one POST /acquire per job, no
+               "-m yt_dlp" invocation at all (sentinel python shim), no proxy forwarded, the
+               delivered MP4 becomes the job's source file, and a 429 refusal stops after one
+               worker call with the refusal shown to the user
+Live check     server/index.js in remote mode against the deployed worker, archive.org source:
+               51,040,074 bytes, h264 1280x720 76.76 s, 0 local yt-dlp invocations
+Not verified   captions/export end-to-end on this host: no faster-whisper/Python here, so the live
+               job stops at transcription ("Local media worker returned invalid JSON"). Reported,
+               not hidden
+```
+
+**Not claimed:** YouTube acquisition is not permanently fixed. Whether a source is released to a given
+ASN is the source's decision and can be challenged at any time; the supported path is the split worker,
+and a `BOTWALL` is surfaced to the user with upload offered as the reliable alternative.
+
+## Final mission (2026-11-27, later session)
+
+Full reasoning, provider facts with sources, capacity model and owner actions live in
+**`docs/CLOUD_ARCHITECTURE.md`**. Summary of what changed in code:
+
+1. **YouTube is blocked per ASN, not per architecture** (measured). Cookieless yt-dlp from this VM's
+   egress (AS36320, datacenter) downloaded in 2.69 s with no proxy, no cookies, no PO token. Render's
+   AWS range is rejected; this range is not. New `npm run probe` (`scripts/cloud-probe.mjs`) answers
+   "is this host allowed?" in one command and emits a JSON report (egress ASN, acquisition result and
+   failure class, format, 6 s encode with wall time and peak RSS).
+2. **Split acquisition architecture** (the zero-cost way around a blocked app host):
+   `scripts/acquisition-service.mjs` serves `/healthz`, `/identity` and `/acquire` (Bearer-token auth,
+   SSRF gate, byte cap, per-request temp dir); `RemoteAcquisitionProvider` streams the media to disk
+   with a hard cap. Enabled by `ACQUISITION_REMOTE_URL` + `ACQUISITION_PROVIDER=remote`; unset means
+   today's local behaviour.
+3. **Export quality profiles** (`server/export-profiles.js`): high / standard / low, one decision for
+   resolution + CRF + preset + thread count + **30 fps cap** + audio; `POST /api/export-high-res`
+   accepts `quality` and echoes `qualityProfile`. Benchmarks in §4 of the architecture doc.
+4. **Real bug fixed:** `hasFiller` was read before its `const` declaration in the export handler, so
+   **every 1:1 and 16:9 export returned 500** with a TDZ error.
+5. **Clip count + heat map on short sources** (`server/clip-planning.js`): the target is now capped by
+   feasible non-overlapping slots (77 s → 2, not 3), start separation scales with window length, and
+   heat weights renormalise over the signals a source actually has. The previously empty heat map now
+   returns 8 buckets with a peak at 20 s (max heat 0.74).
+6. **Security:** `/api/process-video` now validates the URL with `SourceValidator` *before* any job
+   starts, so disabling the acquisition service no longer disables the SSRF gate; the microservice
+   applies the same gate (verified: `http://127.0.0.1:8080/healthz` → 400).
+7. **`main` merged into the work branch** (fast-forwardable, no conflicts) so the pytubefix fallback
+   leg ships together with these changes.
+
+## Previous session (earlier on 2026-11-27)
+
+## Completed in this session
+
+### 1. H.264/AVC1 acquisition (the interrupted optimisation)
+
+The yt-dlp selector asked for `bv*[height<=720][ext=mp4]`, which YouTube happily satisfies with an
+**AV1** rendition (AV1 is served inside MP4 and usually ranks highest). `fetchRealVideoAndCaptions`
+then re-encoded the entire file to H.264 at 8 Mbps (`getH264EncoderArgs('8000k')`) before the browser
+would preview it — the slowest, most memory-hungry step in acquisition on the 512 MB Render free plan,
+plus a whole generation of quality loss.
+
+Measured on 2026-11-27 with yt-dlp 2026.11.23:
+
+```
+video dQw4w9WgXcQ   old selector -> 398+140  av01.0.05M.08  720p   (needs AV1->H.264 re-encode)
+                    new selector -> 136+140  avc1.4D401F     720p   (already H.264)
+video Ohc6WoPROxc   old selector -> 298+140  avc1.4D4020     720p
+                    new selector -> 298+140  avc1.4D4020     720p   (unchanged, no regression)
+```
+
+- `server/acquisition.js` (`YtdlpProvider`): new default selector
+  `bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b`
+- `server/index.js`: `DEFAULT_ACQUISITION_FORMAT` matches it; `LOW_MEM_FALLBACK_FORMAT` now asks for
+  AVC1 first at 480p/360p too (the low-memory leg exists precisely to survive OOM, so it must not
+  schedule an AV1 transcode).
+- Fallback legs are unchanged, so sources without an AVC1 stream still work.
+
+### 2. Duration was 0 for direct links (real bug, fixed)
+
+Direct sources (archive.org, Drive, a plain `.mp4`) and cache hits left `videoInfo.duration` at 0,
+because the code only read it from yt-dlp's printed metadata (the generic extractor prints `NA`) and
+threw away `acqResult.durationSec` that the acquisition service had already probed. Duration 0 feeds
+the clip-count formula and the heat-map bucketing, so the job produced one clip with an empty graph.
+
+Fix: use `acqResult.durationSec` when the metadata path gave nothing, then fall back to
+`probeDurationSeconds()` on the cached/final file. Verified:
+
+```
+before: totalDuration 0        -> 1 clip, heat map empty
+after:  totalDuration 76.8     -> clip 8.11-31.15 (23.04s, score 53, 83 cues)
+        log: "[duration] probed 76.80s from jsc2019m000512_..._MP4.mp4"
+```
+
+### 3. Whisper dependency breakage (fixed in requirements)
+
+A fresh `pip install faster-whisper` pulls **PyAV 19**, which removed the `metadata_errors` keyword
+that faster-whisper passes to `av.open()`. Every transcription then fails with
+`open() got an unexpected keyword argument 'metadata_errors'` — on a clean Render image this would
+kill captioning entirely. Verified: av 19.0.2 fails, av 18.0.0 / 17 / 16.1 / 15.1 accept it.
+`server/asr-requirements.txt` now pins `av<19` and `opencv-python-headless<5` (the latter for
+`face_worker.py`, since OpenCV 5 removed `cv2.CascadeClassifier`).
+
+### 4. Test + docs plumbing
+
+- `npm test` script added (`node --test tests/`); the suite previously had no entry point.
+- New regression test: "Acquisition codec: H.264/AVC1-first format selection" (asserts the selector
+  starts with an `avc1` leg and still carries the MP4 / merged / single-file fallbacks).
+- `AGENTS.md` added; this document added.
+
+## Verification evidence (2026-11-27)
+
+Environment: Linux, Node 26.13.1, ffmpeg 7.0.2 static, ffprobe 4.0.2 static, yt-dlp 2026.11.23,
+faster-whisper 1.2.1 on CPU with `CLIPSTREAM_ASR_MODEL=base`, av 18.0.0, OpenCV 4.14.0.
+
+Source (authorised downloadable copy): `archive.org/details/jsc2019m000512_T_60_Seconds_with_Jessica_Meir`
+→ `…_MP4.mp4`, 51 MB, 1280×720, 76.8 s.
+
+1. **Acquisition** — `POST /api/process-video` with that HTTPS URL; 51 MB fetched via the acquisition
+   service, quota file written (`data/acquisition-quota.json`).
+2. **Audio extraction + transcription** — `server/asr_worker.py` run directly and through the job:
+   `model: base | language: en | 6 segments`, real content ("What's your favorite color? Favorite
+   book …"). No hardcoded or mocked transcript.
+3. **Clip selection** — local transcript scorer (`GEMINI_API_KEY` absent), 1 clip 8.11→31.15 s,
+   viral score 53.
+4. **Captions** — 83 timed cues, word-highlight karaoke (verified in the rendered frame).
+5. **Reframe + render** — `POST /api/export-high-res`, `template: full`, `framingStyle: face`
+   → `framingMode: "shot cut"`, 59.6 s.
+6. **FFprobe validation of the deliverable**:
+   ```
+   format: mov,mp4,m4a  duration 23.057 s  bitrate 8946 kbps
+   video: h264 1080x1920 yuv420p 60000/1001
+   audio: aac
+   file: public/exports/viral-clip-…mp4 (25 MB)
+   ```
+   Frame at t=12 s: full-frame speaker crop, NASA badge visible, caption "THING" highlighted yellow
+   with "YOU'RE" in white — i.e. real reframe + real burned captions + intact audio.
+
+Test suite (`npm test`): `tests 24 | pass 24 | fail 0`, ~13 s, including
+`VideoAcquisitionService (E2E)` (real YouTube download + ffprobe) and
+`E2E: Complete vertical clipping pipeline` (1080×1920 H.264/AAC render, ffprobe-checked).
+
+## Unfinished / blocked
+
+1. **YouTube on Render** — mechanism now understood (per-ASN reputation, see
+   `docs/CLOUD_ARCHITECTURE.md` §1). Every in-repo evasion leg (bgutil PO-token provider, Cloudflare
+   WARP egress, GitHub Actions fetch worker, Piped instances, `server/fetch_pytube.py`) has been
+   **deleted**, so the only supported answer is the remote-acquisition split — and that split is now
+   verified end-to-end against the deployed worker (5/5, archive.org permitted media). YouTube itself
+   from a cloud host stays unproven; do not claim otherwise.
+2. **Cloud staging test** — not done: no Render or Leapcell credentials here, and production must not
+   be modified without approval. Nothing on this VM is evidence about Render.
+3. **Leapcell egress ASN** — unknown until the owner runs the two commands in §7 of the architecture
+   doc. Free-tier limits otherwise rule it out as an app host (3 GB-hours, no background CPU).
+4. **Practical ₹0 capacity** — the free tiers cannot sustain podcast-length clipping; that is a
+   hosting-economics limit, stated precisely in §2 of the architecture doc. Needs an owner decision
+   (card at Oracle, never charged, or ~$7/month Render).
+5. **AI clip selection** — no provider key available, so model-based selection remains unverified.
+   The local scorer is verified and is labelled truthfully in `selectionEngine`.
+6. **`main`/staging sync** — merged into the work branch; merging into `main` is still the owner's call.
+
+## How to reproduce this verification
+
+```bash
+npm ci
+# ffmpeg/ffprobe/yt-dlp on PATH, plus a venv with server/asr-requirements.txt
+export PATH=/path/to/ffmpeg/bin:$PATH
+export CLIPSTREAM_PYTHON=/path/to/venv/bin/python
+export CLIPSTREAM_ASR_MODEL=base        # CPU box; the PC uses large-v3
+export YTDLP_PATH=/path/to/yt-dlp
+node server/index.js &                  # :3001
+npm test
+# then POST /api/process-video {url, captionLang, captionStyle, framingStyle, async:true}
+# poll GET /api/jobs/<id>, then POST /api/export-high-res with a clip from the result
+```
+
+## Bounded live Groq validation
+
+The Freestyle deploy script requires Groq configuration before creating the VM
+and writes it to the restricted worker environment file. Bootstrap skips the
+local Whisper and OpenCV package install in explicit Groq mode. Strict mode
+fails with a sanitized diagnostic rather than downloading a fallback model.
+
+Focused checks used `node --check`, `python -m py_compile`, `git diff --check`,
+and mocked worker success and HTTP 401 handling. A real 12-second excerpt from
+the permitted staging fixture returned one segment from Groq Whisper Large V3
+when run locally through `server/asr_worker.py`.
+
+Two isolated cloud preflights stopped before recording, the second with exit
+124 after 43 seconds. The third preserved the IPv6 block with an immediate
+reject and preferred IPv4. It returned eight real Groq segments and ran the
+controlled NASA HLS replay. The worker detected one acoustic peak, then an
+authenticated manual async export returned a 20.1-second, 1080x1920 H.264/AAC
+clip (3,629,473 bytes). Full FFmpeg decode passed. The export received 64 Groq
+words, and sampled frames show the new burned captions below the fixture's
+existing subtitles. The harness used a fixed scaling filter and disabled the
+semantic judge, so this validates the acoustic detection and manual export
+paths. Rollover was already verified and was outside the test assertions.
+
+The successful run took 73.2 seconds from HLS startup through stop/download
+and decoding. Peak process-tree RSS was 462,708 KiB, peak sampled guest CPU
+was 1.76 cores, and retained recording disk peaked at 6,734,072 bytes. The
+successful VM used 136,362,587 bytes across eth0 RX and TX including setup.
+Including the earlier rollover and preflights, measured staging transfer
+was 606,033,166 bytes. Provider CPU and awake-time counters were unavailable.
+All three VMs from this pass were deleted and verified absent. Next step
+before production rollout is verifying the deployed control plane separately.
+
+## Live pilot rollout and rollback
+
+Keep Render on `VIRACUT_LIVE_MODE=off` for the code rollout. This disables
+live API routes and background watch activity while preserving VOD and
+podcasts. Verify `/healthz`, `/api/live/capabilities`, and an existing VOD
+workflow with the flag off. Render defaults to off when the flag is unset.
+
+Enable the pilot only after approving a permitted, verified live source and
+a separate worker with a fixed HTTPS origin, reconciled ledger and enforced
+resource caps. Set `VIRACUT_LIVE_MODE=control` on Render and configure
+`VIRACUT_LIVE_WORKER_URL`, the shared secret `VIRACUT_LIVE_TOKEN` and
+`VIRACUT_LIVE_ALLOWED_SOURCES`. Use the same comma-separated exact HTTPS
+source URLs on the worker. Leave the list empty until verified. YouTube,
+Twitch, Kick and any other unapproved links remain blocked at both hops.
+No VOD acquisition configuration changes are needed.
+
+The dashboard resumes sessions by polling, hides legacy watch controls,
+and uses authenticated, credit-reserved async exports. Acoustic highlights
+are shown for manual export. Automatic exports and background watches are
+disabled on the worker. Use a signed-in account to validate session state,
+manual export and private download once the pilot is approved.
+
+To roll back, set Render mode to `off`, verify health and disabled
+capabilities, then stop the separate live worker and reconcile its ledger.
+Keep the VOD acquisition worker and DNS untouched. If the app itself cannot
+boot, use Render's previous known-good deployment. No live source or public
+HTTPS worker remains provisioned from prior staging.
+
+Local integration checks passed for real HTTP boots in off/control modes,
+dashboard script parsing, and focused loopback transport, credit, disk-cap
+and remote-acquisition tests. The sandbox denied loopback connections on the
+initial run. The focused cases passed with loopback enabled. The initial
+local rollover attempt was blocked by the same environment and was not
+rerun because rollover already passed on cloud staging.
+
+## Production smoke for 7f82700
+
+Fast-forwarded main from 43e62fa to 7f82700 and verified the exact
+successful Render deployment. Set VIRACUT_LIVE_MODE=off in Render first.
+GET /healthz returned 200 and /api/live/capabilities returned off with
+canStart false. The startup log showed the existing remote acquisition
+provider registered. No credentials or Freestyle VM configuration changed.
+
+The permitted NASA archive source produced two VOD clips with real timed
+captions (77 cues on the tested clip) and two captioned podcast clips.
+Render FFmpeg rejected the podcast preview's scale reset_sar option. The
+same filter and FFmpeg configuration are present at the rollback SHA.
+One async HD export accepted the job and reported increasing progress.
+After a transient empty HTTP 400 interrupted polling, the same export
+finalized and downloaded at 9,302,271 bytes. FFprobe reported 27.37 seconds,
+1080x1920 H.264 and AAC. Full FFmpeg decoding passed, and sampled frames
+showed burned word-highlight captions. No rollback was triggered.
+
+## Acquisition timeout and deferred podcast previews
+
+The existing Freestyle edge returned healthy in 6.48s on the first probe
+and 1.17s warmed. The authorized 51,040,074-byte NASA MP4 took 9.53s to
+response headers and 1.03s to transfer. The reported client error occurs
+before headers. Historical worker logs record a yt-dlp command timeout,
+but the failing source was not supplied and the old logs cannot separate
+its download from muxing. The sample was a direct MP4 and did not reproduce
+the reported timeout.
+
+The app now sends an inner worker deadline with headroom inside its existing
+timeout. The worker logs validation, download/mux, probe and transfer stages,
+returns HTTP 504 on worker timeout and stops work on client disconnect.
+New file renders start only when a podcast preview is requested. Preview
+jobs use the existing private polling and render slot, with no credit debit.
+Gameplay uses the frontend's safe response reader. No production code or
+Freestyle settings were changed this turn.
+
+Checked with node --check, git diff --check, five remote acquisition
+regressions, and an isolated real FFmpeg preview test. It received HTTP
+202 without a wallet, denied polling without the token, and generated
+a 360x640 square-pixel MP4 using a fixture cue. HD encoding was unchanged.
+
+## Remote HD rendering (2026-11-28, production worker live)
+
+Codex's credits ended mid-task; Muse finished the remaining items. Codex's
+interrupted ledger initialisation had NOT executed: no render service, unit
+or ledger existed on the VM or in the repo (only `.before-7c5acec` backups of
+the acquisition files show Codex's in-place update there).
+
+- **Worker** — `scripts/render-service.mjs`, deployed to the existing
+  acquisition VM as `viracut-render.service` (port 8081,
+  `https://viracut-render.style.dev`), alongside — never replacing — the
+  acquisition service. The app assembles the exact ffmpeg argument array;
+  the worker validates it (every `-i` must name an uploaded file, the only
+  absolute path allowed is the worker fonts dir, output must be `out.mp4`)
+  and executes it with no shell in a per-job directory.
+- **Persistent quota ledger** — `/var/lib/viracut-render/ledger.json`
+  (0600, atomic writes, monthly rollover). Owner-approved caps enforced by
+  worst-case reservation before a job starts, settled with measured values:
+  20 vCPU-hours/month (settled wall × vCPUs), 40 GiB-hours memory (peak RSS
+  × wall), 5 GB combined transfer (bytes in + out; inside the plan's 25 GB
+  alongside ~3.6 GB used, a 10 GB acquisition reserve and 5 GB safety),
+  1 concurrent render, per job ≤ 10 awake minutes and ≤ 500 MB.
+- **Routing** — `server/render-remote.js`; enabled only by
+  `RENDER_REMOTE_URL` + `RENDER_REMOTE_TOKEN` + `RENDER_PROVIDER=remote`.
+  Unset = local rendering, unchanged. Reaction/music/Drive/credit steps are
+  untouched because the finished MP4 lands at the normal output path.
+- **Verification (production worker, app from main + this change)** — the
+  authorised 51,040,074-byte NASA source was transcribed locally (Whisper
+  base, 33 segments) and a 30 s clip exported remotely: 13,494,501 bytes,
+  1080×1920 H.264/AAC, full decode passed, sampled frame shows burned
+  karaoke captions and the free-tier watermark; owner-only polling held
+  (wrong token → 404); with `CREDIT_ENFORCEMENT=1` a second export debited
+  exactly one credit (3 → 2). The VM ledger settled job 1 at 56 awake s,
+  112 CPU s, 37 GiB·s, 64,540,393 transfer bytes. Live stayed
+  `VIRACUT_LIVE_MODE=off`; the acquisition worker stayed healthy.
+- **ACTIVATED AND VERIFIED IN PRODUCTION 2026-11-28 (owner set the
+  `RENDER_*` variables; token retrieved by the owner from the VM over his
+  own Freestyle SSH session — never through chat or git).** A production
+  export on viracut.dpdns.org (NASA source, 27.4 s clip) completed with
+  progress flowing from the worker, the worker ledger settled its third
+  job (cumulative 126 awake s, 252 CPU s, 75 GiB·s, 190,168,412 transfer
+  bytes — far inside the monthly caps), the download served 10,027,283
+  bytes, and the fresh wallet was debited exactly one credit (3 → 2).
+  Rollback is deleting the `RENDER_*` variables (or
+  `systemctl stop viracut-render` on the VM).
+- Tests: `tests/render-service.test.mjs` (3 tests: auth + caps, a real
+  render settling into the ledger, undeclared-input rejection + quota 429).
+
+## Final development mission (2026-11-28, evening)
+
+Owner-commissioned completion pass over the whole app. All changes were
+built and verified in a sandbox copy of main before pushing; production
+behaviour changes are additive or admin-gated, and live clipping stays
+`VIRACUT_LIVE_MODE=off`.
+
+- **Security fixes (from a full audit of index/auth/billing/acquisition/
+  workers).** C1: wallet recovery codes can no longer rewrite an existing
+  wallet's balance — restore returns the stored state when the wallet
+  exists and only recreates a genuinely lost wallet (replay-after-spend
+  previously refunded credits forever). C2: `POST`/`DELETE /api/cookies`
+  now require owner access. H1: Razorpay verify credits the pack recorded
+  in the order's notes (fetched from Razorpay, amount-checked), never a
+  client-chosen packId. H3: referral rewards capped at 10 per referrer.
+  H5/M3: brand, scheduler, storage settings/cleanup, podcast gameplay
+  mutations and Drive/YouTube connect require owner access (admin session
+  or loopback — new `requireOwnerAccess` helper). H6: the admin email can
+  no longer be password-registered. M2: ad-unlock tokens are single-use
+  for watermark removal and the used-token set is trimmed, not wiped.
+  L1: admin cookie-sync secret compared timing-safe. L2: SSRF gate also
+  blocks 100.64.0.0/10 and 192.0.0.0/24. L5: JSON body reader capped at
+  1 MB. Tests: `tests/billing-security.test.mjs` (3/3).
+  Known limitations left by design: anonymous wallets still mint 3 starter
+  credits per ID (the free-tier model itself; the C1 fix removes the
+  infinite-per-wallet replay), exports/downloads under `public/` remain
+  reachable by filename (the UI's preview/download flow depends on it),
+  and podcast previews remain free (a deliberate product choice).
+- **Persistent processing jobs.** Async process jobs snapshot their public
+  state to `data/process-jobs.json` (+ Postgres via the persister) on
+  every transition and restore on boot: finished jobs return their result
+  (or an honest error if a redeploy wiped the source file), interrupted
+  jobs return a plain "server restarted — please submit again, no credits
+  were charged" error instead of polling forever. Verified by a real
+  kill/restart cycle plus seeded records for all four branches. Export
+  jobs stay ephemeral on purpose: their credit holds are process-local
+  and a restart drops them without debiting anyone.
+- **Caption accuracy (hosted path).** Latin-script transcripts (what Groq
+  returns for English-leaning Hinglish) now get loanword repair and
+  spelling normalization in both `convertSubtitle` and the per-word path
+  of `makeKaraokeCues` (JIM → GYM, TEEM → TEAM, BHAEE → BHAI — previously
+  Latin text bypassed all repair). `cleanCaptionText` also strips
+  `(...)` annotations, annotation fragments split across words are
+  dropped, and a repeated ASR segment no longer renders as duplicated
+  caption lines. `server/index.js` exports the caption helpers under
+  `VIRACUT_NO_LISTEN=1` for tests: `tests/caption-text.test.mjs` (5/5).
+- **Shared resource view.** `/api/admin/overview` now includes a
+  `resources` block: acquisition budget stats, the render worker's quota
+  ledger (via the new cached `getRenderWorkerStatus()` in
+  `server/render-remote.js`, verified live against the production
+  worker), and the live mode.
+- **Performance.** The static handler gzips text assets with a per-file
+  cache: the app shell drops from 311,738 to 74,863 bytes on the wire
+  (−76%); media streaming and non-gzip clients are unchanged. Production
+  baseline before the change: homepage 311,738 B, TTFB ≈ 0.4 s.
+- **Verification evidence (sandbox, this tree).** Full suite: 64 tests,
+  62 pass; the 2 failures are environmental (a real-YouTube acquisition
+  E2E — this sandbox's egress is refused by YouTube; with `yt-dlp` on
+  PATH the regression file passes 9/10 with the same single YouTube
+  failure). Integration: upload → local Whisper large-v3 → transcript +
+  loudness selection (2 clips, acoustic heat series + peak at t=20) →
+  export 1080×1920 H.264, full decode passed, HTTP download 200.
+  Concurrency: 6 simultaneous uploads all completed (1 clip each) with
+  30/30 health checks OK during the run. A 12 s upload is correctly
+  rejected — clips are 15–60 s by design (`MIN_CLIP_SECONDS`).
+  Rollback: the pre-mission tree boots and serves `/api/health`; code
+  rollback is re-pushing the previous file versions (or Render's
+  previous deploy), feature rollbacks stay env-var based as documented
+  per subsystem.
+- Also fixed: `tests/remote-mode-integration.test.mjs` expected the
+  pre-7c5acecf acquisition request shape; it now expects the shipped
+  `timeoutMs` field.
+- **Follow-up (same evening): owner-gate correction + live reliability
+  fixes.** Production verification of the commit above caught the new
+  owner gate passing non-admin requests on Render (the platform router
+  can present as loopback, so the loopback allowance proved nothing
+  hosted). `isLoopbackRequest` now returns false whenever
+  `RENDER=true`; the allowance remains only for the owner's local PC.
+  Verified locally in hosted mode (403) and local mode (owner flow
+  intact). Also fixed, from a read-only reliability review of the bounded
+  live subsystem (its 10 tests passed before and after): a stale
+  `live-usage.json.pending` file left by a crash bricked every future
+  reservation with EEXIST (now cleared before write); a corrupt/null
+  ledger threw a raw parse error instead of the reconciliation error;
+  bounded starts reserved the full never-refunded session budget before
+  the is-live/media probes, so failed starts burned quota (reservation
+  now happens after probes succeed); the ffmpeg spawn-error path leaked
+  the poll timer and chat socket and could permanently trip the
+  single-session guard (one shared `onIngestEnded` cleanup now runs on
+  both death paths and releases the process handle); the bounded disk
+  cap ignored clip work dirs (now counted); session persistence is
+  atomic (tmp + rename); non-bounded restart recovery now reaches a
+  terminal `error` status instead of sitting in `interrupted` forever.
+  Two ledger regression tests added (`tests/live-bounds.test.mjs`, 12/12
+  live tests green). Production live remains `VIRACUT_LIVE_MODE=off`.
+- **Preview playback fix (2026-11-28, late).** Normal-clip previews played
+  1–2 s then stopped. Two root causes, both in the serving/playback path,
+  not the clips: (1) the static file handler's byte-range support was
+  broken — suffix ranges (`bytes=-N`, how a player fetches a file whose
+  index sits at the end) returned the file's HEAD, and ends past EOF were
+  promised unclamped (a 51 MB file "promised" ~1 GB), so players stalled
+  waiting for bytes that could never arrive. Ranges are now parsed per
+  RFC 9110 (suffix supported, end clamped, start-past-EOF → 416,
+  unparseable ignored), verified byte-for-byte with curl. (2) The
+  frontend preview used a `#t=start,end` media fragment plus the native
+  `loop` attribute (which restarts at 0:00 of the source, not the clip);
+  the fragment is gone, the clip window is enforced purely in JS
+  (seek on load, loop-back on timeupdate/ended), and starting one
+  preview now pauses all others. Previews remain free — the preview path
+  never touches billing; only HD exports debit. Also recorded: two
+  hosted process jobs on 2026-11-28 ~18:07–18:19 UTC failed with
+  "Remote worker timed out before returning media" — the acquisition
+  worker's downloads stalled in that window (its service log shows
+  download/mux TIMEOUT at 337 s/366 s); minutes later the same file
+  measured 5 s via yt-dlp and 13.7 s via curl from the VM, and a
+  production API job completed end-to-end, so the stall was a transient
+  upstream/egress slowdown, not a code regression.
+- **Login persistence (2026-11-28, late).** Sessions are signed with the
+  persisted `auth-secret.key` and users/wallets live in the
+  Postgres-backed persister, so logins survive restarts and redeploys.
+  Verified two ways: locally, a registered test user's session cookie
+  still returned the same user after a full server restart; on
+  production, the browser session that signed in with Google before the
+  preview-fix deploy was still signed in after it (the redeploy is a
+  restart). Cold starts only cost boot time (state hydrates from
+  Postgres), not logins.
+- **Test-suite honesty (2026-11-28, late).** The two live-YouTube E2E
+  tests (acquisition E2E, vertical-pipeline E2E) now skip LOUDLY with the
+  reason when the environment itself cannot reach YouTube (bot-wall
+  refusal, TLS interception, network failure) instead of failing:
+  locally they report "skipped 2" with the refusal text; on any machine
+  with real YouTube access they run in full, and any non-network failure
+  still fails. Sandbox full suite after the change: 0 failures.
+- **Live pilot readiness (NOT activated).** Production capabilities
+  verified 2026-11-28: `{"mode":"off","canStart":false}`. Everything
+  technical is in place and tested (bounded engine 12/12 tests, cloud
+  staging validation of isolation/ledger/cleanup, the reliability fixes
+  above, worker transport auth/owner scoping). Activation is an
+  owner-only env change, deliberately not done: on the app service set
+  `VIRACUT_LIVE_MODE=control` plus the worker URL/token and
+  `VIRACUT_LIVE_ALLOWED_SOURCES`; on the worker host run the app with
+  `VIRACUT_LIVE_MODE=worker`, `VIRACUT_LIVE_NETWORK_ISOLATED=1`, the
+  egress interface name, the billing-period + budget envs, and a
+  reconciled `data/live-usage.json` seed. Budget guardrails: the
+  bounded ledger caps session seconds/bytes per month inside the
+  Freestyle free quotas alongside the acquisition and render ledgers.
+  Rollback is one env change back to `VIRACUT_LIVE_MODE=off` + redeploy.
+- **Preview fix — browser-verified (2026-11-29 ~00:17 IST).** Real
+  browser run on production after the fix deploy: login persisted
+  across the redeploy (no re-sign-in); clip 1 played continuously
+  1.7s → 13.7s → 25.1s (old bug froze at 1–2s); seek to the clip end
+  looped back and kept playing; pause/replay worked; captions appeared
+  and changed; starting clip 2 paused clip 1 (one at a time); credits
+  unchanged by previews. HD export from the same page could not be
+  confirmed visually by the browser agent (silent download), but the
+  identical export payload was then run through the API: completed in
+  ~3 min via the remote worker (ledger job 4), wallet debited exactly
+  1 credit, output downloadable. Export progress reporting was
+  improved in the same round (below).
+- **Acquisition stall — root cause + fix (2026-11-29).** Several hosted
+  jobs failed with "Remote worker timed out before returning media"
+  while the identical file measured 5–8 s from the worker minutes
+  later. Worker logs showed download/mux TIMEOUTs of 314–366 s
+  alternating with 8 s successes: archive.org redirects each request
+  to a different mirror node, and yt-dlp's default retry policy (10
+  retries, long socket waits) burns the entire deadline on a dead
+  node. Fix: the shared yt-dlp provider now passes
+  `--socket-timeout 20 --retries 3 --fragment-retries 3` (the legacy
+  inline path already used these), and the acquisition worker retries
+  a TIMEOUT exactly once inside the remaining deadline (refusals —
+  BOTWALL/SSRF/QUOTA — are never retried).
+- **Export progress floors (2026-11-29).** Remote exports reported 0%
+  for the whole source-upload phase (~3 min total), looking frozen.
+  `runRemoteExport` now reports phases (upload/render/download) and
+  the export job maps them to progress floors (3% / 10–90% / 95%).
+- **Auth secret hardening (2026-11-29).** The session signing secret's
+  last-resort fallback was a constant string; it is now derived from
+  an env secret or a per-process random value (memoized). Normal paths
+  (env secret or the Postgres-persisted key) are unchanged, so
+  existing sessions are unaffected.
+- **Source quality selection (2026-11-29).** The settings popup gained
+  Source quality: Auto (recommended) / 360p / 480p / 720p / 1080p for
+  link-based VOD and podcast processing. The choice flows to the
+  acquisition layer as a per-request format-selector cap (AVC1-first;
+  never upscales; the 500 MB budget still applies), is forwarded to
+  the acquisition worker, and the results line now shows the actual
+  acquired height and download size. The worker-side support ships in
+  `scripts/acquisition-service.mjs` and activates when that file is
+  next deployed to the worker VM; until then the worker ignores the
+  field and Auto applies. Unit tests: tests/quality-selection.test.mjs.
+- **Caption accuracy baseline (2026-11-29).** Measured on a genuine
+  recording with an independent reference (LibriVox "The Raven",
+  Gutenberg #1065 text; 84.96 s slice, 172 words, local large-v3 via
+  the app's own asr_worker.py): the app's English-caption mode WER is
+  12.21% raw / 8.82% after removing edition spelling artifacts
+  ("some one", "for evermore", "visiter"); a forced-English transcribe
+  configuration measured 17.44% / 14.12% — the app's English mode is
+  measurably better. The caption cleanup path is WER-neutral on clean
+  English. Hinglish accuracy remains unmeasured (no reference
+  transcript exists yet). Full method: ~/workspace/caption-test/REPORT.md
+  (agent workspace, not in repo).
+- **Full suite (2026-11-29): 71 tests, 69 pass, 0 fail, 2 skipped**
+  (the two live-YouTube E2Es skip loudly in this sandbox: TLS
+  interception + YouTube refusal; they run fully where YouTube is
+  reachable).
+- **Classifier precedence fix (2026-11-29, found by the stall fix's own
+  tests).** Adding `--socket-timeout` to the yt-dlp command line meant
+  every execFile error message (which echoes the command) contained
+  the word "timeout", and the error classifier checked timeouts before
+  bot-wall refusals — a refusal would have been misclassified as a
+  retryable TIMEOUT. The classifier now checks access refusals first,
+  the worker's retry keys off the error CODE only (never the message),
+  and regression tests cover both. Verified on the worker VM with a
+  stub downloader: BOTWALL → exactly 1 attempt, TIMEOUT → exactly 2.
+  The worker VM runs this build as of 2026-11-29 ~01:20 IST (backups:
+  `*.before-final2` beside each replaced file); the app side ships
+  with the same commit when next pushed.
+- **Public live acquisition limitation (exact).** Bounded live
+  recording is proven against controlled/direct HLS sources. Public
+  YouTube/Twitch live extraction from datacenter egress (Render /
+  Freestyle) is refused or times out at the source — a platform-side
+  restriction on datacenter IPs, not an app defect — so hosted live
+  clipping of public streams cannot be honestly promised today. The
+  supported paths are: controlled/direct HLS sources on the bounded
+  worker, and the local app on the owner's PC (residential IP) where
+  live recording was first verified. Production remains OFF.
+
+## Final production-completion mission (2026-11-29)
+
+- **Render memory restarts — root cause found and fixed.** Five
+  memory-limit restarts in 3 days (26 Nov ×2, 28 Nov ×3). Audit: all
+  media transfers already stream (acquisition download, render-worker
+  upload/download, user uploads); HD exports already serialize (429 on
+  a second). The unbounded surface was PROCESSING: any number of
+  process-video / process-upload pipelines could run at once, each
+  spawning the face-analysis Python worker + ffmpeg, and clip
+  enrichment ran 2 enrichments in parallel on hosted instances.
+  Measured on the sandbox with two concurrent uploads of the 51 MB
+  reference file (local-Whisper worst case): peak process-tree RSS
+  **808 MB** ungated vs **509 MB** serialized — the 512 MB hosted cap
+  sits between those numbers, which is the crash. Fix: a FIFO
+  heavy-pipeline gate (`withHeavySlot`, limit 1 on RENDER/LOW_MEMORY,
+  4 locally, `HEAVY_JOB_LIMIT` override) around process-video (async +
+  sync), process-upload, export framing analysis, local export renders
+  and podcast preview renders; queued async jobs show an honest
+  "In queue" status via the existing waiting-state message; hosted
+  enrichment parallelism 2 → 1; `framingCache` capped (500, mirroring
+  `subtitleCache`); upload writer respects backpressure.
+  `/api/health` now reports `memory` (rss/heap/external MB) and
+  `heavy` (limit/active/queued); slot releases and a 60 s watchdog
+  (RSS ≥ 400 MB) log `[memory]` lines for the host logs. Tests:
+  `tests/heavy-gate.test.mjs` (serialization, queue visibility, release
+  on throw). Production confirmation = health memory readings during
+  real jobs + restart absence; the gate makes the overlap that caused
+  the crashes structurally impossible.
+- **Hinglish captions — first measured baseline (local path).**
+  Fixture: a 103-word scripted Roman-Hinglish passage, TTS-spoken,
+  assembled with silence gaps (`~/workspace/hinglish-test/`). The app's
+  own `asr_worker.py` (large-v3, language auto → 'hi') transcribed it
+  mostly in Urdu script. Segment-level WER of the app's final Hinglish
+  caption text vs the script: **81.55% before** the fix below. Error
+  budget: ASR recognition errors on synthetic speech (the dominant
+  share), one ~5 s region dropped after a long pause (the same audio
+  transcribes fully in isolation — a faster-whisper decode miss; the
+  worker already runs `condition_on_previous_text: False` + VAD, so no
+  decode change was shipped unverified), and conversion losses.
+  Conversion fix shipped (two rounds): the Urdu-script fallback
+  (`urduToArabicToRoman`) was the only Hinglish path NOT applying
+  loanword repair + spelling normalization — it now does, in both the
+  Hinglish and English branches, and the loanword map gained the
+  measured Urdu-skeleton forms JMI→GYM, TRINR→TRAINER, PROTIN→PROTEIN,
+  SHIK→SHAKE. The first re-measurement was UNCHANGED (81.55%), which
+  exposed the actual live path: `translateToEnglish`'s offline
+  fallback returns the raw romanization, and because it is Latin it
+  passes the callers' script checks, so callers applied only spelling
+  normalization (or nothing) and never reached the repaired fallback.
+  The repair now happens inside `translateToEnglish`'s fallback
+  itself (both repair maps are idempotent, so callers re-applying
+  them is harmless). **After-fix segment WER: 77.67%** (edits 84 →
+  80 of 103 words; all four measured skeletons repaired, no other
+  output changed). Silence handling verified (0 cues start inside
+  the two >1.2 s gaps); karaoke line length max 28 chars vs the
+  32-char wrap. English baseline unchanged (FM2: 12.21% raw / 8.82%
+  adjusted WER, local large-v3, 'The Raven'). Caveat: TTS speech is
+  not field audio — treat the number as a pipeline baseline, not a
+  real-world accuracy claim. The hosted path (Groq) returns
+  Latin/Devanagari transcripts and does not hit the Urdu fallback
+  the same way.
+- **SEO:** SoftwareApplication JSON-LD added to the homepage head
+  (truthful fields only — no ratings/reviews). Sitemap, robots.txt,
+  canonical and Open Graph were already live. Search Console
+  verification + indexing remain the owner's step (needs his Google
+  login).
+
+## Rebrand to ClipNova — dual-serve phase (2026-11-29)
+
+Owner decision (2026-11-29, with trademark/competition risks presented
+and acknowledged): the permanent brand is **ClipNova**, preferred
+domain **clipnova.dpdns.org**. Dual-serve first; permanent redirects
+only on the owner's later approval. Migration plan:
+`CLIPNOVA_MIGRATION_PLAN.md` (owner files).
+
+- Push 1 (this commit): all visible branding ViraCut → ClipNova
+  (page title/meta, sidebar/auth/footer copy, Razorpay checkout name,
+  export watermark text, `/api/health` brand, error strings) + a
+  dismissible migration notice ("ViraCut is becoming ClipNova — same
+  tool, same account, same credits. This web address keeps working.")
+  + the legal contact line no longer displays the unconfigured
+  support email.
+- **Preserved by design:** canonical / og:url / JSON-LD url still
+  point at viracut.dpdns.org until the new domain is verified live
+  (they switch in push 2); ALL localStorage keys (`viracut_wallet_id`,
+  `viracut_recovery_code`, `viracut_ad_unlock`, `viracut_pending_ref`,
+  `viracut.saved-campaigns.v1.`), the internal signing-secret fallback
+  strings, env var names, the repo name and the Freestyle VM
+  slugs/domains are unchanged — accounts, credits and saved clips are
+  unaffected.
+- Remaining (owner-guided): register clipnova.dpdns.org on DigitalPlat
+  (all five free namespaces NXDOMAIN on 2026-11-29; default 1-domain
+  account limit may need an exception), add it as a Render custom
+  domain (free HTTPS), add the new Google OAuth redirect URIs in
+  Cloud Console, verify sign-in on the new domain — then push 2
+  switches canonical/OG/JSON-LD/sitemap/robots to the new domain and
+  the banner gains the new address. The old domain stays active.
+
+## Final Mission 4 — launch-readiness completion (2026-11-29)
+
+Owner directive 2026-11-29: domain migration STOPPED; ClipNova brand
+on the existing viracut.dpdns.org domain is the final state. This batch:
+
+- **Session revocation (server-side):** session tokens now carry `iat`;
+  logout stamps `revokedBefore` on the user record (persisted via the
+  existing users.json + Postgres mirror) and `getSessionUser` rejects
+  any token issued before it — a copied cookie dies at logout. Legacy
+  tokens without `iat` stay valid until the user's first revocation
+  (no forced logouts on deploy). Tests: session-revocation (3).
+- **API rate limiting:** new `server/rate-limit.js`, hooked at the top
+  of the request handler for all `/api/*` (skipped in worker mode;
+  `RATE_LIMIT=off` kill-switch). Per-IP fixed 60s windows keyed on the
+  real client IP (first x-forwarded-for hop, trusted only on Render).
+  Classes sized from measured frontend polling (~120 GET/min peak):
+  polling GET 600/min, other GET 300/min, auth POST 10/min, writes
+  120/min; health + the live SSE stream exempt. Tests: rate-limit (5).
+- **Memory headroom:** live sessions no longer grow forever — segment
+  bookkeeping (processed/segmentBytes/segDurations) is pruned with the
+  rolling segment cleanup, transcript cues older than the retained
+  buffer + 2 min are dropped, loudnessHistory capped at 600, and the
+  ended-session registry keeps the newest 25 (persisted file pruned to
+  match; clip files untouched). OAuth state maps sweep expired entries;
+  subtitleCache evicts the oldest 1,000 instead of cliff-clearing.
+  Production idle footprint at deploy time: RSS 66 MB / heap 11 MB.
+- **Caption overflow (legacy/live renderer):** phrase cues (no word
+  timings) are split into word tokens with interpolated timings instead
+  of one giant token that could render ~1,490px wide on the 1,080px
+  frame; single tokens >24 chars are chunked to <=16 chars; Anton and
+  Luckiest Guy width-estimator scales corrected upward (they under-
+  measured all-caps lines by 10-15%). Tests: caption-overflow (3).
+- **Caption sync:** English-mode Groq now requests word granularities
+  from the translations endpoint too — when Groq returns word timings,
+  English captions on non-English speech become word-timed instead of
+  segment-timed; the bare-translations fallback is unchanged.
+- **Branding:** the migration banner now states the final state
+  ("ViraCut is now ClipNova — same tool, same account, same credits,
+  at the same address (viracut.dpdns.org)"); sitemap lastmod refreshed.
+  Canonical/OG/JSON-LD remain on viracut.dpdns.org by the owner's
+  decision.
+
+## Final Mission 5 — completion round (2026-11-29)
+
+- **Memory:** process-tree peak measured in the sandbox for the gated
+  pipeline (local-Whisper worst case): 471 MB baseline; subprocess
+  thread-pool caps (OMP/OpenCV/MKL=2) measured WORSE (528 MB) and were
+  NOT shipped. Production's actual Groq pipeline measured under a real
+  job: Node RSS peaked at 130 MB (health samples during a 92 s job) vs
+  the 512 MB cap. The hosted <400 MB target is met by the production
+  path with wide headroom; the local large-v3 path remains the heavy
+  worst case by design. Added: heavy-queue cap (`HEAVY_QUEUE_MAX`,
+  default 8) with a clear "Server busy" rejection, `queueMax` +
+  `uptimeSec` in /api/health.
+- **Duplicate jobs:** identical async URL submissions (same user, URL,
+  settings) return the in-flight job instead of starting a second
+  pipeline (`deduped: true` in the 202 response).
+- **Rate limiting, account-aware:** signed-in writes now also check a
+  per-account bucket, so IP rotation cannot multiply one account's
+  write allowance. Polling stays IP-keyed and generous.
+- **Captions (measured, hosted Groq, genuine speech):** LibriVox "The
+  Raven" (Gutenberg #1065 reference) through the PRODUCTION pipeline:
+  windowed WER 3.92% over the 102 reference words the clips covered
+  (local path measured 8.82% adjusted in FM2). Genuine Hinglish (mall
+  recording): coherent Roman Hinglish, 0 script leakage, 0 skeleton
+  suspects, word-timed cues. English-mode translations on Groq still
+  return segment timings only (word granularities requested since FM4;
+  Groq did not return them) — segment-timed, chunked to <=12 s cues.
+- **Live platforms — legitimacy audit (official docs, 2026-11-29):**
+  YouTube has NO official media-out API and its ToS bars downloading
+  without written permission; Kick's official API is metadata/chat
+  only. Twitch HAS an official creator-authorized route: Helix Create
+  Clip / Create Clip From VOD + Get Clips Download (GA 2025-26),
+  scopes `clips:edit` + `editor:manage:clips`/`channel:manage:clips`,
+  clips 5-60 s with landscape+portrait download URLs. Building it
+  needs the owner's Twitch developer app (client ID) — prepared in the
+  pilot package, not built. Public-platform limitation otherwise
+  stands; direct HLS + creator-supplied files remain the supported
+  paths. Production live stays OFF.
+- **SEO:** crawlable About + FAQ section added to the homepage
+  (server-rendered HTML, truthful feature copy, no live overclaims).
+
+## FM5 addendum — HD export intermittency diagnosed (2026-11-29)
+
+Browser E2E + an API reproduction caught HD exports failing: the
+remote render ran 224-319 s (worker ledger status "timeout", bytesOut
+0) against a normal 6-56 s, and the app errored with no credit charged
+(safe failure). Every component was then verified in isolation: worker
+ffmpeg benchmark fast, direct worker jobs with app-shaped args + the
+real NASA file + the exact production karaoke ASS all render in
+6-25 s, and a repeat production export completed end-to-end (worker
+awake 7 s, download 618,380 bytes, 1080x1920, exactly 1 credit
+debited). Conclusion: intermittent worker-VM slowness on the free tier
+during two windows on 2026-11-29 (13:57 and 14:16 IST), not an app or
+args defect; failures are safe (no charge) and self-recover. The FM5
+frontend batch adds the user-facing mitigations: an export-modal
+"Cancel waiting" control and a ~60 s cap on silent gateway-failure
+polling with a clear message. Also fixed from the same E2E: uploaded
+videos now return sourceHeight/sourceSizeBytes so the results line
+shows "Source: <height>p" for uploads as it already did for links.
+
+## FM5 addendum 2 — repeat-URL crash fixed (found by production verification, 2026-11-29)
+
+Production verification of the FM5 batch caught a live defect in the
+FM4 build: submitting a URL that was already in the acquisition cache
+failed with HTTP 500 "sourceHeight is not defined".
+fetchRealVideoAndCaptions declared sourceHeight/sourceSizeBytes
+inside the acquisition block, but its return statement uses them on
+every path; the cache-hit path (and any no-acquisition-service
+configuration) skipped the block and crashed. A first-time URL worked;
+any repeat URL failed. Fix: both variables are declared at function
+scope, and the cache-hit path now probes the cached file so the
+result still reports its real height and size. Included in the FM5
+batch.
