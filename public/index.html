@@ -2416,7 +2416,7 @@ function heatSeek(ev) {
       setTimeout(() => cardEl.classList.remove('ring-2', 'ring-rose-500'), 2200);
     }
     const vid = document.getElementById(`vid-${idx}`);
-    if (vid) { vid.currentTime = Math.max(clip.startTime + 0.1, Math.min(t, clip.endTime - 0.5)); vid.play().catch(() => {}); }
+    if (vid) { const base = clip.previewUrl ? (clip.startTime || 0) : 0; vid.currentTime = Math.max(clip.startTime + 0.1, Math.min(t, clip.endTime - 0.5)) - base; vid.play().catch(() => {}); }
     if (note) note.textContent = `${peakLabel}${fmtClock(t)} — playing inside Clip ${idx + 1} (heat ${clip.heatScore ?? '—'}).`;
   } else if (note) {
     note.textContent = `${peakLabel}${fmtClock(t)} — no clip was picked here. The graph shows it anyway, so you can see what the picker skipped.`;
@@ -2461,7 +2461,14 @@ function renderClips(clips, title, heatMap) {
   const grid = document.getElementById('clips-grid') || document.getElementById('clips-list');
   if (!grid) return;
   grid.innerHTML = clips.map((clip, idx) => {
-    const videoSrc = clip.videoUrl || activeVideoUrl || '';
+    // Prefer the bounded per-clip preview rendition (P0c): it holds only
+    // this clip's window, so its timeline is clip-relative and `base`
+    // converts element time back to source time. Without a rendition the
+    // card streams the source itself, exactly as before.
+    const videoSrc = clip.previewUrl || clip.videoUrl || activeVideoUrl || '';
+    const base = clip.previewUrl ? (clip.startTime || 0) : 0;
+    const winStart = clip.startTime - base;
+    const winEnd = clip.endTime - base;
     const centers = (clip.previewCenters || []).map(x => Math.max(0, Math.min(100, Number.isFinite(Number(x)) ? Number(x) : 50)));
     // No "#t=start,end" media fragment and no native `loop`: fragments
     // make the player depend on fragile range/fragment negotiation, and
@@ -2511,7 +2518,7 @@ function renderClips(clips, title, heatMap) {
 
         <!-- Controls Bar -->
         <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 space-y-1.5 z-30">
-          <input id="scrub-${idx}" type="range" min="${clip.startTime}" max="${clip.endTime}" value="${clip.startTime}" step="0.5"
+          <input id="scrub-${idx}" type="range" min="${winStart}" max="${winEnd}" value="${winStart}" step="0.5"
                  oninput="seekTo(${idx}, this.value)" class="w-full h-1.5 bg-zinc-700 rounded-lg accent-purple-500 cursor-pointer">
           <div class="flex items-center justify-between">
             <div class="flex items-center space-x-2">
@@ -2522,7 +2529,7 @@ function renderClips(clips, title, heatMap) {
                 <i data-lucide="volume-x" class="w-3.5 h-3.5 text-zinc-400"></i><span id="mutelabel-${idx}">Unmute</span>
               </button>
             </div>
-            <span id="timecode-${idx}" class="font-mono text-[10px] text-stone-300">${clip.startTime}s</span>
+            <span id="timecode-${idx}" class="font-mono text-[10px] text-stone-300">${winStart}s</span>
           </div>
         </div>
       </div>
@@ -2610,9 +2617,30 @@ function renderClips(clips, title, heatMap) {
     const vidBg = document.getElementById(`vid-bg-${idx}`);
     const capSpan = document.getElementById(`caption-${idx}`);
     if (!vid) return;
+    // Element-time window for this card's media (P0c): with a preview
+    // rendition the element timeline is [0, duration]; with the source
+    // it is [startTime, endTime]. `base` maps element time to source
+    // time. If the rendition fails to load (e.g. swept by cleanup), the
+    // card falls back to the source and the window becomes source-based.
+    let base = clip.previewUrl ? (clip.startTime || 0) : 0;
+    let winStart = clip.startTime - base;
+    let winEnd = clip.endTime - base;
+    if (clip.previewUrl && clip.videoUrl) {
+      vid.addEventListener('error', () => {
+        if (vid.dataset.fellBack) return;
+        vid.dataset.fellBack = '1';
+        base = 0;
+        winStart = clip.startTime;
+        winEnd = clip.endTime;
+        const scrub = document.getElementById(`scrub-${idx}`);
+        if (scrub) { scrub.min = winStart; scrub.max = winEnd; }
+        vid.src = clip.videoUrl;
+        vid.currentTime = clip.startTime;
+      }, true);
+    }
     vid.muted = true;
-    vid.currentTime = clip.startTime;
-    if (vidBg) { vidBg.currentTime = clip.startTime; }
+    vid.currentTime = winStart;
+    if (vidBg) { vidBg.currentTime = winStart; }
 
     vid.addEventListener('timeupdate', () => {
       const scrub = document.getElementById(`scrub-${idx}`);
@@ -2623,9 +2651,9 @@ function renderClips(clips, title, heatMap) {
         vidBg.currentTime = vid.currentTime;
       }
 
-      if (vid.currentTime >= clip.endTime) {
-        vid.currentTime = clip.startTime;
-        if (vidBg) vidBg.currentTime = clip.startTime;
+      if (vid.currentTime >= winEnd) {
+        vid.currentTime = winStart;
+        if (vidBg) vidBg.currentTime = winStart;
       }
     });
 
@@ -2644,13 +2672,13 @@ function renderClips(clips, title, heatMap) {
     // If the source itself ends inside the clip window, loop back to the
     // clip start (the timeupdate handler covers the mid-file clip end).
     vid.addEventListener('ended', () => {
-      vid.currentTime = clip.startTime;
+      vid.currentTime = winStart;
       vid.play().catch(() => {});
     });
 
     const updateCaption = () => {
       if (!capSpan) return;
-      const html = previewCaptionAt(clip, vid.currentTime, vid.seeking || vid.ended || vid.readyState < 2);
+      const html = previewCaptionAt(clip, vid.currentTime + base, vid.seeking || vid.ended || vid.readyState < 2);
       if (capSpan.innerHTML !== html) capSpan.innerHTML = html;
     };
     for (const event of ['loadeddata', 'play', 'pause', 'seeking', 'seeked', 'ended', 'emptied', 'timeupdate']) {
@@ -2666,7 +2694,7 @@ function renderClips(clips, title, heatMap) {
       if (!vid.isConnected) return;
       if (clip.previewPath?.length && vid.currentTime !== lastCropTime) {
         lastCropTime = vid.currentTime;
-        const t = vid.currentTime - clip.startTime;
+        const t = vid.currentTime + base - clip.startTime;
         const points = clip.previewPath;
         const i = points.findIndex(p => p.t > t);
         const a = i < 0 ? points.at(-1) : points[Math.max(0, i - 1)];
@@ -2770,11 +2798,15 @@ async function openReactionRecorder(idx) {
   reacIdx = idx;
   document.getElementById('reaction-modal').classList.remove('hidden');
   const stage = document.getElementById('reac-stage');
-  stage.src = clip.videoUrl;
-  stage.currentTime = clip.startTime;
+  // The stage is a playback reference for the webcam take (the export
+  // composites the take over the full source), so the bounded preview
+  // rendition is the right media here too when one exists (P0c).
+  const stageBase = clip.previewUrl ? (clip.startTime || 0) : 0;
+  stage.src = clip.previewUrl || clip.videoUrl;
+  stage.currentTime = clip.startTime - stageBase;
   stage.ontimeupdate = () => {
     const c = generatedClips[reacIdx];
-    if (c && stage.currentTime >= c.endTime) { stage.pause(); if (reacRecording) stopReactionTake(true); }
+    if (c && stage.currentTime >= c.endTime - (c.previewUrl ? (c.startTime || 0) : 0)) { stage.pause(); if (reacRecording) stopReactionTake(true); }
   };
   const msg = document.getElementById('reac-msg');
   msg.textContent = 'Starting your camera…';
@@ -2798,7 +2830,7 @@ function startReactionTake() {
   reacRecorder.ondataavailable = (e) => { if (e.data && e.data.size) reacChunks.push(e.data); };
   reacRecorder.onstop = uploadReactionTake;
   const stage = document.getElementById('reac-stage');
-  stage.currentTime = clip.startTime;
+  stage.currentTime = clip.startTime - (clip.previewUrl ? (clip.startTime || 0) : 0);
   stage.play().catch(() => {});
   reacRecorder.start(250);
   reacRecording = true;
@@ -4913,7 +4945,7 @@ function ceSeekCue(btn) {
   const video = document.getElementById(`vid-${editingClipIdx}`);
   if (!video) return;
   document.getElementById('clip-editor-modal').classList.add('hidden');
-  try { video.currentTime = Number(c.startTime || 0) + rel; video.play?.(); } catch {}
+  try { video.currentTime = (c.previewUrl ? 0 : Number(c.startTime || 0)) + rel; video.play?.(); } catch {}
   document.getElementById(`clip-card-${editingClipIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 function saveClipEdits() {
