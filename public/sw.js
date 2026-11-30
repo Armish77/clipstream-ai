@@ -39,11 +39,15 @@ self.addEventListener('fetch', event => {
 
   if (request.mode === 'navigate') {
     // Network-first for pages; the cached shell is the offline fallback.
+    // Only a successful HTML response may refresh the shell — anything else
+    // (a JSON, an image, an error page) must never be stored AS /index.html.
     event.respondWith(
       fetch(request)
         .then(response => {
-          const copy = response.clone();
-          caches.open(VERSION).then(cache => cache.put('/index.html', copy));
+          if (response.ok && (response.headers.get('Content-Type') || '').includes('text/html')) {
+            const copy = response.clone();
+            caches.open(VERSION).then(cache => cache.put('/index.html', copy));
+          }
           return response;
         })
         .catch(() => caches.match('/index.html'))
@@ -51,7 +55,10 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Static assets: stale-while-revalidate.
+  // Static assets only: stale-while-revalidate for a small allowlist of
+  // asset types. Everything else (media, demo videos, unknown paths) goes
+  // straight to the network so the shell cache stays small and predictable.
+  if (!/\.(?:css|js|mjs|png|jpg|jpeg|webp|ico|ttf|woff|woff2|webmanifest)$/.test(url.pathname)) return;
   event.respondWith(
     caches.match(request).then(cached => {
       const network = fetch(request).then(response => {

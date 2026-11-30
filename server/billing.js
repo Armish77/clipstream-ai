@@ -305,6 +305,11 @@ export function createBillingManager(dataDir, persister = null) {
     };
   }
 
+  // Internal credit primitive. NOT exposed over HTTP: the legacy admin
+  // route that called it was removed in the V2 quality pass because it
+  // bypassed the idempotency key, amount cap and permanent admin ledger.
+  // Founder credit movements over HTTP go exclusively through
+  // applyAdminCredits below; this helper remains for internal/test use.
   function grantCredits(rawWalletId, amount, note = 'Admin grant') {
     const delta = Math.floor(Number(amount));
     if (!Number.isFinite(delta) || delta === 0) throw new Error('Invalid credit amount.');
@@ -330,15 +335,22 @@ export function createBillingManager(dataDir, persister = null) {
   function applyAdminCredits({ walletId: rawWalletId, delta: rawDelta, reason = '', txId, adminEmail = '' } = {}) {
     const cleanTxId = String(txId || '').trim();
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(cleanTxId)) throw new Error('A valid transaction id is required.');
-    const store = loadStore();
-    const prior = store.adminTx[cleanTxId];
-    if (prior) return { ...prior, duplicate: true };
     const delta = Number(rawDelta);
     if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > ADMIN_CREDIT_MAX) {
       throw new Error(`Amount must be a whole number between 1 and ${ADMIN_CREDIT_MAX}.`);
     }
     const cleanReason = String(reason || '').trim().slice(0, 200);
     const wallet = getOrCreateWallet(rawWalletId);
+    const store = loadStore();
+    const prior = store.adminTx[cleanTxId];
+    if (prior) {
+      // A reused key must describe the SAME operation; a key replayed with
+      // different parameters is an error, not a silent success (review S-3).
+      if (prior.walletId !== wallet.walletId || prior.delta !== delta) {
+        throw new Error('This transaction id was already used for a different credit operation.');
+      }
+      return { ...prior, duplicate: true };
+    }
     const fresh = loadStore();
     const w = fresh.wallets[wallet.walletId];
     const balanceBefore = Number(w.credits || 0);
@@ -355,6 +367,16 @@ export function createBillingManager(dataDir, persister = null) {
     const entry = { txId: cleanTxId, at, adminEmail: String(adminEmail || ''), walletId: wallet.walletId, delta, balanceBefore, balanceAfter, reason: cleanReason };
     fresh.adminLedger = [...(fresh.adminLedger || []), entry];
     fresh.adminTx = { ...(fresh.adminTx || {}), [cleanTxId]: entry };
+    // The idempotency index must not grow without bound inside wallets.json;
+    // the append-only adminLedger above remains the complete record, so the
+    // index keeps only the most recent operations.
+    const ADMIN_TX_KEEP = 2000;
+    const txKeys = Object.keys(fresh.adminTx);
+    if (txKeys.length > ADMIN_TX_KEEP) {
+      const pruned = {};
+      for (const k of txKeys.slice(txKeys.length - ADMIN_TX_KEEP)) pruned[k] = fresh.adminTx[k];
+      fresh.adminTx = pruned;
+    }
     saveStore(fresh);
     return { ...entry, credits: balanceAfter, duplicate: false };
   }

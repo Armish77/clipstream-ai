@@ -842,7 +842,6 @@ const MIME_TYPES = {
   '.zip': 'application/zip',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json'
 };
@@ -3165,15 +3164,10 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (url.pathname === '/api/admin/grant-credits' && req.method === 'POST') {
-    const me = auth.getSessionUser(req);
-    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
-    readJsonBody(req).then(payload => {
-      const updated = billing.grantCredits(payload.walletId, payload.amount, `Granted by ${me.email}`);
-      sendJson(res, 200, { ok: true, ...updated });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
-    return;
-  }
+  // The legacy /api/admin/grant-credits route was removed in the V2 quality
+  // pass: it bypassed the idempotency key, the amount cap and the permanent
+  // admin ledger that the custom credit flow below guarantees. All founder
+  // credit movements now go through /api/admin/credits/{grant,deduct}.
   // ── Founder-only custom credit management ────────────────────────────────
   // Search a specific user, grant or deduct an exact custom amount with an
   // idempotency key, and review the permanent admin ledger. Authorization is

@@ -121,7 +121,7 @@
 :root{
   --bg:#0A0A0B; --surface:#121214; --surface2:#17171A; --surface3:#1E1E22;
   --border:#232328; --border2:#2E2E35;
-  --text:#F4F4F5; --dim:#A3A3AD; --faint:#6E6E78;
+  --text:#F4F4F5; --dim:#A3A3AD; --faint:#8E8E99;
   --accent:#D08C46; --accent2:#DDA45E; --accent-press:#B57734; --accent-ink:#1A1206; --accent-soft:rgba(208,140,70,.13);
   --danger:#E5484D; --danger-soft:rgba(229,72,77,.12);
   --ok:#4CAF7D; --ok-soft:rgba(76,175,125,.12);
@@ -132,7 +132,7 @@
 html[data-theme="light"]{
   --bg:#F7F7F5; --surface:#FFFFFF; --surface2:#FAFAF8; --surface3:#F0F0EC;
   --border:#E3E1DB; --border2:#D4D1C8;
-  --text:#17171A; --dim:#55555E; --faint:#8B8B93;
+  --text:#17171A; --dim:#55555E; --faint:#6E6E78;
   --accent:#B57734; --accent2:#A5682C; --accent-press:#96591F; --accent-ink:#FFFFFF; --accent-soft:rgba(181,119,52,.12);
   --danger:#C62F34; --danger-soft:rgba(198,47,52,.09);
   --ok:#2F7D54; --ok-soft:rgba(47,125,84,.1);
@@ -156,7 +156,9 @@ body{background:var(--bg);color:var(--text);font-feature-settings:"cv11","ss01";
 .cv-btn-primary:hover{background:var(--dim);background:color-mix(in srgb,var(--text) 88%,var(--bg))}
 .cv-btn-accent{background:var(--accent);color:var(--accent-ink);border-color:transparent}
 .cv-btn-accent:hover{background:var(--accent2)}
-.cv-btn-danger{background:var(--danger);color:#fff;border-color:transparent}
+.cv-btn-danger{background:#C62F34;color:#fff;border-color:transparent}
+html[data-theme="light"] .cv-btn-accent,html[data-theme="light"] .cv-badge-beta,html[data-theme="light"] .cv-step.is-on .n{background:var(--accent-press);border-color:var(--accent-press)}
+html[data-theme="light"] .cv-accent{color:var(--accent-press)}
 .cv-btn[disabled]{opacity:.45;pointer-events:none}
 /* inputs */
 .cv-input{width:100%;background:var(--surface2);border:1px solid var(--border2);border-radius:var(--r);color:var(--text);font-size:13.5px;padding:9px 12px;transition:border-color .15s,box-shadow .15s}
@@ -222,15 +224,15 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
    in both themes (the white Google button is intentional — it is Google's
    standard treatment in both themes). */
 #auth-modal label,#auth-modal .auth-field-label{color:var(--text)}
-#auth-modal input::placeholder{color:var(--muted)}
+#auth-modal input::placeholder{color:var(--dim)}
 #auth-modal .auth-tabs{background:var(--surface2);border:1px solid var(--border)}
 .auth-tab-active{background:var(--surface);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .auth-tab-idle{color:var(--dim)}
 .auth-tab-idle:hover{color:var(--text)}
-#auth-modal .auth-divider{color:var(--muted)}
+#auth-modal .auth-divider{color:var(--dim)}
 #auth-modal .auth-divider>div{background:var(--border)}
 #auth-modal .auth-pw-bar{background:var(--surface3)}
-#auth-pw-strength-label{color:var(--muted)}
+#auth-pw-strength-label{color:var(--dim)}
 #auth-pw-toggle{color:var(--accent)}
 #auth-submit-btn{background:var(--accent);color:#181207}
 #clip-editor-modal input{background:var(--surface2);border:1px solid var(--border2);color:var(--text)}
@@ -1248,7 +1250,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
       <div id="fc-results" class="hidden absolute left-0 right-0 top-full mt-1 z-20 rounded-xl overflow-hidden" style="background:var(--surface);border:1px solid var(--border);box-shadow:0 12px 32px rgba(0,0,0,.35)"></div>
     </div>
     <div id="fc-panel" class="hidden space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3" style="background:var(--surface-2);border:1px solid var(--border)">
+      <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3" style="background:var(--surface2);border:1px solid var(--border)">
         <div>
           <div id="fc-user-name" class="text-sm font-bold"></div>
           <div id="fc-user-meta" class="text-[11px] text-zinc-400"></div>
@@ -1260,17 +1262,17 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         </div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <button type="button" id="fc-mode-grant" onclick="fcSetMode('grant')" class="px-3.5 py-2 rounded-xl text-xs font-bold" style="background:var(--accent);color:var(--on-accent)">Grant credits</button>
-        <button type="button" id="fc-mode-deduct" onclick="fcSetMode('deduct')" class="px-3.5 py-2 rounded-xl text-xs font-bold" style="background:var(--surface-2);color:var(--text);border:1px solid var(--border)">Deduct credits</button>
+        <button type="button" id="fc-mode-grant" onclick="fcSetMode('grant')" class="px-3.5 py-2 rounded-xl text-xs font-bold" style="background:var(--accent);color:var(--accent-ink)">Grant credits</button>
+        <button type="button" id="fc-mode-deduct" onclick="fcSetMode('deduct')" class="px-3.5 py-2 rounded-xl text-xs font-bold" style="background:var(--surface2);color:var(--text);border:1px solid var(--border)">Deduct credits</button>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <label class="block">
           <span class="text-[11px] font-bold text-zinc-400">Custom amount (credits)</span>
-          <input id="fc-amount" type="number" min="1" max="1000000" step="1" placeholder="e.g. 40" class="w-full cv-input mt-1" oninput="fcUpdatePreview()">
+          <input id="fc-amount" type="number" min="1" max="1000000" step="1" placeholder="e.g. 40" class="w-full cv-input mt-1" oninput="fcState.txId=null;fcUpdatePreview()">
         </label>
         <label class="block">
           <span class="text-[11px] font-bold text-zinc-400">Reason (optional)</span>
-          <input id="fc-reason" type="text" maxlength="200" placeholder="e.g. Contest winner, support goodwill…" class="w-full cv-input mt-1">
+          <input id="fc-reason" type="text" maxlength="200" oninput="fcState.txId=null" placeholder="e.g. Contest winner, support goodwill…" class="w-full cv-input mt-1">
         </label>
       </div>
       <div id="fc-preview" class="text-xs font-semibold text-zinc-400">Resulting balance: —</div>
@@ -1290,7 +1292,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <tbody id="fc-history-tbody"><tr><td colspan="6" class="py-3 text-zinc-400">No administrative credit actions yet.</td></tr></tbody>
         </table>
       </div>
-      <button type="button" id="fc-more" onclick="fcLoadHistory(false)" class="hidden mt-2 px-3 py-1.5 rounded-lg text-[11px] font-bold" style="background:var(--surface-2);border:1px solid var(--border)">Load more</button>
+      <button type="button" id="fc-more" onclick="fcLoadHistory(false)" class="hidden mt-2 px-3 py-1.5 rounded-lg text-[11px] font-bold" style="background:var(--surface2);border:1px solid var(--border)">Load more</button>
     </div>
   </div>
   <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3 overflow-x-auto">
@@ -1303,15 +1305,15 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 </main>
 
 <!-- Founder Credit Confirmation Modal -->
-<div id="fc-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(5,5,8,.72);backdrop-filter:blur(6px)" onclick="if(event.target===this)fcCloseReview()">
+<div id="fc-modal" role="dialog" aria-modal="true" aria-labelledby="fc-modal-title" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(5,5,8,.72);backdrop-filter:blur(6px)" onclick="if(event.target===this)fcCloseReview()">
   <div class="cv-card w-full max-w-md p-6 space-y-4" style="border-radius:16px">
     <div>
-      <h3 class="text-base font-extrabold">Confirm credit action</h3>
+      <h3 id="fc-modal-title" class="text-base font-extrabold">Confirm credit action</h3>
       <p class="text-[11px] text-zinc-400 mt-0.5">This is final and will be recorded in the permanent administrative history.</p>
     </div>
     <div id="fc-modal-body" class="text-sm space-y-1.5"></div>
     <div class="flex gap-2 pt-1">
-      <button type="button" onclick="fcCloseReview()" class="flex-1 px-4 py-2.5 rounded-xl text-xs font-bold" style="background:var(--surface-2);border:1px solid var(--border)">Cancel</button>
+      <button type="button" onclick="fcCloseReview()" class="flex-1 px-4 py-2.5 rounded-xl text-xs font-bold" style="background:var(--surface2);border:1px solid var(--border)">Cancel</button>
       <button type="button" id="fc-confirm" onclick="fcConfirm()" class="cv-btn cv-btn-accent flex-1" style="padding:10px 16px;font-size:12px">Confirm</button>
     </div>
   </div>
@@ -1331,7 +1333,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   </div>
 
 <!-- Auth Modal (Split-Screen Interactive Clipvoro Studio Gate) -->
-<div id="auth-modal" class="fixed inset-0 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden" style="background:rgba(5,5,8,.72)" onclick="if(event.target===this)closeAuthModal()">
+<div id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" class="fixed inset-0 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden" style="background:rgba(5,5,8,.72)" onclick="if(event.target===this)closeAuthModal()">
   <div class="cv-card max-w-3xl w-full overflow-hidden grid grid-cols-1 md:grid-cols-12" style="border-radius:16px">
 
     <!-- Left Panel: Obsidian Interactive 9:16 Clip Preview -->
@@ -1445,11 +1447,11 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 </div>
 
 <!-- Clip Trimmer & Caption Editor Modal (OpusClip/Vizard-style) -->
-<div id="clip-editor-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+<div id="clip-editor-modal" role="dialog" aria-modal="true" aria-labelledby="ce-heading" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)cvDialogClose('clip-editor-modal')">
   <div class="ce-card cv-card w-full space-y-4" style="max-width:36rem;padding:22px">
     <div class="flex items-center justify-between border-b pb-3" style="border-color:var(--border)">
-      <h3 class="text-base font-bold cv-h">Edit Clip &amp; Captions</h3>
-      <button type="button" onclick="document.getElementById('clip-editor-modal').classList.add('hidden')" class="text-sm font-bold" style="color:var(--dim)" aria-label="Close editor">✕</button>
+      <h3 id="ce-heading" class="text-base font-bold cv-h">Edit Clip &amp; Captions</h3>
+      <button type="button" onclick="cvDialogClose('clip-editor-modal')" class="text-sm font-bold" style="color:var(--dim)" aria-label="Close editor">✕</button>
     </div>
     <div class="grid grid-cols-2 gap-3 text-xs">
       <label class="flex flex-col gap-1 font-semibold">Start Time (s)
@@ -1464,13 +1466,13 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     </label>
     <div class="space-y-1.5">
       <div class="flex items-center justify-between">
-        <div class="text-xs font-semibold">Caption Lines <span style="color:var(--muted);font-weight:500">— fix words, adjust timings, tap ▶ to preview a line. Clearing a line's text removes it.</span></div>
+        <div class="text-xs font-semibold">Caption Lines <span style="color:var(--dim);font-weight:500">— fix words, adjust timings, tap ▶ to preview a line. Clearing a line's text removes it.</span></div>
         <button type="button" onclick="ceAddCue()" class="cv-btn" style="padding:4px 10px;font-size:11px">+ Add line</button>
       </div>
       <div id="ce-captions" class="space-y-2 max-h-56 overflow-y-auto pr-1"></div>
     </div>
     <div class="flex justify-end gap-2 pt-2 border-t" style="border-color:var(--border)">
-      <button type="button" onclick="document.getElementById('clip-editor-modal').classList.add('hidden')" class="cv-btn" style="padding:8px 16px;font-size:12px">Cancel</button>
+      <button type="button" onclick="cvDialogClose('clip-editor-modal')" class="cv-btn" style="padding:8px 16px;font-size:12px">Cancel</button>
       <button type="button" onclick="saveClipEdits()" class="cv-btn cv-btn-accent" style="padding:8px 20px;font-size:12px">Save Edits</button>
     </div>
   </div>
@@ -1872,7 +1874,8 @@ function goToPage(page) {
   nPodcast.className = base + (page === 'podcast' ? on : off);
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
-  document.querySelectorAll('#cv-bottomnav .cv-tabbtn').forEach(b => b.classList.toggle('is-active', b.dataset.tab === page));
+  document.querySelectorAll('#cv-bottomnav .cv-tabbtn').forEach(b => { const onTab = b.dataset.tab === page; b.classList.toggle('is-active', onTab); if (onTab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  document.querySelectorAll('.cv-navbtn').forEach(b => { if (b.id === 'nav-' + page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 
   if (page === 'live') void refreshLiveCapabilities().then(() => {
     if (currentPage === 'live' && liveCapabilities.mode === 'control') resumeRemoteLive();
@@ -4876,7 +4879,7 @@ function ceCueRow(cue, origIdx) {
   return `<div class="ce-cue flex items-center gap-1.5" ${origIdx != null ? `data-orig-idx="${origIdx}"` : ''}>
     <button type="button" class="ce-seek shrink-0 px-1.5 py-1 text-[11px]" title="Preview from this line" aria-label="Preview from this line" onclick="ceSeekCue(this)">▶</button>
     <input data-cue-start type="number" step="0.1" min="0" value="${Number(cue.start || 0).toFixed(1)}" class="w-[4.2rem] rounded-lg px-1.5 py-1.5 text-xs" aria-label="Caption start (seconds into the clip)">
-    <span class="text-[11px]" style="color:var(--muted)">→</span>
+    <span class="text-[11px]" style="color:var(--dim)">→</span>
     <input data-cue-end type="number" step="0.1" min="0" value="${Number(cue.end || 0).toFixed(1)}" class="w-[4.2rem] rounded-lg px-1.5 py-1.5 text-xs" aria-label="Caption end (seconds into the clip)">
     <input data-cue-text type="text" value="${escapeAttribute(cue.text || '')}" class="flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-xs" aria-label="Caption text">
     <button type="button" class="shrink-0 px-1.5 py-1 text-xs font-bold" style="color:var(--dim)" title="Delete this line" aria-label="Delete this caption line" onclick="this.closest('.ce-cue').remove()">✕</button>
@@ -4890,7 +4893,7 @@ function openClipEditor(idx) {
   document.getElementById('ce-end').value = Number(c.endTime || 30).toFixed(1);
   document.getElementById('ce-title').value = c.title || '';
   document.getElementById('ce-captions').innerHTML = (c.timedCaptions || []).map((cue, i) => ceCueRow(cue, i)).join('');
-  document.getElementById('clip-editor-modal').classList.remove('hidden');
+  cvDialogOpen('clip-editor-modal');
 }
 function ceAddCue() {
   const list = document.getElementById('ce-captions');
@@ -4954,6 +4957,40 @@ function saveClipEdits() {
   renderClips(generatedClips, document.getElementById('clips-title')?.textContent, currentHeatMap);
 }
 
+// ── Dialog behaviour for the app's modal sheets ──────────────────────────
+// Escape closes, focus moves into the dialog on open and is restored on
+// close, and Tab stays inside while it is open. closeFn (optional) is the
+// modal's own close routine; without one the modal is simply hidden.
+const cvDialogState = new Map();
+function cvDialogOpen(id, closeFn) {
+  const modal = document.getElementById(id);
+  if (!modal) return;
+  cvDialogState.set(id, { lastFocused: document.activeElement, closeFn });
+  modal.classList.remove('hidden');
+  const focusable = modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+  (modal.querySelector('[data-autofocus]') || focusable[0])?.focus?.();
+  if (!modal.dataset.cvDialogBound) {
+    modal.dataset.cvDialogBound = '1';
+    modal.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.stopPropagation(); cvDialogClose(id); return; }
+      if (e.key !== 'Tab') return;
+      const items = [...modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+  }
+}
+function cvDialogClose(id) {
+  const modal = document.getElementById(id);
+  if (!modal) return;
+  const st = cvDialogState.get(id);
+  cvDialogState.delete(id);
+  if (st?.closeFn) st.closeFn(); else modal.classList.add('hidden');
+  st?.lastFocused?.focus?.();
+}
+
 // ── Auth & Founder Console Workflow ──────────────────────────────────────────
 let currentUser = null;
 let authMode = 'login';
@@ -4962,7 +4999,7 @@ let pendingAuthAction = null;
 function openAuthModal(onSuccess = null) {
   if (typeof onSuccess === 'function') pendingAuthAction = onSuccess;
   document.getElementById('auth-error')?.classList.add('hidden');
-  document.getElementById('auth-modal')?.classList.remove('hidden');
+  cvDialogOpen('auth-modal', () => closeAuthModal());
 }
 function closeAuthModal() {
   document.getElementById('auth-modal')?.classList.add('hidden');
@@ -5202,7 +5239,7 @@ async function fcRunSearch() {
     if (!r.ok) throw new Error(d.error || 'Search failed');
     const users = d.users || [];
     box.innerHTML = users.length ? users.map(u => `
-      <button type="button" onclick="fcSelectUser('${escapeAttribute(u.id)}')" class="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3" style="border-bottom:1px solid var(--border)" onmouseover="this.style.background='var(--surface-2)'" onmouseout="this.style.background=''">
+      <button type="button" onclick="fcSelectUser('${escapeAttribute(u.id)}')" class="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3" style="border-bottom:1px solid var(--border)" onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background=''">
         <span><span class="block text-xs font-bold">${escapeHtml(u.name)}</span><span class="block text-[11px] text-zinc-400">${escapeHtml(u.email)} · ID ${escapeHtml(String(u.id))}</span></span>
         <span class="text-xs font-mono font-bold shrink-0">${u.isAdmin ? '∞' : u.credits + ' cr'}</span>
       </button>`).join('') : '<div class="px-4 py-3 text-xs text-zinc-400">No users match that search.</div>';
@@ -5243,10 +5280,11 @@ function fcShowUser(u) {
 }
 function fcSetMode(mode) {
   fcState.mode = mode;
+  fcState.txId = null; // a new intent gets a new idempotency key
   const g = document.getElementById('fc-mode-grant');
   const d = document.getElementById('fc-mode-deduct');
-  const on = 'background:var(--accent);color:var(--on-accent);border:1px solid transparent';
-  const off = 'background:var(--surface-2);color:var(--text);border:1px solid var(--border)';
+  const on = 'background:var(--accent);color:var(--accent-ink);border:1px solid transparent';
+  const off = 'background:var(--surface2);color:var(--text);border:1px solid var(--border)';
   g.style.cssText = mode === 'grant' ? on : off;
   d.style.cssText = mode === 'deduct' ? on : off;
   fcUpdatePreview();
@@ -5274,14 +5312,14 @@ function fcOpenReview() {
   const after = fcState.mode === 'grant' ? fcState.user.credits + amt : fcState.user.credits - amt;
   if (after < 0) { status.textContent = 'That deduction exceeds the current balance.'; status.style.color = '#ef4444'; return; }
   const reason = document.getElementById('fc-reason').value.trim();
-  fcState.txId = 'fc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  if (!fcState.txId) fcState.txId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'fc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
   document.getElementById('fc-modal-body').innerHTML = `
     <div class="flex justify-between gap-3"><span class="text-zinc-400">User</span><span class="font-bold text-right">${escapeHtml(fcState.user.name)}<br><span class="text-[11px] text-zinc-400 font-medium">${escapeHtml(fcState.user.email)}</span></span></div>
     <div class="flex justify-between gap-3"><span class="text-zinc-400">Action</span><span class="font-bold">${fcState.mode === 'grant' ? 'Grant' : 'Deduct'} ${amt} credits</span></div>
     <div class="flex justify-between gap-3"><span class="text-zinc-400">Balance</span><span class="font-bold">${fcState.user.credits} → ${after} credits</span></div>
     ${reason ? `<div class="flex justify-between gap-3"><span class="text-zinc-400">Reason</span><span class="font-medium text-right">${escapeHtml(reason)}</span></div>` : ''}`;
   document.getElementById('fc-confirm').textContent = fcState.mode === 'grant' ? `Confirm grant of ${amt}` : `Confirm deduction of ${amt}`;
-  document.getElementById('fc-modal').classList.remove('hidden');
+  cvDialogOpen('fc-modal', () => fcCloseReview());
 }
 function fcCloseReview() { document.getElementById('fc-modal').classList.add('hidden'); }
 async function fcConfirm() {
@@ -5296,6 +5334,7 @@ async function fcConfirm() {
     const d = await safeReadJson(r);
     if (!r.ok) throw new Error(d.error || 'Action failed');
     fcCloseReview();
+    fcState.txId = null; // intent confirmed applied — the next action mints a fresh key
     fcState.user.credits = d.balanceAfter;
     document.getElementById('fc-balance').textContent = d.balanceAfter;
     status.textContent = d.duplicate
