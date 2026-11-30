@@ -172,6 +172,24 @@ export function createAuthManager(dataDir, persister = null) {
     return `${payload}.${sig}`;
   }
 
+  // Scoped, expiring access to private media files (/downloads, /exports):
+  // a signed URL is minted only for a signed-in user (see /api/media/sign)
+  // and stays valid for a bounded time without exposing the session cookie.
+  function signMediaAccess(pathname, ttlMs = 60 * 60 * 1000) {
+    const exp = Date.now() + ttlMs;
+    const sig = createHmac('sha256', getSecret()).update(`media:${pathname}:${exp}`).digest('base64url').slice(0, 32);
+    return { exp, sig };
+  }
+
+  function verifyMediaAccess(pathname, exp, sig) {
+    const e = Number(exp || 0);
+    if (!e || Date.now() > e || !sig) return false;
+    const expected = createHmac('sha256', getSecret()).update(`media:${pathname}:${e}`).digest('base64url').slice(0, 32);
+    const a = Buffer.from(String(sig));
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
   function parseCookies(req) {
     const raw = String(req.headers.cookie || '');
     const out = {};
@@ -255,6 +273,8 @@ export function createAuthManager(dataDir, persister = null) {
     loginUser,
     upsertGoogleUser,
     getSessionUser,
+    signMediaAccess,
+    verifyMediaAccess,
     setSessionHeader,
     clearSessionHeader,
     revokeSessions,

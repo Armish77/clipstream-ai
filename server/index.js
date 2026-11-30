@@ -9,6 +9,7 @@ import { gzipSync } from 'zlib';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { createLiveTransport } from './live-transport.js';
+import { createLiveEntitlements } from './live-entitlements.js';
 import { createLiveBudget } from './live-budget.js';
 import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
@@ -2723,10 +2724,13 @@ function requireOwnerAccess(req, res) {
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
 const getCampaigns = createCampaignFeed();
 const hdExports = new Map();
+const liveEntitlements = remoteLiveMode === 'control'
+  ? createLiveEntitlements({ file: path.join(DATA_DIR, 'live-usage-accounts.json'), persister })
+  : null;
 const remoteLive = createLiveTransport({
   mode: remoteLiveMode, token: process.env.VIRACUT_LIVE_TOKEN, workerUrl: process.env.VIRACUT_LIVE_WORKER_URL,
   allowedSources: process.env.VIRACUT_LIVE_ALLOWED_SOURCES,
-  live, auth, billing, exportsDir: EXPORTS_DIR, sendJson,
+  live, auth, billing, exportsDir: EXPORTS_DIR, sendJson, entitlements: liveEntitlements,
   reserveTransfer: workerMode ? bytes => liveBounds.reserve({ seconds: 0, bytes }) : null,
 });
 const server = http.createServer((req, res) => {
@@ -3344,6 +3348,17 @@ function appendWatermarkToAss(assText, durationSec) {
         sendJson(res, 200, { ok: true, brand });
       } catch (err) { sendJson(res, 400, { error: err.message }); }
     });
+    return;
+  }
+
+  // ── Signed media URLs (expiring access to a private media file) ────────────
+  if (url.pathname === '/api/media/sign' && req.method === 'GET') {
+    const user = auth.getSessionUser(req);
+    if (!user && !isLoopbackRequest(req)) { sendJson(res, 401, { error: 'Sign in required.' }); return; }
+    const p = String(url.searchParams.get('path') || '');
+    if (!/^\/(downloads|exports)\/[\w.@-]+$/.test(p) || p.includes('..')) { sendJson(res, 400, { error: 'Invalid media path.' }); return; }
+    const { exp, sig } = auth.signMediaAccess(p);
+    sendJson(res, 200, { url: `${p}?exp=${exp}&sig=${sig}`, exp });
     return;
   }
 
@@ -3998,7 +4013,7 @@ function appendWatermarkToAss(assText, durationSec) {
         sendJson(res, 202, { jobId, jobToken, status: 'running' });
 
         const exportId = Date.now() + '-' + randomBytes(4).toString('hex');
-        const filename = `${previewOnly ? "podcast-preview" : "viral-clip"}-${exportId}.mp4`;
+        const filename = `${previewOnly ? "podcast-preview" : "clipvoro"}-${exportId}.mp4`;
         const outputPath = path.join(EXPORTS_DIR, filename);
         const assPath = path.join(EXPORTS_DIR, `sub-${exportId}.ass`);
 
@@ -4255,6 +4270,18 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // Static file serving
   let safePath = path.normalize(url.pathname).replace(/^(\.\.[\\/\\\\])+/, '');
+  // Private user media is never public-by-filename: files under /downloads
+  // and /exports require a signed-in session, the local owner's loopback
+  // app, or an expiring signed URL minted for a signed-in user.
+  if (/^\/(downloads|exports)\//.test(safePath)) {
+    const allowed = auth.getSessionUser(req) || isLoopbackRequest(req)
+      || auth.verifyMediaAccess(safePath, url.searchParams.get('exp'), url.searchParams.get('sig'));
+    if (!allowed) {
+      res.writeHead(401, { 'Content-Type': 'text/plain' });
+      res.end('Sign in to access this file.');
+      return;
+    }
+  }
   if (safePath === '/' || safePath === '\\') safePath = '/index.html';
   const captionFont = /^\/caption-fonts\/(Poppins-ExtraBold|Anton-Regular)\.ttf$/.exec(url.pathname);
   let filePath = captionFont

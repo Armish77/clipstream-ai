@@ -841,6 +841,78 @@
 <!-- PAGE 2: LIVE STREAM CLIPPER (CONSOLIDATED ALL-IN-ONE STREAM SECTION)        -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <main id="page-live" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
+  <!-- ── Interactive Live Demo (simulated; zero processing, zero credits) ── -->
+  <div class="bg-[#14121A] border border-amber-400/30 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <h2 class="text-base font-bold text-white tracking-tight">Try Live Clipping — Interactive Demo</h2>
+      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-black tracking-wide">DEMO MODE</span>
+      <span class="text-xs text-zinc-400">A recorded stream, simulated detection. No credits used, nothing is processed on our servers.</span>
+    </div>
+    <div class="relative rounded-xl overflow-hidden bg-black">
+      <video id="demo-video" class="w-full aspect-video" src="/demo/demo-stream.mp4" preload="metadata" playsinline controls></video>
+      <div id="demo-caption" class="absolute left-0 right-0 bottom-10 text-center px-4 pointer-events-none" style="display:none">
+        <span id="demo-caption-text" class="inline-block bg-black/70 text-white font-bold text-sm sm:text-base px-3 py-1 rounded-lg"></span>
+      </div>
+      <div class="absolute top-2 left-2 flex items-center gap-1.5 bg-black/60 rounded-full px-2.5 py-1">
+        <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+        <span class="text-[10px] font-bold text-white tracking-widest">DEMO STREAM</span>
+      </div>
+    </div>
+    <canvas id="demo-wave" class="w-full h-14 rounded-lg bg-black/40 border border-white/5"></canvas>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" onclick="demoClipNow()" class="px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-500 text-white text-xs font-bold transition">✂ Clip Now (try it)</button>
+      <button type="button" onclick="demoReplay()" class="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">↻ Replay</button>
+      <button type="button" onclick="demoReset()" class="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Reset</button>
+      <a href="/demo/demo-sample.mp4" download="clipvoro-demo-sample.mp4" class="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">⬇ Watermarked HD sample (1080×1920)</a>
+      <button type="button" onclick="openCreditsModal()" class="px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-black text-xs font-extrabold transition ml-auto">Upgrade for real live clipping</button>
+    </div>
+    <div id="demo-feed" class="space-y-1 text-xs text-zinc-300"></div>
+    <div class="grid sm:grid-cols-3 gap-2" id="demo-cards">
+      <button type="button" onclick="demoSeek(1)" class="text-left bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-3 transition">
+        <div class="text-[11px] font-bold text-amber-300">⚡ HIGHLIGHT 1 · +64% engagement</div>
+        <div class="text-sm font-bold text-white mt-1">Peak at 0:01 · 12s clip</div>
+        <div class="text-[11px] text-zinc-400 mt-0.5">Tap to preview in the demo player</div>
+      </button>
+      <button type="button" onclick="demoSeek(17)" class="text-left bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-3 transition">
+        <div class="text-[11px] font-bold text-amber-300">⚡ HIGHLIGHT 2 · +39% engagement</div>
+        <div class="text-sm font-bold text-white mt-1">Peak at 0:17 · 12s clip</div>
+        <div class="text-[11px] text-zinc-400 mt-0.5">Tap to preview in the demo player</div>
+      </button>
+      <button type="button" onclick="demoSeek(35)" class="text-left bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-3 transition">
+        <div class="text-[11px] font-bold text-amber-300">⚡ HIGHLIGHT 3 · +44% engagement</div>
+        <div class="text-sm font-bold text-white mt-1">Peak at 0:35 · 12s clip</div>
+        <div class="text-[11px] text-zinc-400 mt-0.5">Tap to preview in the demo player</div>
+      </button>
+    </div>
+    <p class="text-[11px] text-zinc-500">How it works with a real stream: Clipvoro records the broadcast, watches the audio for engagement peaks like the ones marked above, transcribes speech, and cuts captioned 9:16 clips while you are still live. This demo replays precomputed results from the recording above — the waveform and peaks are measured from its real audio.</p>
+  </div>
+<script>
+const DEMO_LOUD = [-30.2, -24.3, -25.0, -20.7, -22.9, -26.1, -27.9, -28.9, -29.2, -29.2, -26.9, -25.8, -28.5, -28.2, -26.3, -29.4, -24.5, -27.6, -27.2, -30.4, -25.9, -27.6, -27.8, -26.7, -28.5, -27.8, -28.9, -27.1, -27.4, -28.7, -27.2, -30.9, -28.2, -25.3, -31.2, -27.6, -27.1, -27.3, -29.4, -30.6, -25.3, -25.6, -27.4, -27.6, -27.6, -27.5, -26.4, -29.5, -27.5, -30.1, -30.2, -26.3, -28.9, -28.4, -26.2, -30.6, -26.9, -29.5, -27.6, -31.8, -28.9, -25.0, -27.9, -29.8, -34.2, -29.9, -30.2, -29.4, -38.9, -59.5, -60.0, -52.0, -27.2, -41.4, -59.8, -60.0, -60.0];
+const DEMO_HIGHS = [{"start": 1, "duration": 12, "pct": 64}, {"start": 17, "duration": 12, "pct": 39}, {"start": 35, "duration": 12, "pct": 44}];
+const DEMO_CUES = [{"start":8.23,"end":9.31,"text":"What's your favorite color?"},{"start":9.89,"end":10.49,"text":"Favorite book?"},{"start":10.59,"end":13.23,"text":"Anna Karenina or Galapagos by Kurt Vonnegut."},{"start":13.35,"end":13.89,"text":"Favorite song?"},{"start":14.11,"end":15.61,"text":"Probably anything by The National."},{"start":16.03,"end":17.83,"text":"Are you a morning person, or a night person?"},{"start":17.89,"end":19.59,"text":"Definitely not a morning person."},{"start":19.93,"end":21.43,"text":"What's one thing you're afraid of?"},{"start":21.55,"end":23.11,"text":"My plan is dying while I'm on the space station."},{"start":23.23,"end":24.79,"text":"Who is the person who makes you laugh the most?"},{"start":25.07,"end":26.31,"text":"My best friend from college, Jacqueline."},{"start":26.61,"end":29.09,"text":"What is something that you do outside of work to have fun?"},{"start":29.33,"end":31.59,"text":"Spend time in the outdoors and nature hiking skiing."},{"start":31.89,"end":32.81,"text":"What's your favorite animal?"},{"start":32.81,"end":36.29,"text":"Probably an awk, a seabird like a myrrh."},{"start":36.39,"end":38.75,"text":"If you could have one superpower what would it be?"},{"start":38.89,"end":39.71,"text":"Definitely to fly."},{"start":40.09,"end":43.21,"text":"The most valuable high school or college class that you ever took?"},{"start":43.33,"end":45.03,"text":"My introductory biology class at Brown."},{"start":45.25,"end":47.81,"text":"Most important advice you would give to your younger self?"},{"start":48.21,"end":49.35,"text":"Appreciate and enjoy the moment."},{"start":49.71,"end":50.83,"text":"Who inspires you?"},{"start":51.09,"end":53.05,"text":"My mentor from grad school Jerry Coyman."},{"start":53.49,"end":55.57,"text":"What's a goal you plan on achieving this year?"},{"start":55.99,"end":60.11,"text":"To fulfill my future plans for my high school yearbook to go for a spacewalk."},{"start":60.11,"end":63.83,"text":"If you could spend one day on Mars, what would you do there for fun?"},{"start":64.73,"end":68.49,"text":"Explore. Maybe some kind of sand dune surfing."}];
+let demoFired = new Set(), demoClipCount = 0;
+function demoFmt(s){ s=Math.max(0,Math.floor(s)); return Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); }
+function demoFeed(msg){ const f=document.getElementById('demo-feed'); if(!f) return; const d=document.createElement('div'); d.textContent=msg; f.prepend(d); while(f.children.length>6) f.lastChild.remove(); }
+function demoDraw(){ const c=document.getElementById('demo-wave'), v=document.getElementById('demo-video'); if(!c||!v) return; const x=c.getContext('2d'); const W=c.width=c.clientWidth*2, H=c.height=112; const n=DEMO_LOUD.length, bw=W/n; const t=v.currentTime||0; x.clearRect(0,0,W,H);
+  DEMO_HIGHS.forEach(h=>{ x.fillStyle='rgba(251,191,36,0.15)'; x.fillRect(h.start*bw,0,h.duration*bw,H); });
+  DEMO_LOUD.forEach((db,i)=>{ const mag=Math.max(0.06,Math.min(1,(db+34)/16)); x.fillStyle = (i<=t) ? '#D3B078' : 'rgba(255,255,255,0.28)'; const bh=mag*(H-16); x.fillRect(i*bw+1,(H-bh)/2,Math.max(1,bw-2),bh); });
+  x.fillStyle='#f87171'; x.fillRect(t*bw,0,2,H); }
+function demoSeek(s){ const v=document.getElementById('demo-video'); if(!v) return; v.currentTime=s; v.play(); demoFeed('▶ Previewing highlight at '+demoFmt(s)); }
+function demoClipNow(){ const v=document.getElementById('demo-video'); if(!v) return; const end=Math.floor(v.currentTime); if(end<4){ demoFeed('Play the demo stream for a few seconds first, then Clip Now.'); return; } const start=Math.max(0,end-12); demoClipCount++;
+  const grid=document.getElementById('demo-cards'); const b=document.createElement('button'); b.type='button'; b.className='text-left bg-white/5 hover:bg-white/10 border border-brand/40 rounded-xl p-3 transition';
+  b.innerHTML='<div class="text-[11px] font-bold text-brand-300">✂ YOUR MANUAL CLIP '+demoClipCount+'</div><div class="text-sm font-bold text-white mt-1">'+demoFmt(start)+' → '+demoFmt(end)+'</div><div class="text-[11px] text-zinc-400 mt-0.5">Tap to preview · on a real stream this renders as a captioned 9:16 clip</div>';
+  b.onclick=()=>demoSeek(start); grid.appendChild(b); demoFeed('✂ Manual clip created: '+demoFmt(start)+' → '+demoFmt(end)); }
+function demoReplay(){ const v=document.getElementById('demo-video'); if(!v) return; demoFired=new Set(); v.currentTime=0; v.play(); }
+function demoReset(){ const v=document.getElementById('demo-video'); if(!v) return; v.pause(); v.currentTime=0; demoFired=new Set(); demoClipCount=0; document.getElementById('demo-feed').innerHTML=''; document.querySelectorAll('#demo-cards > button:nth-child(n+4)').forEach(el=>el.remove()); demoDraw(); }
+document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementById('demo-video'); if(!v) return; demoDraw();
+  v.addEventListener('timeupdate',()=>{ demoDraw(); const t=v.currentTime;
+    DEMO_HIGHS.forEach((h,i)=>{ if(t>=h.start && !demoFired.has(i)){ demoFired.add(i); demoFeed('⚡ AI highlight detected at '+demoFmt(h.start)+' — engagement +'+h.pct+'% vs the stream average. A captioned clip would be cut here.'); } });
+    const cue=DEMO_CUES.find(c=>t>=c.start && t<=c.end); const bar=document.getElementById('demo-caption'), txt=document.getElementById('demo-caption-text');
+    if(cue){ bar.style.display='block'; txt.textContent=cue.text; } else bar.style.display='none'; });
+  v.addEventListener('play',()=>demoFeed('● Demo stream playing — watch the waveform for engagement peaks.'));
+});
+</script>
+
 
   <!-- TOP BAR: Link Input + Start Live Button (Step 1 & 2 of user framework) -->
   <div class="bg-[#14121A] border border-white/10 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
@@ -2717,7 +2789,7 @@ async function exportClip(idx) {
     // Local upload — just trigger a local download of the blob
     const a = document.createElement('a');
     a.href = activeVideoUrl;
-    a.download = `clip-${idx+1}.mp4`;
+    a.download = `clipvoro-clip-${idx+1}.mp4`;
     a.click();
     return;
   }

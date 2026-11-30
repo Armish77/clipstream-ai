@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { liveTierFor } from './live-entitlements.js';
 
 const endpoints = new Set(['sessions', 'status', 'clips', 'start', 'stop', 'clip', 'clip-peak', 'download', 'render-job', 'cancel-render']);
 const mutations = new Set(['start', 'stop', 'clip', 'clip-peak', 'cancel-render']);
@@ -25,7 +26,7 @@ async function body(req) {
   } catch { throw Object.assign(new Error('Invalid request.'), { status: 400 }); }
 }
 
-export function createLiveTransport({ mode, token, workerUrl, allowedSources = '', live, exportsDir, auth, billing, sendJson, reserveTransfer, fetcher = fetch }) {
+export function createLiveTransport({ mode, token, workerUrl, allowedSources = '', live, exportsDir, auth, billing, sendJson, reserveTransfer, entitlements = null, fetcher = fetch }) {
   if (!mode) return null;
   if (mode === 'off') return (_req, res) => sendJson(res, 503, { error: 'Live clipping is disabled.' });
   if (!['worker', 'control'].includes(mode) || !token || token.length < 32) throw Error('Invalid remote live configuration.');
@@ -41,6 +42,10 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
   const sources = new Set(allowedSources.split(',').map(source => sourceUrl(source.trim())).filter(Boolean));
 
   const jobs = new Map();
+  // Control-mode paid-live sessions in flight: owner -> { reservationId,
+  // sessionId, startedAt, capTimer }. Settled to actual elapsed seconds
+  // when the session ends (stop, a terminal status, or the tier cap timer).
+  const activeLive = new Map();
   const call = (pathname, owner, method = 'GET', payload) => fetcher(new URL(pathname, endpoint), {
     method, redirect: 'error', signal: AbortSignal.timeout(30000),
     headers: { Authorization: 'Bearer ' + token, 'X-Live-Owner': owner, 'Content-Type': 'application/json' },
@@ -80,6 +85,7 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
     }
 
     let hold;
+    let liveHold = null;
     try {
       const payload = mutations.has(action) ? await body(req) : null;
       if (action === 'start' && !sources.has(sourceUrl(payload.url))) {
@@ -171,6 +177,32 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
         hold = null;
         return sendJson(res, 202, job), true;
       }
+      // Paid-live entitlements (control mode only): free accounts get the
+      // interactive demo, paid tiers hold a monthly live-minute allowance.
+      // Reserve the session cap before the worker starts; a failed start
+      // releases it in full (finally block), a finished session settles to
+      // its actual elapsed seconds. The worker's global bounds remain the
+      // hard infrastructure limit underneath this accounting.
+      const settleLive = session => {
+        const entry = activeLive.get(owner);
+        if (!entry || (session?.id && session.id !== entry.sessionId)) return;
+        activeLive.delete(owner);
+        if (entry.capTimer) clearTimeout(entry.capTimer);
+        const elapsed = Number(session?.elapsedSeconds) || (Date.now() - entry.startedAt) / 1000;
+        entitlements.settle(owner, entry.reservationId, elapsed);
+        if (liveHold && liveHold.reservationId === entry.reservationId) liveHold.settled = true;
+      };
+      if (entitlements && mode === 'control' && action === 'start') {
+        let wallet = null;
+        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        const tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
+        if (!tier) {
+          return sendJson(res, 403, { error: 'Live clipping is a paid feature. Try the free interactive demo on this page, or top up any credit pack to unlock live minutes.' }), true;
+        }
+        const r = entitlements.reserve(owner, tier);
+        if (!r.ok) return sendJson(res, 403, { error: r.reason }), true;
+        liveHold = { reservationId: r.reservationId, tier, settled: false, attached: false };
+      }
       const upstream = await call(url.pathname + url.search, owner, req.method, payload);
       if (action === 'download' && upstream.ok && upstream.headers.get('content-type') === 'video/mp4') {
         const size = upstream.headers.get('content-length');
@@ -179,6 +211,24 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
         return true;
       }
       const result = await upstream.json();
+      if (entitlements && mode === 'control' && liveHold && action === 'start') {
+        if (upstream.ok && result.session?.id) {
+          liveHold.attached = true;
+          entitlements.attach(owner, liveHold.reservationId, result.session.id);
+          const entry = { reservationId: liveHold.reservationId, sessionId: result.session.id, startedAt: Date.now(), capTimer: null };
+          if (Number.isFinite(liveHold.tier.sessionSec)) {
+            entry.capTimer = setTimeout(() => {
+              call('/api/live/stop', owner, 'POST', { sessionId: entry.sessionId })
+                .then(r => r.json()).then(j => settleLive(j.session)).catch(() => settleLive(null));
+            }, liveHold.tier.sessionSec * 1000);
+            entry.capTimer.unref?.();
+          }
+          activeLive.set(owner, entry);
+        }
+      }
+      if (entitlements && mode === 'control' && (action === 'stop' || (action === 'status' && result.session && result.session.status !== 'recording'))) {
+        settleLive(result.session);
+      }
       rewrite(result.clip);
       result.clips?.forEach(rewrite);
       result.session?.clips?.forEach(rewrite);
@@ -187,7 +237,14 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
     } catch (error) {
       if (!res.headersSent) sendJson(res, error.status || 503, { error: error.status ? error.message : 'Live operation failed or timed out.' });
       else res.destroy();
-    } finally { hold?.release(); }
+    } finally {
+      hold?.release();
+      // A start that never attached to a live session (worker refused,
+      // network failed) is released in full — failed starts are not charged.
+      if (liveHold && !liveHold.attached && !liveHold.settled) {
+        try { entitlements.release(owner, liveHold.reservationId); } catch { /* ledger is best-effort here */ }
+      }
+    }
     return true;
   };
 }

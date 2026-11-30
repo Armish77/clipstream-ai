@@ -125,6 +125,10 @@ async function runYtDlp(args, timeout = 90000, directOnly = false) {
   if (directOnly) {
     try {
       return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--no-plugin-dirs',
+        // Bounded mode runs under egress isolation that drops IPv6 by
+        // design; without this, every yt-dlp connection first stalls on a
+        // dead IPv6 route (~80s per call, measured on the pilot worker).
+        '--force-ipv4',
         '--proxy', '', '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
     } catch {
       throw new Error('The source denied access, timed out, or has no permitted format within the live limits.');
@@ -173,6 +177,22 @@ export function validateStreamUrl(inputUrl) {
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !allowed.some(d => host === d || host.endsWith(`.${d}`))) {
     throw new Error('Use a public HTTPS link from YouTube, Twitch, or Kick.');
   }
+  return parsed.toString();
+}
+
+// Bounded (worker) mode only: a direct HLS/media URL is acceptable when it
+// is not a platform page URL. This is safe ONLY because bounded mode is
+// gated twice before recording: the transport requires an exact match
+// against VIRACUT_LIVE_ALLOWED_SOURCES, and bounds.validateMediaUrl runs
+// the SSRF SourceValidator on this URL and on every resolved media input.
+// Never use this in the unbounded product path — validateStreamUrl's
+// platform restriction is the product rule there.
+export function validateBoundedMediaUrl(inputUrl) {
+  let parsed;
+  try { parsed = new URL(inputUrl); }
+  catch { throw new Error('That is not a valid URL. Use an approved live stream URL.'); }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+    throw new Error('Use an approved public HTTPS live stream URL.'); }
   return parsed.toString();
 }
 
@@ -1208,7 +1228,7 @@ export function createLiveManager(deps) {
     starting = true;
     try {
       const networkStart = bounds.networkBytes();
-      await bounds.validateMediaUrl(validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim())));
+      await bounds.validateMediaUrl(validateBoundedMediaUrl(normalizeLiveUrl(String(opts.url || '').trim())));
       // Reserve only after startRecording's probes succeed (ffmpeg present,
       // stream actually live, media resolved): reservations are never
       // refunded, so a failed start must not burn a full session of quota.
@@ -1222,7 +1242,7 @@ export function createLiveManager(deps) {
   }
 
   async function startRecording(opts, networkStart, onProbed) {
-    const url = validateStreamUrl(normalizeLiveUrl(String(opts.url || '').trim()));
+    const url = (bounds ? validateBoundedMediaUrl : validateStreamUrl)(normalizeLiveUrl(String(opts.url || '').trim()));
     // Fail cleanly and early when the toolchain is missing.
     try { await execFileP('ffmpeg', ['-version'], 15000); } catch { throw new Error('ffmpeg is not available on this machine, so live recording cannot start.'); }
     let title, isLiveRaw, streamId, media;
