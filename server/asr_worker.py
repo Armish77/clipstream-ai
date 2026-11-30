@@ -301,6 +301,32 @@ def is_unreliable_segment(no_speech, log_probability):
     return no_speech is not None and log_probability is not None and no_speech > 0.6 and log_probability < -1
 
 
+def vad_parameters_for_model(model_label):
+    """VAD policy per model size (caption-intel rounds 2-3, REPORT2.md §4/§5/§11).
+
+    Production VAD (min_silence_duration_ms=400, everything else at
+    faster-whisper defaults) is right for large-v3: on the production model
+    it deletes only 0.2-4.5% of genuine words across the corpus benchmark,
+    and padded variants REGRESS there (tunedB deleted 40.9% on the mall
+    fixture at large-v3 vs production's 28.2% — the model itself suppresses
+    chaotic overlapping audio, and longer retained windows make it worse).
+
+    The small model is the opposite: production VAD deletes real speech on
+    long-form audio (NASA fixture: 6.7% of words, including the opening
+    sentence). tunedB — production's min_silence plus min_speech 250 ms and
+    speech_pad 1000 ms — deletes 0.5% there, halves mall deletion (1.8% ->
+    0.9%), improves caption timing drift (span-start p90 0.38s -> 0.16s),
+    and inserted zero words across the whole non-speech hallucination
+    panel (VAD-off matched its deletion rate but hallucinates on silence
+    and music, so it is disqualified). The small model serves the live
+    path and the local fallback path, so it gets tunedB; every other size
+    keeps the production parameters.
+    """
+    if str(model_label or "").startswith("small"):
+        return dict(min_silence_duration_ms=400, min_speech_duration_ms=250, speech_pad_ms=1000)
+    return dict(min_silence_duration_ms=400)
+
+
 def main():
     video_path, caption_mode = sys.argv[1], sys.argv[2]
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
@@ -361,13 +387,13 @@ def main():
             except Exception:
                 return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=3)
 
-        def transcribe_all(active_model, active_task, active_language):
+        def transcribe_all(active_model, active_task, active_language, active_vad_parameters=None):
             kwargs = {
                 "task": active_task,
                 "beam_size": 5,
                 "word_timestamps": True,
                 "vad_filter": True,
-                "vad_parameters": dict(min_silence_duration_ms=400),
+                "vad_parameters": active_vad_parameters if active_vad_parameters is not None else dict(min_silence_duration_ms=400),
                 "language": active_language,
                 # Gaming audio repeats ("cops ki gun lootna padega" was emitted
                 # three times in a row on a 28s clip). Conditioning each decoding
@@ -414,7 +440,7 @@ def main():
         # Auto-detect the dominant language without inserting vocabulary.
         language = None if caption_mode in ("hinglish", "english") else caption_mode
         try:
-            info, segments = transcribe_all(model, task, language)
+            info, segments = transcribe_all(model, task, language, vad_parameters_for_model(loaded_model))
         except Exception as device_error:
             # CTranslate2 can defer CUDA library checks until the generator is
             # consumed. Retry the same cached model on CPU if that happens.
@@ -422,7 +448,7 @@ def main():
             try:
                 model = load_cpu_whisper(actual_model)
                 loaded_model = f"{actual_model} (CPU fallback)"
-                info, segments = transcribe_all(model, task, language)
+                info, segments = transcribe_all(model, task, language, vad_parameters_for_model(actual_model))
             except Exception as cpu_error:
                 raise RuntimeError(f"Whisper failed on its first device and CPU retry: {cpu_error}") from device_error
 
