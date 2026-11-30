@@ -168,7 +168,7 @@ html[data-theme="light"] .cv-accent{color:var(--accent-press)}
 @keyframes cv-rot{to{transform:rotate(360deg)}}
 /* shell */
 .cv-sidebar{background:var(--surface);border-right:1px solid var(--border)}
-.cv-topbar{background:color-mix(in srgb,var(--surface) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.cv-topbar{background:var(--surface);background:color-mix(in srgb,var(--surface) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
 .cv-brandmark{width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none}
 html[data-sidebar="collapsed"] .cv-sidebar{width:68px}
 html[data-sidebar="collapsed"] .cv-navlabel,html[data-sidebar="collapsed"] .cv-sidehide{display:none}
@@ -180,7 +180,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 @media (max-width:767.98px){
   html{overflow-x:clip}
   body{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
-  #cv-bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:color-mix(in srgb,var(--surface) 92%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid var(--border);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+  #cv-bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--surface);background:color-mix(in srgb,var(--surface) 92%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid var(--border);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
   .cv-tabbtn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:50px;padding:5px 2px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--dim);font-size:10px;font-weight:600;cursor:pointer}
   .cv-tabbtn svg{width:20px;height:20px}
   .cv-tabbtn.is-active{color:var(--text);background:var(--surface2)}
