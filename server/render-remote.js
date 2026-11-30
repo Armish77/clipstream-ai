@@ -9,6 +9,10 @@
  * ledger, and downloads the finished MP4 back to the local output path so
  * every post-step (reaction, music, Drive, credit commit) is unchanged.
  *
+ * Inputs are content-hashed (sha256) and declared at job creation; the
+ * worker's content cache materializes repeats in place, so a source file
+ * is uploaded once, not once per job (see scripts/render-service.mjs).
+ *
  * Enabled only when all three are set (same pattern as ACQUISITION_*):
  *   RENDER_REMOTE_URL    e.g. https://viracut-render.style.dev
  *   RENDER_REMOTE_TOKEN  shared bearer token with the worker
@@ -19,6 +23,8 @@ import fs from 'fs';
 import path from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { createHash } from 'crypto';
+import { recordEgress } from './bandwidth.js';
 
 const baseUrl = String(process.env.RENDER_REMOTE_URL || '').replace(/\/+$/, '');
 const token = String(process.env.RENDER_REMOTE_TOKEN || '');
@@ -47,6 +53,16 @@ async function api(pathname, options = {}) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
 
 // Owner-facing worker status for the admin overview: last known ledger
 // snapshot, refreshed in the background at most every 30s so the overview
@@ -114,24 +130,42 @@ export async function runRemoteExport({ ffmpegArgs, assPath, fontsDir, outputPat
   });
   if (args[args.length - 1] !== 'out.mp4') throw new Error('Remote render: output path was not rewritten.');
 
-  const files = uploads.map(({ local, name }) => ({ name, size: fs.statSync(local).size }));
+  // Content-hash every input and declare the hashes at job creation.
+  // The worker materializes any input its content cache already holds
+  // and answers with `needUpload`; only those files cross the network.
+  // (November's measured leak: the same ~51 MB source re-uploaded in
+  // full for every job — 316.6 MB in two days.) Workers that predate
+  // the cache ignore the hashes and omit `needUpload`, in which case
+  // every file is uploaded exactly as before.
+  const files = [];
+  for (const { local, name } of uploads) {
+    files.push({ name, size: fs.statSync(local).size, hash: await sha256File(local) });
+  }
   const created = await (await api('/jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ files, args }),
   })).json();
   const jobId = created.id;
+  const needUpload = new Set(
+    Array.isArray(created.needUpload) ? created.needUpload : uploads.map((u) => u.name),
+  );
 
   try {
     onPhase?.('upload');
     for (const { local, name } of uploads) {
       const stat = fs.statSync(local);
+      if (!needUpload.has(name)) {
+        recordEgress({ cls: 'worker-upload', bytes: 0, savedBytes: stat.size });
+        continue;
+      }
       await api(`/jobs/${jobId}/files/${name}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(stat.size) },
         body: fs.createReadStream(local),
         duplex: 'half',
       });
+      recordEgress({ cls: 'worker-upload', bytes: stat.size });
     }
     onPhase?.('render');
     await api(`/jobs/${jobId}/run`, { method: 'POST' });

@@ -17,8 +17,16 @@
  *
  * Endpoints (all but /healthz need the bearer token):
  *   GET    /healthz                 -> readiness + ledger summary
- *   POST   /jobs                    -> { files: [{name, size}], args: [...] }
- *   PUT    /jobs/:id/files/:name    -> raw file body (size must match)
+ *   POST   /jobs                    -> { files: [{name, size, hash?}], args: [...] }
+ *                                      201 -> { id, needUpload: [names] } —
+ *                                      files whose declared sha256 hash the
+ *                                      content cache already holds are
+ *                                      materialized in place and excluded
+ *                                      from needUpload (older apps ignore
+ *                                      the field and upload everything).
+ *   PUT    /jobs/:id/files/:name    -> raw file body (size must match; when a
+ *                                      hash was declared it must also match,
+ *                                      and the file then enters the cache)
  *   POST   /jobs/:id/run            -> start ffmpeg
  *   GET    /jobs/:id                -> { status, outTimeUs, error? }
  *   GET    /jobs/:id/file           -> the rendered out.mp4
@@ -28,7 +36,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 
 const PORT = Number(process.env.PORT || 8081);
 const TOKEN = String(process.env.RENDER_SERVICE_TOKEN || '');
@@ -52,6 +60,81 @@ if (TOKEN.length < 32) {
 }
 fs.mkdirSync(TMP_DIR, { recursive: true });
 fs.mkdirSync(path.dirname(LEDGER_PATH), { recursive: true });
+
+// ------------------------------------------------------- content cache
+// Job inputs may declare a sha256 content hash. Uploaded files whose hash
+// verifies are kept in a content-addressed cache; a later job declaring
+// the same hash+size has the file materialized from the cache at job
+// creation and the app is told (via `needUpload`) not to upload it again.
+// This kills the measured November leak where the same ~51 MB source was
+// re-uploaded in full for every export job. Cache files are hardlinks
+// into job directories, so eviction never disturbs a live job. The quota
+// ledger is untouched: reservations still use declared sizes, and
+// settlement now counts only bytes actually uploaded (cached inputs
+// settle as 0 uploaded bytes and are reported as `cachedBytes`).
+const CACHE_DIR = process.env.RENDER_CACHE_DIR || path.join(TMP_DIR, 'cache');
+const CACHE_MAX_BYTES = Number(process.env.RENDER_CACHE_MAX_BYTES || 2_000_000_000);
+fs.mkdirSync(CACHE_DIR, { recursive: true });
+const cacheIndexPath = path.join(CACHE_DIR, 'index.json');
+let cacheIndex = {};
+try {
+  const parsed = JSON.parse(fs.readFileSync(cacheIndexPath, 'utf8'));
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cacheIndex = parsed;
+} catch { /* first boot: empty cache */ }
+const HASH_RE = /^[a-f0-9]{64}$/;
+function cacheFilePath(hash) { return path.join(CACHE_DIR, hash); }
+function saveCacheIndex() {
+  try {
+    const tmp = `${cacheIndexPath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(cacheIndex));
+    fs.renameSync(tmp, cacheIndexPath);
+  } catch { /* cache bookkeeping must never fail a render */ }
+}
+function cacheLookup(hash) {
+  const entry = cacheIndex[hash];
+  if (!entry) return null;
+  try {
+    if (fs.statSync(cacheFilePath(hash)).size === entry.size) return entry;
+  } catch { /* file vanished: treat as a miss */ }
+  return null;
+}
+function evictCache() {
+  let total = Object.values(cacheIndex).reduce((sum, e) => sum + e.size, 0);
+  if (total <= CACHE_MAX_BYTES) return;
+  const lru = Object.entries(cacheIndex).sort((a, b) => (a[1].lastUsedAt || 0) - (b[1].lastUsedAt || 0));
+  for (const [hash, entry] of lru) {
+    if (total <= CACHE_MAX_BYTES) break;
+    try { fs.rmSync(cacheFilePath(hash), { force: true }); } catch { /* ignore */ }
+    delete cacheIndex[hash];
+    total -= entry.size;
+  }
+}
+function cacheStore(hash, size, fromPath) {
+  if (cacheLookup(hash)) {
+    cacheIndex[hash].lastUsedAt = Date.now();
+    saveCacheIndex();
+    return;
+  }
+  try {
+    try { fs.linkSync(fromPath, cacheFilePath(hash)); } catch { fs.copyFileSync(fromPath, cacheFilePath(hash)); }
+  } catch { return; }
+  cacheIndex[hash] = { size, lastUsedAt: Date.now() };
+  evictCache();
+  saveCacheIndex();
+}
+function cacheSummary() {
+  const entries = Object.values(cacheIndex);
+  return { files: entries.length, bytes: entries.reduce((sum, e) => sum + e.size, 0), maxBytes: CACHE_MAX_BYTES };
+}
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
 
 // ---------------------------------------------------------------- ledger
 function currentPeriod() {
@@ -183,7 +266,10 @@ function peakRssGiB(pid) {
 function runJob(job) {
   job.status = 'running';
   job.startedAt = Date.now();
-  const bytesIn = job.files.reduce((sum, f) => sum + f.size, 0);
+  // Settlement counts bytes actually transferred: inputs served from the
+  // content cache uploaded 0 bytes for this job.
+  const bytesIn = job.files.reduce((sum, f) => sum + (f.uploaded ?? f.received), 0);
+  const cachedBytes = job.files.reduce((sum, f) => sum + (f.fromCache ? f.size : 0), 0);
   const child = execFile('ffmpeg', job.args, {
     cwd: job.dir,
     timeout: JOB_MAX_MS,
@@ -211,6 +297,7 @@ function runJob(job) {
       transferBytes: bytesIn + bytesOut,
       bytesIn,
       bytesOut,
+      cachedBytes,
     });
     job.finishedAt = Date.now();
     if (runningJob === job) runningJob = null;
@@ -256,6 +343,7 @@ const server = http.createServer(async (req, res) => {
         caps: CAPS,
         jobMaxMs: JOB_MAX_MS,
         jobMaxBytes: JOB_MAX_BYTES,
+        cache: cacheSummary(),
         ledger: { period: ledger.period, totals: ledger.totals },
       });
     }
@@ -272,8 +360,14 @@ const server = http.createServer(async (req, res) => {
         if (!file || !SAFE_NAME.test(String(file.name || '')) || !Number.isFinite(file.size) || file.size < 0) {
           return json(res, 400, { error: 'Invalid file entry.' });
         }
+        if (file.hash !== undefined && file.hash !== null && !HASH_RE.test(String(file.hash))) {
+          return json(res, 400, { error: 'Invalid content hash.' });
+        }
         if (declared.has(file.name)) return json(res, 400, { error: 'Duplicate file name.' });
-        declared.set(file.name, { name: file.name, size: Math.floor(file.size), received: 0 });
+        declared.set(file.name, {
+          name: file.name, size: Math.floor(file.size), received: 0, uploaded: 0,
+          hash: file.hash ? String(file.hash) : null, fromCache: false,
+        });
         total += file.size;
       }
       if (total > JOB_MAX_BYTES) return json(res, 413, { error: 'Job exceeds the 500 MB per-job limit.' });
@@ -288,7 +382,29 @@ const server = http.createServer(async (req, res) => {
       fs.mkdirSync(dir, { recursive: true });
       const job = { id, dir, files: [...declared.values()], args: body.args, status: 'created', outTimeUs: 0 };
       jobs.set(id, job);
-      return json(res, 201, { id });
+      // Materialize any input the content cache already holds and tell
+      // the app exactly which files it still has to upload. Older apps
+      // ignore `needUpload` and upload everything, as before.
+      const needUpload = [];
+      let touchedCache = false;
+      for (const file of job.files) {
+        const hit = file.hash ? cacheLookup(file.hash) : null;
+        if (hit && hit.size === file.size) {
+          try {
+            const target = path.join(dir, file.name);
+            try { fs.linkSync(cacheFilePath(file.hash), target); } catch { fs.copyFileSync(cacheFilePath(file.hash), target); }
+            file.received = file.size;
+            file.uploaded = 0;
+            file.fromCache = true;
+            cacheIndex[file.hash].lastUsedAt = Date.now();
+            touchedCache = true;
+            continue;
+          } catch { /* cache copy failed: fall through to a normal upload */ }
+        }
+        needUpload.push(file.name);
+      }
+      if (touchedCache) saveCacheIndex();
+      return json(res, 201, { id, needUpload });
     }
 
     const filePut = /^\/jobs\/([a-f0-9]{32})\/files\/([a-z0-9._-]+)$/.exec(url.pathname);
@@ -311,6 +427,19 @@ const server = http.createServer(async (req, res) => {
         out.on('error', reject);
       }).catch((err) => { throw err; });
       if (file.received !== declaredSize) return json(res, 400, { error: 'File size does not match the declaration.' });
+      file.uploaded = file.received;
+      if (file.hash) {
+        // A declared hash must match the bytes received before the file
+        // may enter the content cache under that hash.
+        const actual = await sha256File(target).catch(() => null);
+        if (actual !== file.hash) {
+          try { fs.rmSync(target, { force: true }); } catch { /* ignore */ }
+          file.received = 0;
+          file.uploaded = 0;
+          return json(res, 400, { error: 'Uploaded file does not match its declared content hash.' });
+        }
+        cacheStore(file.hash, file.size, target);
+      }
       return json(res, 200, { ok: true, received: file.received });
     }
 
