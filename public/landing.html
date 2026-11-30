@@ -18,7 +18,7 @@
 body{background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}
 .wrap{max-width:1080px;margin:0 auto;padding:0 20px}
-header{position:sticky;top:0;z-index:40;background:rgba(10,10,11,.85);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+header{position:sticky;top:0;z-index:40;background:rgba(10,10,11,.85);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
 .nav{display:flex;align-items:center;gap:14px;height:58px}
 .brand{display:flex;align-items:center;gap:9px;font-weight:700;letter-spacing:-.02em;text-decoration:none}
 .mark{width:30px;height:30px;border-radius:8px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-size:15px}
@@ -99,7 +99,7 @@ footer{border-top:1px solid var(--border);padding:30px 0 44px;color:var(--faint)
 
   <div class="window">
     <div class="window-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:6px">clipvoro.net — Live Studio demo</span><span class="sp"></span><span class="tag">DEMO</span></div>
-    <video src="/demo/demo-stream.mp4" autoplay muted loop playsinline></video>
+    <video src="/demo/demo-stream.mp4" poster="/img-poster-stream.jpg" autoplay muted loop playsinline></video>
     <div class="window-cap"><span>Simulated stream (public-domain film) with real loudness analysis and AI moment detection.</span><span><a href="/" style="color:var(--accent2)">Try the interactive demo →</a></span></div>
   </div>
 </div>
@@ -108,9 +108,9 @@ footer{border-top:1px solid var(--border);padding:30px 0 44px;color:var(--faint)
   <h2>Same moment. New format.</h2>
   <p class="lede">The frame follows the speaker, captions are timed word-by-word, and the clip opens on the hook — not on dead air.</p>
   <div class="ba">
-    <figure class="wide"><video src="/demo/demo-stream.mp4" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><figcaption><span>Source — 16:9 stream</span><span>1920×1080</span></figcaption></figure>
+    <figure class="wide"><video src="/demo/demo-stream.mp4" poster="/img-poster-stream.jpg" preload="none" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><figcaption><span>Source — 16:9 stream</span><span>1920×1080</span></figcaption></figure>
     <div class="ba-arrow">→</div>
-    <figure class="vert"><video src="/demo/demo-sample.mp4" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><figcaption><span>Clipvoro clip — 9:16</span><span>1080×1920</span></figcaption></figure>
+    <figure class="vert"><video src="/demo/demo-sample.mp4" poster="/img-poster-sample.jpg" preload="none" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><figcaption><span>Clipvoro clip — 9:16</span><span>1080×1920</span></figcaption></figure>
   </div>
 </div></section>
 
