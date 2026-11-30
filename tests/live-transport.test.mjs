@@ -74,6 +74,40 @@ test('worker authenticates, isolates sessions and meters private clip delivery',
   }
 });
 
+test('platforms source policy accepts any supported platform URL and rejects everything else', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'live-transport-'));
+  const token = 'test-only-'.repeat(4);
+  const sessions = [];
+  const live = {
+    listSessions: () => sessions,
+    sessionOwner: sessionId => sessions.find(s => s.id === sessionId)?.owner,
+    listClips: () => [],
+    async start({ owner, url }) { sessions.push({ id: 's' + sessions.length, owner, url }); return { id: 'sx' }; },
+    async stop(sessionId) { return { id: sessionId, status: 'ended' }; },
+  };
+  const sendJson = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+  const route = createLiveTransport({ mode: 'worker', token, live, exportsDir: dir, sendJson, sourcePolicy: 'platforms' });
+  const server = http.createServer((req, res) => void route(req, res, new URL(req.url, 'http://localhost')));
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const start = url => fetch(base + '/api/live/start', {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'x-live-owner': 'owner-a' }, body: JSON.stringify({ url }),
+    });
+    assert.equal((await start('https://www.twitch.tv/somechannel')).status, 200);
+    assert.equal((await start('https://www.youtube.com/watch?v=live123')).status, 200);
+    assert.equal((await start('https://kick.com/somechannel')).status, 200);
+    assert.equal((await start('https://example.com/stream')).status, 403);
+    assert.equal((await start('https://evil-youtube.com/watch?v=x')).status, 403);
+    assert.equal((await start('http://www.twitch.tv/somechannel')).status, 403);
+    assert.equal(sessions.length, 3);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('control plane forwards authenticated ownership and charges only ready clips', async () => {
   let credits = 0;
   let released = 0;

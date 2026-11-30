@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { liveTierFor } from './live-entitlements.js';
+import { validateStreamUrl } from './live.js';
 
 const endpoints = new Set(['sessions', 'status', 'clips', 'start', 'stop', 'clip', 'clip-peak', 'download', 'render-job', 'cancel-render']);
 const mutations = new Set(['start', 'stop', 'clip', 'clip-peak', 'cancel-render']);
@@ -26,7 +27,7 @@ async function body(req) {
   } catch { throw Object.assign(new Error('Invalid request.'), { status: 400 }); }
 }
 
-export function createLiveTransport({ mode, token, workerUrl, allowedSources = '', live, exportsDir, auth, billing, sendJson, reserveTransfer, entitlements = null, fetcher = fetch }) {
+export function createLiveTransport({ mode, token, workerUrl, allowedSources = '', sourcePolicy = 'allowlist', live, exportsDir, auth, billing, sendJson, reserveTransfer, entitlements = null, fetcher = fetch }) {
   if (!mode) return null;
   if (mode === 'off') return (_req, res) => sendJson(res, 503, { error: 'Live clipping is disabled.' });
   if (!['worker', 'control'].includes(mode) || !token || token.length < 32) throw Error('Invalid remote live configuration.');
@@ -88,8 +89,26 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
     let liveHold = null;
     try {
       const payload = mutations.has(action) ? await body(req) : null;
-      if (action === 'start' && !sources.has(sourceUrl(payload.url))) {
-        return sendJson(res, 403, { error: 'This live source is unavailable. Use an approved live stream URL.' }), true;
+      if (action === 'start') {
+        // Source gate, two policies. 'allowlist' (the default, used by the
+        // bounded pilot worker): the exact URL must be pre-approved in
+        // VIRACUT_LIVE_ALLOWED_SOURCES. 'platforms' (the product setting):
+        // any public YouTube / Twitch / Kick live URL passes — the same
+        // rule the local engine enforces via validateStreamUrl — because a
+        // product where users paste their own stream link cannot run on an
+        // exact-URL list. Paid-plan entitlements are enforced on the
+        // control side before a start is ever forwarded, and the worker's
+        // budget ledger still bounds total seconds and bytes.
+        let sourceOk;
+        if (sourcePolicy === 'platforms') {
+          try { validateStreamUrl(String(payload.url || '')); sourceOk = true; }
+          catch { sourceOk = false; }
+        } else {
+          sourceOk = sources.has(sourceUrl(payload.url));
+        }
+        if (!sourceOk) {
+          return sendJson(res, 403, { error: 'This live source is unavailable. Use an approved live stream URL.' }), true;
+        }
       }
       if (action === 'render-job' || action === 'cancel-render') {
         const job = jobs.get(payload?.jobId || url.searchParams.get('jobId'));
@@ -104,9 +123,10 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
         const session = sessionId ? sessions.find(item => item.id === sessionId) : sessions.at(-1);
         let data;
         if (action === 'start') {
-          const { url, frameLayout, captionLayout, captionLang, captionStyle, sensitivity, clipSeconds } = payload;
+          const { url, frameLayout, captionLayout, captionLang, captionStyle, sensitivity, clipSeconds, autoMode } = payload;
           data = { session: await live.start({
             url, owner, transcribePeaks: true, frameLayout, captionLayout, captionLang, captionStyle, sensitivity, clipSeconds,
+            autoMode: !!autoMode,
           }) };
         } else if (action === 'sessions') data = { sessions };
         else if (action === 'clips' && !sessionId) data = { clips: sessions.flatMap(clips) };

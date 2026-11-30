@@ -17,6 +17,7 @@ import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
 import { createRateLimiter } from './rate-limit.js';
 import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, freshRecord } from './twitch.js';
+import { createTwitchAutoClipper } from './twitch-auto.js';
 import { createPersister } from './persist.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
@@ -201,6 +202,16 @@ function twitchClientFor(req) {
   const cfg = twitchConfig();
   return createTwitchClient({ clientId: cfg.clientId, clientSecret: cfg.clientSecret, redirectUri: twitchRedirectUriFor(req) });
 }
+const twitchAutoClipper = createTwitchAutoClipper({
+  makeClip: async (userId) => {
+    const client = twitchClientFor(null);
+    const rec = await freshRecord(client, twitchStore, userId);
+    if (!rec) throw new Error('Twitch is not connected.');
+    const made = await client.createClip(rec.accessToken, rec.twitchId);
+    twitchStore.addClipId(userId, made.clipId);
+    return made;
+  },
+});
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
@@ -2701,7 +2712,13 @@ function tryAcquireRender() {
 }
 const live = createLiveManager({
   enableWatch: !remoteLiveMode && process.env.ENABLE_SCHEDULER !== '0',
-  manualExportsOnly: workerMode,
+  // The bounded pilot ran the worker manual-only (a deliberate safety
+  // scope for its first proof). The product objective is automatic
+  // clipping, so worker sessions now judge peaks and auto-clip by
+  // default; VIRACUT_LIVE_MANUAL_ONLY=1 restores the pilot behaviour as
+  // a kill switch. Usage stays bounded by the worker budget ledger and,
+  // in control mode, by per-plan entitlements.
+  manualExportsOnly: process.env.VIRACUT_LIVE_MANUAL_ONLY === '1',
   downloadsDir: DOWNLOADS_DIR,
   exportsDir: EXPORTS_DIR,
   dataDir: DATA_DIR,
@@ -2779,6 +2796,7 @@ const liveEntitlements = remoteLiveMode === 'control'
 const remoteLive = createLiveTransport({
   mode: remoteLiveMode, token: process.env.VIRACUT_LIVE_TOKEN, workerUrl: process.env.VIRACUT_LIVE_WORKER_URL,
   allowedSources: process.env.VIRACUT_LIVE_ALLOWED_SOURCES,
+  sourcePolicy: process.env.VIRACUT_LIVE_SOURCE_POLICY === 'platforms' ? 'platforms' : 'allowlist',
   live, auth, billing, exportsDir: EXPORTS_DIR, sendJson, entitlements: liveEntitlements,
   reserveTransfer: workerMode ? bytes => liveBounds.reserve({ seconds: 0, bytes }) : null,
 });
@@ -3245,14 +3263,43 @@ function appendWatermarkToAss(assText, durationSec) {
     const cfg = twitchConfig();
     const me = auth.getSessionUser(req);
     const rec = me ? twitchStore.get(me.id) : null;
+    const canClip = me ? twitchClipGate({ isAdmin: me.isAdmin, ...billing.getOrCreateWallet(me.walletId) }).allowed : false;
+    // Self-heal: a creator who left auto-clip on gets their monitor back
+    // whenever the app is awake and they check in — no local machine needed.
+    if (me && rec?.autoClipEnabled && canClip && !twitchAutoClipper.isRunning(me.id)) {
+      twitchAutoClipper.start(me.id, rec.login);
+    }
     sendJson(res, 200, {
       configured: cfg.configured,
       signedIn: Boolean(me),
       connected: Boolean(rec),
       login: rec?.login || null,
       displayName: rec?.displayName || null,
-      canClip: me ? twitchClipGate({ isAdmin: me.isAdmin, ...billing.getOrCreateWallet(me.walletId) }).allowed : false,
+      canClip,
+      autoClip: { enabled: Boolean(rec?.autoClipEnabled), ...(me ? twitchAutoClipper.status(me.id) : { running: false, clipsMade: 0, lastClipAt: null, lastError: null }) },
     });
+    return;
+  }
+  if (url.pathname === '/api/twitch/auto' && req.method === 'POST') {
+    readJsonBody(req).then(async (payload) => {
+      try {
+        const me = auth.getSessionUser(req);
+        if (!me) { sendJson(res, 401, { error: 'Sign in first.' }); return; }
+        const rec = twitchStore.get(me.id);
+        if (!rec) { sendJson(res, 400, { error: 'Connect your Twitch channel first.' }); return; }
+        if (payload.enabled) {
+          const wallet = billing.getOrCreateWallet(me.walletId);
+          const gate = twitchClipGate({ isAdmin: me.isAdmin, isPaid: wallet.isPaid, planName: wallet.planName });
+          if (!gate.allowed) { sendJson(res, 403, { error: 'Automatic Twitch clipping is a paid-plan feature.', code: 'UPGRADE_REQUIRED' }); return; }
+          twitchStore.update(me.id, { autoClipEnabled: true });
+          twitchAutoClipper.start(me.id, rec.login);
+        } else {
+          twitchStore.update(me.id, { autoClipEnabled: false });
+          twitchAutoClipper.stop(me.id);
+        }
+        sendJson(res, 200, { success: true, autoClip: { enabled: Boolean(payload.enabled), ...twitchAutoClipper.status(me.id) } });
+      } catch (err) { sendJson(res, 500, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/twitch/connect' && req.method === 'GET') {
@@ -3297,6 +3344,7 @@ function appendWatermarkToAss(assText, durationSec) {
   if (url.pathname === '/api/twitch/disconnect' && req.method === 'POST') {
     const me = auth.getSessionUser(req);
     if (!me) { sendJson(res, 401, { error: 'Sign in first.' }); return; }
+    twitchAutoClipper.stop(me.id);
     twitchStore.delete(me.id);
     sendJson(res, 200, { ok: true });
     return;

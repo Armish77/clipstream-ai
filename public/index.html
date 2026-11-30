@@ -1753,6 +1753,12 @@ async function loadTwitchPanel() {
         <button type="button" onclick="twitchDisconnect()" class="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 text-xs font-semibold transition">Disconnect</button>
       </div>
       ${d.canClip ? '<p class="text-[11px] text-zinc-500">Your channel must be live — Twitch creates the clip from the current broadcast moment.</p>' : '<p class="text-[11px] text-amber-300/90">Creating clips is a paid-plan feature. Your channel stays connected, and you can watch and download clips you already made.</p>'}
+      ${d.canClip ? `
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <button type="button" onclick="twitchToggleAuto(this)" class="px-4 py-2 rounded-xl ${d.autoClip?.enabled ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-white/5 hover:bg-white/10 border border-white/10'} text-white text-xs font-bold transition">${d.autoClip?.enabled ? 'Auto-clip is ON — tap to stop' : 'Auto-clip my channel'}</button>
+        <span class="text-[11px] text-zinc-500">${d.autoClip?.enabled ? (d.autoClip.running ? `Watching your chat — clips made so far: ${d.autoClip.clipsMade || 0}. When chat suddenly surges, Twitch clips the moment automatically.` : 'Auto-clip is on and will resume when the app checks in.') : 'Automatic mode: Clipvoro watches your chat, and when it suddenly surges, Twitch creates a clip of that moment for you.'}</span>
+        ${d.autoClip?.lastError ? `<span class="text-[11px] text-red-400">${escapeHtml(d.autoClip.lastError)}</span>` : ''}
+      </div>` : ''}
       <div id="twitch-clips" class="space-y-2"><p class="text-xs text-zinc-500">Loading your clips…</p></div>`;
     loadTwitchClips();
   } catch {
@@ -1799,6 +1805,19 @@ async function twitchCreateClip(btn) {
 async function twitchDisconnect() {
   await fetch('/api/twitch/disconnect', { method: 'POST' }).catch(() => {});
   loadTwitchPanel();
+}
+
+async function twitchToggleAuto(btn) {
+  const turningOn = btn.textContent.includes('Auto-clip my channel');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/twitch/auto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: turningOn }) });
+    const d = await safeReadJson(r);
+    if (d.code === 'UPGRADE_REQUIRED') { openCreditsModal(); showLiveError(d.error || 'Automatic Twitch clipping is a paid-plan feature.'); return; }
+    if (!r.ok || d.error) { showLiveError(d.error || 'Could not change auto-clip.'); return; }
+    hideLiveError();
+  } catch (err) { showLiveError('Network error: ' + err.message); }
+  finally { loadTwitchPanel(); }
 }
 
 async function initLiveDashboard() {
