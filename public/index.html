@@ -2,7 +2,14 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <title>Clipvoro — AI Video Clipper &amp; Live Studio</title>
   <meta name="description" content="Clipvoro — turn YouTube, Twitch and Kick videos and live streams into 9:16 viral vertical clips with Roman Hinglish &amp; English karaoke captions.">
   <link rel="canonical" href="https://clipvoro.net/">
@@ -189,6 +196,23 @@ html[data-sidebar="collapsed"] .cv-sidebar{width:68px}
 html[data-sidebar="collapsed"] .cv-navlabel,html[data-sidebar="collapsed"] .cv-sidehide{display:none}
 html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 @media(prefers-reduced-motion:reduce){.cv-skeleton,.cv-spin{animation:none}.cv-btn,.cv-navbtn,.cv-meter>i{transition:none}}
+/* ── Mobile-first layer (V2): bottom tab bar, safe areas, touch targets,
+   iOS input zoom prevention, bottom-sheet dialogs. Desktop is untouched. */
+#cv-bottomnav{display:none}
+@media (max-width:767.98px){
+  html{overflow-x:clip}
+  body{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
+  #cv-bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(12px);border-top:1px solid var(--border);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+  .cv-tabbtn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:50px;padding:5px 2px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--dim);font-size:10px;font-weight:600;cursor:pointer}
+  .cv-tabbtn svg{width:20px;height:20px}
+  .cv-tabbtn.is-active{color:var(--text);background:var(--surface2)}
+  .cv-tabbtn.is-active svg{color:var(--accent)}
+  input,select,textarea{font-size:16px !important}
+  .cv-topbar .cv-btn{min-height:36px}
+  #fc-modal,#auth-modal{align-items:flex-end !important;padding:0 !important}
+  #fc-modal .cv-card{width:100%;max-width:100% !important;border-radius:16px 16px 0 0 !important}
+  #auth-modal .cv-card{width:100%;max-width:100% !important;border-radius:16px 16px 0 0 !important;max-height:92dvh;overflow-y:auto}
+}
 /* Auth modal form surfaces on tokens */
 #auth-modal input,#auth-modal select,#auth-modal textarea{background:var(--surface2);border:1px solid var(--border2);color:var(--text);border-radius:var(--r)}
 #auth-modal input:focus,#auth-modal select:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring)}
@@ -239,6 +263,15 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       <button type="button" onclick="cv2ToggleTheme()" class="cv-btn" style="padding:5px 8px" aria-label="Toggle theme"><i data-lucide="sun-moon" class="w-3.5 h-3.5"></i></button>
     </div>
   </header>
+
+  <!-- MOBILE BOTTOM TAB BAR (primary phone navigation; hidden on desktop) -->
+  <nav id="cv-bottomnav" aria-label="Mobile navigation">
+    <button type="button" class="cv-tabbtn is-active" data-tab="vod" onclick="goToPage('vod')"><i data-lucide="home"></i><span>Home</span></button>
+    <button type="button" class="cv-tabbtn" data-tab="live" onclick="goToPage('live')"><i data-lucide="radio"></i><span>Live</span></button>
+    <button type="button" class="cv-tabbtn" data-tab="podcast" onclick="goToPage('podcast')"><i data-lucide="mic"></i><span>Podcast</span></button>
+    <button type="button" class="cv-tabbtn" data-tab="clips" onclick="goToPage('clips')"><i data-lucide="folder-kanban"></i><span>Clips</span></button>
+    <button type="button" class="cv-tabbtn" data-tab="studio" onclick="goToPage('studio')"><i data-lucide="calendar-clock"></i><span>Studio</span></button>
+  </nav>
 
   <!-- SIDEBAR (Desktop) — Clipvoro v2 shell -->
   <aside class="cv-sidebar hidden md:flex md:w-60 shrink-0 flex-col justify-between p-3 sticky top-0 h-screen overflow-y-auto transition-all">
@@ -1816,6 +1849,7 @@ function goToPage(page) {
   nPodcast.className = base + (page === 'podcast' ? on : off);
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
+  document.querySelectorAll('#cv-bottomnav .cv-tabbtn').forEach(b => b.classList.toggle('is-active', b.dataset.tab === page));
 
   if (page === 'live') void refreshLiveCapabilities().then(() => {
     if (currentPage === 'live' && liveCapabilities.mode === 'control') resumeRemoteLive();
@@ -2406,7 +2440,7 @@ function renderClips(clips, title, heatMap) {
     // native loop restarts at 0:00 of the SOURCE, not the clip start.
     // The clip window is enforced in JS below (seek on load, loop-back
     // on timeupdate/ended), which is deterministic in every browser.
-    const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${videoSrc}" playsinline preload="metadata"></video>`;
+    const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${videoSrc}" playsinline preload="none" aria-label="Clip preview ${idx + 1}"></video>`;
 
     return `
     <div id="clip-card-${idx}" class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4 flex flex-col hover:border-purple-500/50 transition">
@@ -5500,6 +5534,14 @@ function copyReferralLink() {
     }
   } catch {}
 })();
+</script>
+<script>
+  // PWA: register the app-shell service worker (never caches API/private media — see sw.js).
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
 </script>
 </body>
 </html>

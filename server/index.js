@@ -23,6 +23,7 @@ import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './c
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
+import { planFraming, buildDirectorGraph } from './camera-director.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
 
 // Process safety net (added 2026-11-27): jobs live in memory, so one stray
@@ -838,7 +839,12 @@ const MIME_TYPES = {
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.vtt': 'text/vtt',
-  '.zip': 'application/zip'
+  '.zip': 'application/zip',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json'
 };
 
 // ─── Live SSE Broadcast ──────────────────────────────────────────────────────
@@ -1118,7 +1124,10 @@ const ENGLISH_LOANWORDS = {
   ODIYO: 'AUDIO', SAUND: 'SOUND', KLIP: 'CLIP', KLIPS: 'CLIPS',
   PHOTOO: 'PHOTO', FOTOO: 'PHOTO', BAITREE: 'BATTERY', BAITARI: 'BATTERY', BAITRI: 'BATTERY',
   AIDITING: 'EDITING', PHILTAR: 'FILTER', FILTAR: 'FILTER',
-  VEEDIYO: 'VIDEO', VIDIYO: 'VIDEO', VEEDIO: 'VIDEO', REKORD: 'RECORD', REKORDING: 'RECORDING'
+  VEEDIYO: 'VIDEO', VIDIYO: 'VIDEO', VEEDIO: 'VIDEO', REKORD: 'RECORD', REKORDING: 'RECORDING',
+  // Added 2026-11-30 from the caption-intel benchmark (folds measured on
+  // genuine Hinglish ASR output; each never hurt any tested variant):
+  TAIM: 'TIME', VEST: 'WASTE', KALAR: 'COLOR', BRAIT: 'BRIGHT'
 };
 function restoreEnglishLoanwords(romanText) {
   return String(romanText || '').replace(/[A-Za-z]+/g, (w) => ENGLISH_LOANWORDS[w.toUpperCase()] || w);
@@ -1129,7 +1138,8 @@ function restoreEnglishLoanwords(romanText) {
 const HINGLISH_WORD_FIXES = {
   BHAEE: 'BHAI', NAHEEN: 'NAHIN', HANN: 'HAAN', HAN: 'HAAN',
   UPR: 'UPAR', OOPR: 'OOPAR', BHEE: 'BHI', SAHEE: 'SAHI',
-  RAHEE: 'RAHI', ABHEE: 'ABHI', PAANEE: 'PAANI'
+  RAHEE: 'RAHI', ABHEE: 'ABHI', PAANEE: 'PAANI',
+  JALDEE: 'JALDI' // caption-intel benchmark fold, 2026-11-30 (never hurt any tested variant)
 };
 function normalizeHinglishSpellings(text) {
   return String(text || '').replace(/[A-Za-z]+/g, (w) => HINGLISH_WORD_FIXES[w.toUpperCase()] || w);
@@ -1528,8 +1538,42 @@ function podcastStack(framing, width = 1080, height = 960) {
   return `[0:v]${top},${timing}[top];[1:v]${bottom},${timing}[bot];[top][bot]vstack=inputs=2:shortest=1,drawbox=x=0:y=ih/2-ih/960:w=iw:h=max(1\\,ih/480):color=black@0.55:t=fill`;
 }
 
+// Camera Director framing (smart-framing mission, 2026-11-30): multi-person
+// tracking, relevance filtering and a smoothed virtual-camera path from
+// camera_worker.py samples. Opt-in via framingStyle 'director'. ANY failure
+// or low-confidence plan returns null and the caller falls back to the
+// untouched default face path — the director can never make framing worse
+// than today by crashing a job.
+async function directorFraming(videoPath, start, duration) {
+  const analysis = await runPythonJson(path.join(__dirname, 'camera_worker.py'), [videoPath, start, duration], 180000).catch(() => null);
+  if (!analysis?.samples?.length) return null;
+  const width = Number(analysis.width), height = Number(analysis.height);
+  if (!width || !height) return null;
+  if (width < height * 0.60) {
+    return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'portrait fill', complex: false };
+  }
+  const plan = planFraming(analysis);
+  if (plan.fallback) return null;
+  const built = buildDirectorGraph({ width, height, keyframes: plan.keyframes, fps: Number(analysis.fps) || 30 });
+  if (!built) return null;
+  return {
+    ...built,
+    mode: `camera director (${plan.smoother})`,
+    director: {
+      tracks: plan.tracks, relevantIds: plan.relevantIds, coverage: plan.coverage,
+      duoSuggested: plan.duoSuggested, metrics: plan.metrics, smootherComparison: plan.smootherComparison,
+    },
+    previewPath: built.previewPath,
+  };
+}
+
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
   if (framingStyle === 'podcast') return podcastFraming(videoPath, start, duration);
+  if (framingStyle === 'director') {
+    const directed = await directorFraming(videoPath, start, duration).catch(() => null);
+    if (directed) return directed;
+    framingStyle = 'face'; // low confidence: fall through to the default path
+  }
   // Speed 40/60 Layout (Top: 40% Streamer Facecam 1080x768, Middle: Captions in Between, Bottom: 60% Gameplay 1080x1152)
   // ONLY for live streams / gameplay clipping when explicitly requested as speed / split / stacked
   if (framingStyle === 'speed' || framingStyle === 'split' || framingStyle === 'stacked') {
@@ -3923,7 +3967,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const captionLang = ['english', 'hi'].includes(payload.captionLang) ? payload.captionLang : 'hinglish';
         const sourceQuality = ['360', '480', '720', '1080'].includes(String(payload.quality)) ? String(payload.quality) : 'auto';
         const captionStyle = payload.captionStyle || 'hormozi';
-        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
+        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast', 'director'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
 
         if (!inputUrl) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -4053,7 +4097,7 @@ function appendWatermarkToAss(assText, durationSec) {
     const requestedLang = url.searchParams.get('captionLang');
     const captionLang = ['english', 'hi'].includes(requestedLang) ? requestedLang : 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
-    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
+    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast', 'director'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
     const uploadId = `upload-${Date.now()}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
@@ -4263,7 +4307,7 @@ function appendWatermarkToAss(assText, durationSec) {
         // the export crop is exactly the crop the preview showed.
         const template = previewOnly ? 'podcast' : (['gameplay', 'podcast'].includes(p.template) ? p.template : 'full');
         const framingStyle = template === 'podcast' ? 'podcast'
-          : ['face', 'smooth', 'center', 'speed', 'split', 'stacked'].includes(p.framingStyle) ? p.framingStyle : 'face';
+          : ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'director'].includes(p.framingStyle) ? p.framingStyle : 'face';
         let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`);
         if (!framing) {
           try {
@@ -4538,7 +4582,9 @@ function appendWatermarkToAss(assText, durationSec) {
   const stat = fs.statSync(filePath);
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=86400';
+  // The service worker script and the manifest must never be served stale:
+  // a cached sw.js would delay PWA updates by a day.
+  const cacheControl = (ext === '.html' || ext === '.webmanifest' || safePath === 'sw.js') ? 'no-cache' : 'public, max-age=86400';
   const isMedia = ext === '.mp4' || ext === '.webm';
 
   if (isMedia) {
