@@ -438,13 +438,18 @@ function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
 // The free demo's video assets are stored in the repo as base64 text (the
 // deploy pipeline cannot carry binary files); materialize the real .mp4
 // files once at boot. Guarded so a failure here can never block startup.
+// The .b64 seeds live under server/assets/ — NOT under public/ — so the
+// encoded duplicates are never statically downloadable (P8 fix; they were
+// 5.5 MB of web-reachable duplicates of the demo videos).
 try {
+  const demoSeedDir = path.join(__dirname, 'assets', 'demo');
   const demoDir = path.join(PUBLIC_DIR, 'demo');
-  if (fs.existsSync(demoDir)) {
-    for (const name of fs.readdirSync(demoDir)) {
+  if (fs.existsSync(demoSeedDir)) {
+    if (!fs.existsSync(demoDir)) fs.mkdirSync(demoDir, { recursive: true });
+    for (const name of fs.readdirSync(demoSeedDir)) {
       if (!name.endsWith('.mp4.b64')) continue;
       const target = path.join(demoDir, name.slice(0, -4));
-      const encoded = fs.readFileSync(path.join(demoDir, name), 'utf8').trim();
+      const encoded = fs.readFileSync(path.join(demoSeedDir, name), 'utf8').trim();
       const expectedBytes = Math.floor(encoded.length * 3 / 4);
       if (!fs.existsSync(target) || Math.abs(fs.statSync(target).size - expectedBytes) > 2) {
         fs.writeFileSync(target, Buffer.from(encoded, 'base64'));
