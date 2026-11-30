@@ -1,0 +1,8 @@
+/* Clipvoro app stylesheet — source for the Tailwind build.
+   Compiled to public/app.css by `npm run build:css` (see docs/css-build.md).
+   Only Tailwind directives belong here; page-specific custom CSS stays in
+   the pages' own <style> blocks, exactly as it was when the Play CDN
+   generated utilities at runtime. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

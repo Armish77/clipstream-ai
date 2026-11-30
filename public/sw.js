@@ -5,11 +5,13 @@
    - NEVER intercept non-GET requests.
    - Cloud processing does NOT work offline; offline navigations get the
      cached shell, whose own UI explains the connection state. */
-const VERSION = 'cv-shell-v1';
+const VERSION = 'cv-shell-v2';
 const SHELL = [
   '/',
   '/index.html',
   '/landing.html',
+  '/app.css',
+  '/vendor/lucide.min.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png'

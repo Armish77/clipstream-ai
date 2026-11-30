@@ -37,39 +37,13 @@
   </script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23D3B078'/%3E%3Cstop offset='100%25' stop-color='%23B98A56'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M22 20l20 12-20 12V20z' fill='%231A1405'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    if (window.tailwind) window.tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            brand: {
-              DEFAULT: '#D08C46', 500: '#DDA45E', 600: '#D08C46',
-              press: '#B57734', ink: '#1A1206', soft: '#2A2013',
-              line: '#4A3520', deep: '#8A97A5',
-              neon: '#D08C46', gold: '#D9A62E',
-              bg: '#0A0A0B', card: '#131316', cardH: '#1A1A1F',
-              border: '#26262B'
-            },
-            frame: { DEFAULT: '#F5EDDA', 2: '#F1E6CF', text: '#2E2115', dim: '#8D7960' },
-            // Clipvoro v2: legacy violet/purple/indigo accent classes are
-            // remapped to the copper brand scale so every existing accent
-            // class renders in the new identity (monochrome + one accent).
-            purple: { 50: '#FBF6EE', 100: '#F6E8D4', 200: '#EFD3A8', 300: '#E4B978', 400: '#DDA45E', 500: '#D08C46', 600: '#B57734', 700: '#8F5C27', 800: '#66401B', 900: '#422A10', 950: '#2A1A08' },
-            violet: { 50: '#FBF6EE', 100: '#F6E8D4', 200: '#EFD3A8', 300: '#E4B978', 400: '#DDA45E', 500: '#D08C46', 600: '#B57734', 700: '#8F5C27', 800: '#66401B', 900: '#422A10', 950: '#2A1A08' },
-            indigo: { 500: '#D08C46', 600: '#B57734', 700: '#8F5C27', 950: '#2A1A08' }
-          },
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            display: ['Inter', 'system-ui', 'sans-serif'],
-            impact: ['Montserrat', 'Impact', 'sans-serif']
-          }
-        }
-      }
-    }
-  </script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
+  <!-- Compiled Tailwind stylesheet (was: Play CDN runtime compilation).
+       Build: npm run build:css — see docs/css-build.md. -->
+  <link rel="stylesheet" href="/app.css">
+  <!-- Self-hosted Lucide subset (was: unpkg lucide@latest). Build: npm run build:icons. -->
+  <script src="/vendor/lucide.min.js"></script>
   <style>
     html { color-scheme: light; }
     .live-export-player, .live-export-player:fullscreen { object-fit: contain; object-position: center; background: black; }
@@ -194,7 +168,7 @@ html[data-theme="light"] .cv-accent{color:var(--accent-press)}
 @keyframes cv-rot{to{transform:rotate(360deg)}}
 /* shell */
 .cv-sidebar{background:var(--surface);border-right:1px solid var(--border)}
-.cv-topbar{background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.cv-topbar{background:color-mix(in srgb,var(--surface) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
 .cv-brandmark{width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none}
 html[data-sidebar="collapsed"] .cv-sidebar{width:68px}
 html[data-sidebar="collapsed"] .cv-navlabel,html[data-sidebar="collapsed"] .cv-sidehide{display:none}
@@ -206,7 +180,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 @media (max-width:767.98px){
   html{overflow-x:clip}
   body{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
-  #cv-bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(12px);border-top:1px solid var(--border);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+  #cv-bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:color-mix(in srgb,var(--surface) 92%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid var(--border);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
   .cv-tabbtn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:50px;padding:5px 2px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--dim);font-size:10px;font-weight:600;cursor:pointer}
   .cv-tabbtn svg{width:20px;height:20px}
   .cv-tabbtn.is-active{color:var(--text);background:var(--surface2)}
