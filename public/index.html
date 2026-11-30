@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -38,24 +38,24 @@
         extend: {
           colors: {
             brand: {
-              DEFAULT: '#B98A56', 500: '#D3B078', 600: '#B98A56',
-              press: '#9C743F', ink: '#FFFFFF', soft: '#F7EFDD',
-              line: '#E3CFA3', deep: '#97A488',
-              neon: '#D3B078', gold: '#D9A62E',
-              bg: '#F3EAD9', card: '#FFFDF8', cardH: '#FFF8EC',
-              border: '#E7D9BE'
+              DEFAULT: '#D08C46', 500: '#DDA45E', 600: '#D08C46',
+              press: '#B57734', ink: '#1A1206', soft: '#2A2013',
+              line: '#4A3520', deep: '#8A97A5',
+              neon: '#D08C46', gold: '#D9A62E',
+              bg: '#0A0A0B', card: '#131316', cardH: '#1A1A1F',
+              border: '#26262B'
             },
             frame: { DEFAULT: '#F5EDDA', 2: '#F1E6CF', text: '#2E2115', dim: '#8D7960' },
-            // Latte Foam theme: the violet/purple/indigo accent classes are
-            // remapped to a light coffee scale so every existing accent
-            // class renders in the new palette.
-            purple: { 50: '#FBF7EC', 100: '#F7EFDD', 200: '#EFDFC0', 300: '#E3CFA3', 400: '#D3B078', 500: '#B98A56', 600: '#A67C44', 700: '#8A6535', 800: '#6E4E26', 900: '#4A3319', 950: '#33240F' },
-            violet: { 50: '#FBF7EC', 100: '#F7EFDD', 200: '#EFDFC0', 300: '#E3CFA3', 400: '#D3B078', 500: '#B98A56', 600: '#A67C44', 700: '#8A6535', 800: '#6E4E26', 900: '#4A3319', 950: '#33240F' },
-            indigo: { 500: '#B98A56', 600: '#A67C44', 700: '#8A6535', 950: '#33240F' }
+            // Clipvoro v2: legacy violet/purple/indigo accent classes are
+            // remapped to the copper brand scale so every existing accent
+            // class renders in the new identity (monochrome + one accent).
+            purple: { 50: '#FBF6EE', 100: '#F6E8D4', 200: '#EFD3A8', 300: '#E4B978', 400: '#DDA45E', 500: '#D08C46', 600: '#B57734', 700: '#8F5C27', 800: '#66401B', 900: '#422A10', 950: '#2A1A08' },
+            violet: { 50: '#FBF6EE', 100: '#F6E8D4', 200: '#EFD3A8', 300: '#E4B978', 400: '#DDA45E', 500: '#D08C46', 600: '#B57734', 700: '#8F5C27', 800: '#66401B', 900: '#422A10', 950: '#2A1A08' },
+            indigo: { 500: '#D08C46', 600: '#B57734', 700: '#8F5C27', 950: '#2A1A08' }
           },
           fontFamily: {
             sans: ['Inter', 'system-ui', 'sans-serif'],
-            display: ['Sora', 'Inter', 'sans-serif'],
+            display: ['Inter', 'system-ui', 'sans-serif'],
             impact: ['Montserrat', 'Impact', 'sans-serif']
           }
         }
@@ -89,315 +89,9 @@
     @keyframes caption-highlight { from { color: white; } to { color: var(--caption-highlight, #FFD700); } }
     @media (prefers-reduced-motion: reduce) { .caption-word.active { animation: none; color: var(--caption-highlight, #FFD700); } }
     .pill-active { background: #F7EFDD; border-color: #B98A56; color: #8A6535; }
-    h1, h2 { font-family: 'Sora', 'Inter', sans-serif; letter-spacing: -0.02em; }
+    h1, h2 { font-family: 'Inter', system-ui, sans-serif; letter-spacing: -0.02em; }
     input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #B98A56; }
 
-    /* Latte Foam Glass Canvas — light coffee wash, frosted cards, soft warm glow */
-    body { background-color: #F3EAD9 !important; }
-    #main-canvas {
-      background:
-        radial-gradient(900px 480px at 88% -10%, rgba(151, 164, 136, 0.20), rgba(151, 164, 136, 0) 60%),
-        radial-gradient(1000px 560px at -12% -4%, rgba(211, 176, 120, 0.35), rgba(211, 176, 120, 0) 55%),
-        radial-gradient(820px 620px at 50% 118%, rgba(227, 205, 164, 0.40), rgba(227, 205, 164, 0) 60%),
-        #F3EAD9;
-      color: #2E2115;
-    }
-    #main-canvas .bg-\[\#14121A\],
-    #main-canvas .bg-brand-card,
-    #main-canvas .bg-\[\#12121A\] {
-      background-color: rgba(255, 253, 248, 0.78) !important;
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border-color: #E7D9BE !important;
-      box-shadow: 0 18px 44px -26px rgba(110, 75, 30, 0.35) !important;
-    }
-    #main-canvas .bg-black\/50,
-    #main-canvas .bg-black\/40,
-    #main-canvas .bg-black\/60,
-    #main-canvas .bg-\[\#1F1C27\],
-    #main-canvas .bg-brand-bg,
-    #main-canvas .bg-white\/5,
-    #main-canvas .bg-zinc-800 {
-      background-color: #FBF6EA !important;
-      border-color: #E9DCC0 !important;
-      color: #2E2115 !important;
-    }
-    #main-canvas .bg-white\/5:hover,
-    #main-canvas .bg-zinc-800:hover {
-      background-color: #F7EFDD !important;
-    }
-    #main-canvas .text-white,
-    #main-canvas .text-zinc-50,
-    #main-canvas .text-zinc-100,
-    #main-canvas .text-zinc-200 {
-      color: #2E2115 !important;
-    }
-    #main-canvas .text-zinc-300,
-    #main-canvas .text-zinc-400 {
-      color: #7E6750 !important;
-    }
-    #main-canvas .text-zinc-500 {
-      color: #8D7960 !important;
-    }
-    #main-canvas .border-white\/10,
-    #main-canvas .border-white\/5,
-    #main-canvas .border-brand-border,
-    #main-canvas .border-zinc-700,
-    #main-canvas .border-zinc-700\/60,
-    #main-canvas .border-zinc-700\/80 {
-      border-color: #E7D9BE !important;
-    }
-    /* Keep primary colored buttons & cinema video players high-contrast */
-    #main-canvas button.bg-red-600,
-    #main-canvas button.bg-emerald-600,
-    #main-canvas button.from-red-600,
-    #main-canvas button.bg-red-600 *,
-    #main-canvas button.bg-emerald-600 *,
-    #main-canvas button.from-red-600 * {
-      color: #FFFFFF !important;
-    }
-    /* Latte primary buttons take white text + a soft warm glow */
-    #main-canvas button.bg-brand,
-    #main-canvas a.bg-brand,
-    #main-canvas button.bg-\[\#B98A56\],
-    #main-canvas button.bg-brand *,
-    #main-canvas a.bg-brand *,
-    #main-canvas button.bg-\[\#B98A56\] * {
-      color: #FFFFFF !important;
-    }
-    #main-canvas button.bg-brand,
-    #main-canvas a.bg-brand,
-    #main-canvas button.bg-\[\#B98A56\] {
-      box-shadow: 0 12px 28px -10px rgba(185, 138, 86, 0.60) !important;
-    }
-    #main-canvas .bg-gradient-to-r.from-violet-400 {
-      color: #B98A56 !important;
-      -webkit-text-fill-color: #B98A56 !important;
-    }
-    #main-canvas .aspect-video,
-    #main-canvas .aspect-\[9\/16\],
-    #main-canvas .aspect-\[21\/9\] {
-      background-color: #0B0B0F !important;
-      color: #FFFFFF !important;
-    }
-    #main-canvas .aspect-video .text-white,
-    #main-canvas .aspect-video .text-zinc-300,
-    #main-canvas .aspect-\[9\/16\] .text-white,
-    #main-canvas .aspect-\[21\/9\] .text-white {
-      color: #FFFFFF !important;
-    }
-    #main-canvas #error-card,
-    #main-canvas #live-error {
-      background-color: #FEF2F2 !important;
-      border-color: #FECACA !important;
-      color: #991B1B !important;
-    }
-    #main-canvas #error-card .text-zinc-300,
-    #main-canvas #live-error .text-zinc-300 {
-      color: #7F1D1D !important;
-    }
-    #main-canvas select,
-    #main-canvas option {
-      background-color: #FFFDF8;
-      color: #2E2115;
-    }
-
-    /* Coffee Glass Sidebar + Mobile Header (were dark #101016 / #12121A) */
-    body > aside {
-      background-color: rgba(255, 253, 248, 0.60) !important;
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border-color: #E7D9BE !important;
-    }
-    body > header {
-      background-color: rgba(243, 234, 217, 0.85) !important;
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border-color: #E7D9BE !important;
-    }
-    body > aside .text-white, body > header .text-white { color: #2E2115 !important; }
-    body > aside .text-zinc-200, body > header .text-zinc-200 { color: #3A2B18 !important; }
-    body > aside .text-zinc-300, body > aside .text-zinc-400,
-    body > header .text-zinc-300, body > header .text-zinc-400 { color: #7E6750 !important; }
-    body > aside .text-zinc-500, body > header .text-zinc-500 { color: #8D7960 !important; }
-    body > aside .border-white\/10, body > header .border-white\/10 { border-color: #E7D9BE !important; }
-    body > aside .bg-white\/5, body > header .bg-white\/5 { background-color: rgba(185, 138, 86, 0.08) !important; }
-    body > aside .bg-brand-card {
-      background-color: rgba(255, 253, 248, 0.75) !important;
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-    }
-    body > aside button.bg-brand, body > aside a.bg-brand {
-      box-shadow: 0 12px 28px -10px rgba(185, 138, 86, 0.60) !important;
-    }
-
-    /* Latte Glass Modals — cards go warm white glass, scrim stays dark */
-    [id$="-modal"] .bg-brand-card,
-    [id$="-modal"] .bg-\[\#14121A\],
-    [id$="-modal"] .bg-\[\#151517\] {
-      background-color: rgba(255, 253, 248, 0.94) !important;
-      border-color: #E7D9BE !important;
-      color: #2E2115 !important;
-    }
-    [id$="-modal"] .text-white { color: #2E2115 !important; }
-    [id$="-modal"] .text-zinc-300, [id$="-modal"] .text-zinc-400 { color: #7E6750 !important; }
-    [id$="-modal"] .text-zinc-500 { color: #8D7960 !important; }
-    [id$="-modal"] .border-white\/10, [id$="-modal"] .border-white\/5 { border-color: #E7D9BE !important; }
-    [id$="-modal"] .bg-black\/40, [id$="-modal"] .bg-black\/50, [id$="-modal"] .bg-white\/5 {
-      background-color: #FBF6EA !important;
-      color: #2E2115 !important;
-    }
-    [id$="-modal"] button.bg-brand, [id$="-modal"] a.bg-brand,
-    [id$="-modal"] button.bg-brand *, [id$="-modal"] a.bg-brand * { color: #FFFFFF !important; }
-    [id$="-modal"] .aspect-video .text-white, [id$="-modal"] .aspect-\[9\/16\] .text-white { color: #FFFFFF !important; }
-
-    /* ===== Readable Text on Light — pastel/near-white text deepened for the latte theme ===== */
-    body > aside .text-zinc-50, body > aside .text-zinc-100,
-    body > header .text-zinc-50, body > header .text-zinc-100,
-    [id$="-modal"] .text-zinc-50, [id$="-modal"] .text-zinc-100, [id$="-modal"] .text-zinc-200 { color: #2E2115 !important; }
-    #main-canvas .text-amber-200, body > aside .text-amber-200, body > header .text-amber-200, [id$="-modal"] .text-amber-200 { color: #B45309 !important; }
-    #main-canvas .text-amber-300, body > aside .text-amber-300, body > header .text-amber-300, [id$="-modal"] .text-amber-300 { color: #D97706 !important; }
-    #main-canvas .text-amber-400, body > aside .text-amber-400, body > header .text-amber-400, [id$="-modal"] .text-amber-400 { color: #D97706 !important; }
-    #main-canvas .text-red-200, body > aside .text-red-200, body > header .text-red-200, [id$="-modal"] .text-red-200 { color: #B91C1C !important; }
-    #main-canvas .text-red-300, body > aside .text-red-300, body > header .text-red-300, [id$="-modal"] .text-red-300 { color: #DC2626 !important; }
-    #main-canvas .text-emerald-200, body > aside .text-emerald-200, body > header .text-emerald-200, [id$="-modal"] .text-emerald-200 { color: #047857 !important; }
-    #main-canvas .text-emerald-300, body > aside .text-emerald-300, body > header .text-emerald-300, [id$="-modal"] .text-emerald-300 { color: #059669 !important; }
-    #main-canvas .text-violet-200, body > aside .text-violet-200, body > header .text-violet-200, [id$="-modal"] .text-violet-200 { color: #8A6535 !important; }
-    #main-canvas .text-violet-300, body > aside .text-violet-300, body > header .text-violet-300, [id$="-modal"] .text-violet-300 { color: #A67C44 !important; }
-    #main-canvas .text-violet-400, body > aside .text-violet-400, body > header .text-violet-400, [id$="-modal"] .text-violet-400 { color: #B98A56 !important; }
-    #main-canvas .text-purple-300, body > aside .text-purple-300, body > header .text-purple-300, [id$="-modal"] .text-purple-300 { color: #A67C44 !important; }
-    #main-canvas .text-purple-400, body > aside .text-purple-400, body > header .text-purple-400, [id$="-modal"] .text-purple-400 { color: #B98A56 !important; }
-    #main-canvas .text-blue-300, body > aside .text-blue-300, body > header .text-blue-300, [id$="-modal"] .text-blue-300 { color: #2563EB !important; }
-    #main-canvas .text-orange-300, body > aside .text-orange-300, body > header .text-orange-300, [id$="-modal"] .text-orange-300 { color: #EA580C !important; }
-    #main-canvas .text-yellow-300, body > aside .text-yellow-300, body > header .text-yellow-300, [id$="-modal"] .text-yellow-300 { color: #CA8A04 !important; }
-    #main-canvas .text-yellow-400, body > aside .text-yellow-400, body > header .text-yellow-400, [id$="-modal"] .text-yellow-400 { color: #CA8A04 !important; }
-    #main-canvas .text-slate-300, body > aside .text-slate-300, body > header .text-slate-300, [id$="-modal"] .text-slate-300 { color: #475569 !important; }
-    #main-canvas .text-stone-300, body > aside .text-stone-300, body > header .text-stone-300, [id$="-modal"] .text-stone-300 { color: #57534E !important; }
-    #main-canvas .hover\:text-white:hover, body > aside .hover\:text-white:hover,
-    body > header .hover\:text-white:hover, [id$="-modal"] .hover\:text-white:hover { color: #2E2115 !important; }
-    /* ...but over video / dark preview areas, pastel text stays bright */
-    #main-canvas .aspect-video .text-red-300, #main-canvas .aspect-\[9\/16\] .text-red-300,
-    [id$="-modal"] .aspect-video .text-red-300 { color: #FCA5A5 !important; }
-    #main-canvas .aspect-video .text-emerald-300, #main-canvas .aspect-\[9\/16\] .text-emerald-300,
-    [id$="-modal"] .aspect-video .text-emerald-300 { color: #6EE7B7 !important; }
-    #main-canvas .aspect-video .text-amber-200, #main-canvas .aspect-\[9\/16\] .text-amber-200,
-    [id$="-modal"] .aspect-video .text-amber-200 { color: #FDE68A !important; }
-    #main-canvas .aspect-video .text-amber-300, #main-canvas .aspect-\[9\/16\] .text-amber-300,
-    #main-canvas .aspect-video .text-amber-400, #main-canvas .aspect-\[9\/16\] .text-amber-400,
-    [id$="-modal"] .aspect-video .text-amber-300 { color: #FCD34D !important; }
-    #main-canvas .aspect-video .text-violet-300, #main-canvas .aspect-\[9\/16\] .text-violet-300,
-    [id$="-modal"] .aspect-video .text-violet-300 { color: #E3CFA3 !important; }
-    #main-canvas .aspect-video .text-blue-300, #main-canvas .aspect-\[9\/16\] .text-blue-300,
-    [id$="-modal"] .aspect-video .text-blue-300 { color: #93C5FD !important; }
-    #main-canvas .aspect-video .text-yellow-300, #main-canvas .aspect-\[9\/16\] .text-yellow-300,
-    [id$="-modal"] .aspect-video .text-yellow-300 { color: #FDE047 !important; }
-    /* Dark sidebar footer cards stay dark in the latte theme — restore their light text */
-    #sidebar-auth-card .text-white { color: #FFFFFF !important; }
-    #sidebar-auth-card .text-zinc-300 { color: #F4F4F5 !important; }
-    #sidebar-auth-card .text-zinc-400 { color: #A1A1AA !important; }
-    #sidebar-auth-card .text-amber-300 { color: #FCD34D !important; }
-    #sidebar-auth-card .text-violet-300 { color: #C4B5FD !important; }
-    #sidebar-auth-card .hover\:text-white:hover { color: #FFFFFF !important; }
-    #sidebar-credits-card .text-zinc-500 { color: #A1A1AA !important; }
-    #sidebar-credits-card .text-amber-200 { color: #FDE68A !important; }
-
-    /* Auth Modal: protect Obsidian left panel & preset pills from [id$="-modal"] light overrides */
-    #auth-modal #auth-dark-panel {
-      background:
-        radial-gradient(280px 220px at 20% 10%, rgba(211, 176, 120, 0.18), transparent 70%),
-        radial-gradient(260px 240px at 85% 92%, rgba(185, 138, 86, 0.14), transparent 70%),
-        linear-gradient(155deg, #19140F 0%, #120F0B 55%, #0B0907 100%);
-      color: #FFFDF8;
-      border-color: rgba(227, 207, 163, 0.16) !important;
-    }
-    #auth-modal #auth-dark-panel h4 { color: #FFFDF8 !important; }
-    #auth-modal #auth-dark-panel .auth-dark-muted { color: #B8A99A !important; }
-    #auth-modal #auth-dark-panel .auth-studio-pill {
-      background: rgba(211, 176, 120, 0.14);
-      border: 1px solid rgba(211, 176, 120, 0.35);
-      color: #F3D9A4;
-    }
-    #auth-modal #auth-dark-panel .auth-phone-frame {
-      background: linear-gradient(180deg, #120F0C 0%, #090706 100%);
-      border: 1px solid rgba(227, 207, 163, 0.22);
-      box-shadow: 0 20px 40px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 253, 248, 0.08);
-    }
-    #auth-modal #auth-dark-panel .auth-phone-badge {
-      background: rgba(255, 253, 248, 0.10);
-      border: 1px solid rgba(227, 207, 163, 0.20);
-      color: #FFFDF8;
-    }
-    #auth-modal #auth-dark-panel .auth-preset-btn {
-      background: rgba(255, 253, 248, 0.06);
-      border: 1px solid rgba(227, 207, 163, 0.18);
-      color: #D6C7B2;
-    }
-    #auth-modal #auth-dark-panel .auth-preset-btn:hover {
-      background: rgba(255, 253, 248, 0.12);
-      border-color: rgba(211, 176, 120, 0.45);
-      color: #FFFDF8;
-    }
-    #auth-modal #auth-dark-panel .auth-preset-btn.is-active {
-      background: linear-gradient(135deg, #D3B078 0%, #B98A56 100%);
-      border-color: #E3CFA3;
-      color: #FFFFFF;
-      box-shadow: 0 8px 20px -6px rgba(185, 138, 86, 0.65);
-    }
-    #auth-modal .auth-tab-active {
-      background-color: #FFFDF8;
-      color: #2E2115;
-      border: 1px solid #E7D9BE;
-      box-shadow: 0 2px 6px rgba(46, 33, 21, 0.06);
-    }
-    #auth-modal .auth-tab-idle {
-      background-color: transparent;
-      color: #7E6750;
-      border: 1px solid transparent;
-    }
-    #auth-modal .auth-tab-idle:hover {
-      color: #2E2115;
-    }
-    /* ===== Button Effects — lift, warm glow, sheen sweep, tactile press ===== */
-    button, a[download] {
-      transition: transform .18s ease, box-shadow .25s ease, filter .2s ease,
-                  background-color .2s ease, border-color .2s ease, color .2s ease;
-    }
-    button:not(:disabled):hover, a[download]:hover { transform: translateY(-1px); filter: brightness(1.05); }
-    button:not(:disabled):active, a[download]:active { transform: scale(.97); filter: brightness(.98); }
-    body > aside button:not(:disabled):hover, body > header button:not(:disabled):hover { transform: translateX(2px); }
-    /* Primary buttons: sheen sweep + growing warm glow */
-    button.bg-brand, a.bg-brand,
-    button[class*="bg-[#B98A56]"], button[class*="from-[#D3B078]"], a[class*="from-[#D3B078]"] {
-      position: relative; overflow: hidden;
-    }
-    button.bg-brand::after, a.bg-brand::after,
-    button[class*="bg-[#B98A56]"]::after, button[class*="from-[#D3B078]"]::after, a[class*="from-[#D3B078]"]::after {
-      content: ""; position: absolute; inset: 0; pointer-events: none;
-      background: linear-gradient(115deg, rgba(255,255,255,0) 30%, rgba(255,255,255,.45) 50%, rgba(255,255,255,0) 70%);
-      transform: translateX(-130%); transition: transform .6s ease;
-    }
-    button.bg-brand:hover::after, a.bg-brand:hover::after,
-    button[class*="bg-[#B98A56]"]:hover::after, button[class*="from-[#D3B078]"]:hover::after, a[class*="from-[#D3B078]"]:hover::after {
-      transform: translateX(130%);
-    }
-    #main-canvas button.bg-brand:hover, #main-canvas a.bg-brand:hover,
-    #main-canvas button[class*="bg-[#B98A56]"]:hover,
-    body > aside button.bg-brand:hover, body > aside a.bg-brand:hover,
-    [id$="-modal"] button.bg-brand:hover, [id$="-modal"] a.bg-brand:hover {
-      box-shadow: 0 18px 36px -10px rgba(185, 138, 86, 0.8) !important;
-    }
-    /* Solid red / emerald buttons get their own glow tint */
-    #main-canvas button.bg-red-600:hover, #main-canvas button.from-red-600:hover {
-      box-shadow: 0 16px 34px -10px rgba(220, 38, 38, 0.55) !important;
-    }
-    #main-canvas button.bg-emerald-600:hover {
-      box-shadow: 0 16px 34px -10px rgba(5, 150, 105, 0.55) !important;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      button, a[download] { transition: none; }
-      button:hover, a[download]:hover, button:active, a[download]:active { transform: none; }
-      button.bg-brand::after, a.bg-brand::after { display: none; }
-    }
   </style>
 <style>
 /* Campaign marketplace layout adapted from PeakCut (MIT); see notices. */
@@ -412,67 +106,182 @@
 @media(max-width:640px){.vc-campaign-heading{align-items:flex-start}.vc-campaign-heading h1{font-size:26px}.vc-campaign-heading>.vc-button{font-size:10px}.vc-campaign-tabs{gap:17px}.vc-campaign-tabs button{font-size:12px}.vc-campaign-grid{grid-template-columns:1fr}.vc-search{flex-basis:100%}.vc-campaign-tools select{flex:1;min-width:0}.vc-campaign-dialog{padding:18px}.vc-campaign-info{align-items:flex-start}}
 @media(prefers-reduced-motion:reduce){.vc-campaign-skeleton{animation:none}.vc-campaign-card{transition:none}}
 </style>
+<style id="cv2-design-system">
+/* ═══ Clipvoro v2 design system ═══
+   Monochrome zinc surfaces + one copper accent. Dark is the default theme;
+   [data-theme="light"] flips the tokens. New components use the semantic
+   .cv-* classes; legacy Tailwind utilities keep working underneath. */
+:root{
+  --bg:#0A0A0B; --surface:#121214; --surface2:#17171A; --surface3:#1E1E22;
+  --border:#232328; --border2:#2E2E35;
+  --text:#F4F4F5; --dim:#A3A3AD; --faint:#6E6E78;
+  --accent:#D08C46; --accent2:#DDA45E; --accent-press:#B57734; --accent-ink:#1A1206; --accent-soft:rgba(208,140,70,.13);
+  --danger:#E5484D; --danger-soft:rgba(229,72,77,.12);
+  --ok:#4CAF7D; --ok-soft:rgba(76,175,125,.12);
+  --r:10px; --r-lg:14px;
+  --shadow:0 1px 2px rgba(0,0,0,.35);
+  --ring:0 0 0 3px rgba(208,140,70,.35);
+}
+html[data-theme="light"]{
+  --bg:#F7F7F5; --surface:#FFFFFF; --surface2:#FAFAF8; --surface3:#F0F0EC;
+  --border:#E3E1DB; --border2:#D4D1C8;
+  --text:#17171A; --dim:#55555E; --faint:#8B8B93;
+  --accent:#B57734; --accent2:#A5682C; --accent-press:#96591F; --accent-ink:#FFFFFF; --accent-soft:rgba(181,119,52,.12);
+  --danger:#C62F34; --danger-soft:rgba(198,47,52,.09);
+  --ok:#2F7D54; --ok-soft:rgba(47,125,84,.1);
+  --shadow:0 1px 2px rgba(23,23,26,.06);
+  --ring:0 0 0 3px rgba(181,119,52,.3);
+}
+body{background:var(--bg);color:var(--text);font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+::selection{background:var(--accent);color:var(--accent-ink)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* surfaces & text */
+.cv-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow)}
+.cv-card2{background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-lg)}
+.cv-hr{border-color:var(--border)}
+.cv-dim{color:var(--dim)} .cv-faint{color:var(--faint)} .cv-accent{color:var(--accent)}
+.cv-h{font-weight:650;letter-spacing:-.02em;color:var(--text)}
+/* buttons */
+.cv-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:600;padding:8px 14px;border-radius:var(--r);border:1px solid var(--border2);background:var(--surface2);color:var(--text);cursor:pointer;transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
+.cv-btn:hover{background:var(--surface3)}
+.cv-btn:active{transform:translateY(1px)}
+.cv-btn-primary{background:var(--text);color:var(--bg);border-color:transparent}
+.cv-btn-primary:hover{background:var(--dim);background:color-mix(in srgb,var(--text) 88%,var(--bg))}
+.cv-btn-accent{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.cv-btn-accent:hover{background:var(--accent2)}
+.cv-btn-danger{background:var(--danger);color:#fff;border-color:transparent}
+.cv-btn[disabled]{opacity:.45;pointer-events:none}
+/* inputs */
+.cv-input{width:100%;background:var(--surface2);border:1px solid var(--border2);border-radius:var(--r);color:var(--text);font-size:13.5px;padding:9px 12px;transition:border-color .15s,box-shadow .15s}
+.cv-input::placeholder{color:var(--faint)}
+.cv-input:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring)}
+.cv-label{display:block;font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--faint);margin-bottom:6px}
+/* nav */
+.cv-navbtn{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:550;color:var(--dim);border:1px solid transparent;background:transparent;cursor:pointer;transition:background .13s,color .13s;text-align:left}
+.cv-navbtn:hover{background:var(--surface2);color:var(--text)}
+.cv-navbtn.is-active{background:var(--surface3);color:var(--text);border-color:var(--border)}
+.cv-navbtn.is-active svg{color:var(--accent)}
+.cv-navbtn .cv-navdot{margin-left:auto}
+/* chips, badges, meters */
+.cv-chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid var(--border2);background:var(--surface2);color:var(--dim)}
+.cv-badge-beta{background:var(--accent);color:var(--accent-ink);font-size:9.5px;font-weight:800;letter-spacing:.06em;padding:2.5px 7px;border-radius:999px}
+.cv-badge-live{background:var(--danger-soft);color:var(--danger);border:1px solid rgba(229,72,77,.35);font-size:10px;font-weight:700;padding:2.5px 8px;border-radius:999px}
+.cv-meter{height:5px;border-radius:99px;background:var(--surface3);overflow:hidden}
+.cv-meter>i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .4s ease}
+/* stepper */
+.cv-steps{display:flex;align-items:center;gap:0;flex-wrap:wrap}
+.cv-step{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--faint)}
+.cv-step .n{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--border2);font-size:11px;font-weight:700;color:var(--dim);background:var(--surface2)}
+.cv-step.is-on{color:var(--text)} .cv-step.is-on .n{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+.cv-step.is-done{color:var(--dim)} .cv-step.is-done .n{border-color:var(--ok);background:var(--ok-soft);color:var(--ok)}
+.cv-step-sep{width:26px;height:1px;background:var(--border2);margin:0 10px}
+/* states */
+.cv-skeleton{border-radius:var(--r);background:linear-gradient(100deg,var(--surface2) 40%,var(--surface3) 50%,var(--surface2) 60%);background-size:200% 100%;animation:cv-shimmer 1.6s infinite}
+@keyframes cv-shimmer{to{background-position:-200% 0}}
+.cv-empty{border:1.5px dashed var(--border2);border-radius:var(--r-lg);padding:38px 20px;text-align:center;color:var(--faint)}
+.cv-spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--border2);border-top-color:var(--accent);animation:cv-rot .7s linear infinite;display:inline-block}
+@keyframes cv-rot{to{transform:rotate(360deg)}}
+/* shell */
+.cv-sidebar{background:var(--surface);border-right:1px solid var(--border)}
+.cv-topbar{background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.cv-brandmark{width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none}
+html[data-sidebar="collapsed"] .cv-sidebar{width:68px}
+html[data-sidebar="collapsed"] .cv-navlabel,html[data-sidebar="collapsed"] .cv-sidehide{display:none}
+html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
+@media(prefers-reduced-motion:reduce){.cv-skeleton,.cv-spin{animation:none}.cv-btn,.cv-navbtn,.cv-meter>i{transition:none}}
+/* Auth modal form surfaces on tokens */
+#auth-modal input,#auth-modal select,#auth-modal textarea{background:var(--surface2);border:1px solid var(--border2);color:var(--text);border-radius:var(--r)}
+#auth-modal input:focus,#auth-modal select:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring)}
+#auth-modal label{color:var(--dim)}
+/* Campaigns (.vc-*) remapped onto v2 tokens — the whole marketplace flips with the theme */
+#page-clips{color:var(--text)}
+.vc-campaign-heading h1{font-size:20px;letter-spacing:-.02em}
+.vc-campaign-heading p{color:var(--dim)} .vc-eyebrow{color:var(--accent)!important}
+.vc-button{border-color:var(--border2);background:var(--surface);color:var(--text);border-radius:var(--r)}
+.vc-button:hover{background:var(--surface3)} .vc-button:focus-visible,.vc-campaign-tabs button:focus-visible{outline-color:var(--accent)}
+.vc-primary{background:var(--accent);border-color:transparent;color:var(--accent-ink)} .vc-primary:hover{background:var(--accent2)}
+.vc-campaign-tabs{border-color:var(--border)} .vc-campaign-tabs button{color:var(--faint)} .vc-campaign-tabs button.active{color:var(--text);border-color:var(--accent)} .vc-campaign-tabs span{background:var(--surface3);color:var(--dim)}
+.vc-campaign-info{background:var(--surface2);border-color:var(--border)} .vc-info-icon{color:var(--accent)} .vc-campaign-info p{color:var(--dim)}
+.vc-search{background:var(--surface2);border-color:var(--border2)} .vc-search:focus-within{outline-color:var(--accent)} .vc-campaign-tools select{background:var(--surface2);border-color:var(--border2);color:var(--text)}
+.vc-feed-note{color:var(--faint)}
+.vc-campaign-card{background:var(--surface);border-color:var(--border);border-radius:var(--r-lg)} .vc-campaign-card:hover{box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.vc-campaign-art{background:var(--surface3)} .vc-campaign-art:before{color:var(--accent)} .vc-art-placeholder{color:var(--accent)}
+.vc-campaign-rate{background:var(--accent);color:var(--accent-ink)}
+.vc-campaign-brand{color:var(--faint)} .vc-campaign-body h2{color:var(--text)}
+.vc-budget{background:var(--surface3)} .vc-budget i{background:var(--accent)}
+.vc-campaign-meta{color:var(--faint)} .vc-campaign-meta b{color:var(--dim)}
+.vc-empty{border-color:var(--border2)} .vc-empty p{color:var(--faint)}
+.vc-campaign-skeleton{background:linear-gradient(110deg,var(--surface2),var(--surface3),var(--surface2));background-size:200% 100%}
+.vc-campaign-dialog{background:var(--surface);color:var(--text);border-color:var(--border)} .vc-campaign-dialog::backdrop{background:rgba(5,5,8,.66)}
+.vc-detail-brand{color:var(--accent)} .vc-campaign-dialog hr{border-color:var(--border)}
+.vc-detail-label input,.vc-detail-label textarea{border-color:var(--border2);background:var(--surface2);color:var(--text)}
+.vc-campaign-dialog [role=status]{color:var(--ok)}
+/* Live Studio is a dark console in both themes (media surface convention) */
+#page-live .cv-card,#page-live .cv-card2{background:#121214;color:#F4F4F5;border-color:#232328}
+/* legacy-element overrides: kill gradient progress theatrics */
+#prog-bar{background:var(--accent)!important;background-image:none!important;box-shadow:none!important}
+#prog-pct{background:none!important;-webkit-background-clip:initial!important;-webkit-text-fill-color:var(--accent)!important;color:var(--accent)!important}
+</style>
 </head>
-<body class="bg-[#F7F6FA] text-[#18161E] font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
+<body class="font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
 
   <!-- MOBILE TOP BAR -->
-  <header class="md:hidden sticky top-0 z-50 bg-[#12121A]/95 backdrop-blur-md border-b border-white/10 px-4 py-2.5 flex items-center justify-between gap-2">
+  <header class="md:hidden sticky top-0 z-50 cv-topbar px-4 py-2.5 flex items-center justify-between gap-2">
     <div class="flex items-center gap-2 cursor-pointer" onclick="goToPage('vod')">
-      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-600 via-purple-600 to-amber-500 flex items-center justify-center">
-        <i data-lucide="scissors" class="w-4 h-4 text-white"></i>
-      </div>
-      <span class="text-sm font-extrabold text-white">Clipvoro</span>
+      <div class="cv-brandmark"><i data-lucide="scissors" class="w-4 h-4"></i></div>
+      <span class="text-sm font-bold cv-h">Clipvoro</span>
     </div>
     <div class="flex items-center gap-1.5 overflow-x-auto">
-      <button onclick="goToPage('vod')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/5 text-white">Home</button>
-      <button onclick="goToPage('live')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-500/15 text-red-300">Live</button>
-      <button onclick="goToPage('podcast')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/5 text-zinc-300">Podcast</button>
-      <button onclick="goToPage('clips')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/5 text-zinc-300">Campaigns</button>
+      <button onclick="goToPage('vod')" class="cv-btn" style="padding:5px 10px;font-size:11px">Home</button>
+      <button onclick="goToPage('live')" class="cv-btn" style="padding:5px 10px;font-size:11px;color:var(--danger)">Live</button>
+      <button onclick="goToPage('podcast')" class="cv-btn" style="padding:5px 10px;font-size:11px">Podcast</button>
+      <button onclick="goToPage('clips')" class="cv-btn" style="padding:5px 10px;font-size:11px">Campaigns</button>
+      <button type="button" onclick="cv2ToggleTheme()" class="cv-btn" style="padding:5px 8px" aria-label="Toggle theme"><i data-lucide="sun-moon" class="w-3.5 h-3.5"></i></button>
     </div>
   </header>
 
-  <!-- PEAKCUT-STYLE LEFT SIDEBAR (Desktop) -->
-  <aside class="hidden md:flex md:w-64 shrink-0 bg-[#101016] border-r border-white/10 flex-col justify-between p-4 sticky top-0 h-screen overflow-y-auto">
-    <div class="space-y-6">
+  <!-- SIDEBAR (Desktop) — Clipvoro v2 shell -->
+  <aside class="cv-sidebar hidden md:flex md:w-60 shrink-0 flex-col justify-between p-3 sticky top-0 h-screen overflow-y-auto transition-all">
+    <div class="space-y-5">
       <!-- Brand -->
-      <div class="flex items-center gap-3 px-2 cursor-pointer" onclick="goToPage('vod')">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-600 via-purple-600 to-amber-500 flex items-center justify-center shadow-lg shadow-purple-900/40">
-          <i data-lucide="scissors" class="w-5 h-5 text-[#1A1405]"></i>
-        </div>
-        <div>
-          <div class="text-base font-extrabold tracking-tight leading-tight text-white flex items-center gap-1.5">
-            <span>Clipvoro</span>
-            <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">Studio</span>
+      <div class="flex items-center gap-2.5 px-1.5 pt-1">
+        <div class="flex items-center gap-2.5 cursor-pointer min-w-0" onclick="goToPage('vod')">
+          <div class="cv-brandmark"><i data-lucide="scissors" class="w-[18px] h-[18px]"></i></div>
+          <div class="cv-sidehide min-w-0">
+            <div class="text-[15px] cv-h leading-tight">Clipvoro</div>
+            <p class="text-[11px] cv-faint leading-tight">AI Clipper &amp; Live Studio</p>
           </div>
-          <p class="text-[11px] text-zinc-500 leading-tight">AI Clipper &amp; Live Engine</p>
         </div>
+        <button type="button" onclick="cv2ToggleSidebar()" class="cv-btn cv-sidehide" style="margin-left:auto;padding:5px 7px" aria-label="Collapse sidebar"><i data-lucide="panel-left-close" class="w-3.5 h-3.5"></i></button>
       </div>
 
       <!-- Primary Sidebar Nav -->
-      <nav aria-label="Main navigation" class="space-y-1">
-        <button id="nav-vod" onclick="goToPage('vod')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition bg-brand text-brand-ink shadow-sm">
+      <nav aria-label="Main navigation" class="space-y-0.5">
+        <button id="nav-vod" onclick="goToPage('vod')" class="cv-navbtn is-active">
           <i data-lucide="home" class="w-4 h-4"></i>
-          <span>Home</span>
+          <span class="cv-navlabel">Home</span>
         </button>
-        <button id="nav-live" onclick="goToPage('live')" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <span class="flex items-center gap-3"><i data-lucide="radio" class="w-4 h-4 text-red-400"></i><span>Streamers &amp; Live</span></span>
-          <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+        <button id="nav-live" onclick="goToPage('live')" class="cv-navbtn">
+          <i data-lucide="radio" class="w-4 h-4" style="color:var(--danger)"></i>
+          <span class="cv-navlabel">Streamers &amp; Live</span>
+          <span class="cv-navdot w-2 h-2 rounded-full animate-pulse" style="background:var(--danger)"></span>
         </button>
-        <button id="nav-podcast" onclick="goToPage('podcast')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="mic" class="w-4 h-4 text-emerald-400"></i>
-          <span>Podcast Clipping</span>
+        <button id="nav-podcast" onclick="goToPage('podcast')" class="cv-navbtn">
+          <i data-lucide="mic" class="w-4 h-4"></i>
+          <span class="cv-navlabel">Podcast Clipping</span>
         </button>
-        <button id="nav-clips" onclick="goToPage('clips')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="folder-kanban" class="w-4 h-4 text-violet-400"></i>
-          <span>Campaigns &amp; Clips</span>
+        <button id="nav-clips" onclick="goToPage('clips')" class="cv-navbtn">
+          <i data-lucide="folder-kanban" class="w-4 h-4"></i>
+          <span class="cv-navlabel">Campaigns &amp; Clips</span>
         </button>
-        <button id="nav-studio" onclick="goToPage('studio')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition text-zinc-300 hover:text-white hover:bg-white/5">
-          <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-400"></i>
-          <span>Studio &amp; Schedule</span>
+        <button id="nav-studio" onclick="goToPage('studio')" class="cv-navbtn">
+          <i data-lucide="calendar-clock" class="w-4 h-4"></i>
+          <span class="cv-navlabel">Studio &amp; Schedule</span>
         </button>
-        <button id="nav-admin" onclick="goToPage('admin')" class="hidden w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 border border-amber-500/20">
-          <span class="flex items-center gap-3"><i data-lucide="crown" class="w-4 h-4 text-amber-400"></i><span>Founder Console</span></span>
-          <span class="text-[9px] uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">CEO</span>
+        <button id="nav-admin" onclick="goToPage('admin')" class="cv-navbtn hidden">
+          <i data-lucide="crown" class="w-4 h-4" style="color:var(--accent)"></i>
+          <span class="cv-navlabel">Founder Console</span>
+          <span class="cv-chip cv-navdot" style="font-size:9px;padding:1px 6px">CEO</span>
         </button>
       </nav>
 
@@ -491,35 +300,46 @@
       </div>
     </div>
 
-    <!-- Bottom Drive, Cookies, Credits & Auth Card -->
-    <div class="space-y-2.5 pt-4 border-t border-white/10">
-      <div id="sidebar-credits-card" class="bg-[#161620] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
-        <div>
-          <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Credits</div>
-          <div id="credits-balance-label" class="text-sm font-extrabold text-amber-200">3 Credits</div>
+    <!-- Bottom: credits, integrations, auth, theme -->
+    <div class="space-y-2 pt-3 cv-hr" style="border-top:1px solid var(--border)">
+      <div id="sidebar-credits-card" class="cv-card2 p-3 flex items-center justify-between gap-2">
+        <div class="cv-sidehide">
+          <div class="text-[10px] uppercase tracking-wider cv-faint font-bold">Credits</div>
+          <div id="credits-balance-label" class="text-sm font-bold" style="color:var(--accent2)">3 Credits</div>
         </div>
-        <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" class="px-2.5 py-1.5 rounded-lg bg-brand hover:bg-brand-500 text-white text-xs font-bold transition">Top up</button>
+        <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" class="cv-btn cv-btn-accent" style="padding:6px 11px;font-size:12px">Top up</button>
       </div>
-      <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload Netscape cookies.txt for YouTube access" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs transition">
-        <span class="flex items-center gap-2 text-zinc-200 font-medium">
-          <span id="cookies-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-          <span id="cookies-label" class="truncate">Cookies</span>
-        </span>
-        <i data-lucide="cookie" class="w-3.5 h-3.5 text-amber-400"></i>
+      <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload Netscape cookies.txt for YouTube access" class="cv-navbtn">
+        <span id="cookies-dot" class="w-1.5 h-1.5 rounded-full" style="background:var(--accent)"></span>
+        <span id="cookies-label" class="cv-navlabel truncate">Cookies</span>
+        <i data-lucide="cookie" class="w-3.5 h-3.5 cv-navdot" style="color:var(--accent)"></i>
       </button>
       <input id="cookies-file-input" type="file" accept=".txt,text/plain" class="hidden" onchange="uploadCookiesFile(this)">
-      <a href="/api/drive/connect" class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs transition">
-        <span class="flex items-center gap-2 text-zinc-200 font-medium">
-          <span id="drive-dot" class="w-2 h-2 rounded-full bg-zinc-500"></span>
-          <span id="drive-status" class="truncate">Google Drive</span>
-        </span>
-        <i data-lucide="cloud" class="w-3.5 h-3.5 text-blue-400"></i>
+      <a href="/api/drive/connect" class="cv-navbtn" style="text-decoration:none">
+        <span id="drive-dot" class="w-2 h-2 rounded-full" style="background:var(--faint)"></span>
+        <span id="drive-status" class="cv-navlabel truncate">Google Drive</span>
+        <i data-lucide="cloud" class="w-3.5 h-3.5 cv-navdot"></i>
       </a>
-      <div id="sidebar-auth-card" class="bg-[#161620] border border-white/10 rounded-xl p-3">
-        <button type="button" onclick="openAuthModal()" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Sign in / Sign up</button>
+      <div id="sidebar-auth-card" class="cv-card2 p-3">
+        <button type="button" onclick="openAuthModal()" class="cv-btn cv-btn-primary w-full" style="font-size:12px">Sign in / Sign up</button>
       </div>
+      <button type="button" onclick="cv2ToggleTheme()" class="cv-navbtn">
+        <i data-lucide="sun-moon" class="w-4 h-4"></i>
+        <span class="cv-navlabel">Theme</span>
+        <span class="cv-navdot text-[11px] cv-faint" id="cv2-theme-label">Dark</span>
+      </button>
     </div>
   </aside>
+  <script>
+    // Clipvoro v2 shell: theme + sidebar persistence (presentation only).
+    function cv2ApplyTheme(t){ document.documentElement.dataset.theme = t; try{ localStorage.setItem('cv2-theme', t); }catch(e){} var l = document.getElementById('cv2-theme-label'); if (l) l.textContent = t === 'light' ? 'Light' : 'Dark'; }
+    function cv2ToggleTheme(){ cv2ApplyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'); }
+    function cv2ToggleSidebar(){ var d = document.documentElement; var c = d.dataset.sidebar === 'collapsed'; d.dataset.sidebar = c ? '' : 'collapsed'; try{ localStorage.setItem('cv2-sidebar', c ? '' : 'collapsed'); }catch(e){} }
+    try {
+      var savedTheme = localStorage.getItem('cv2-theme'); if (savedTheme) cv2ApplyTheme(savedTheme);
+      if (localStorage.getItem('cv2-sidebar') === 'collapsed') document.documentElement.dataset.sidebar = 'collapsed';
+    } catch(e) {}
+  </script>
 
   <!-- Main Viewport Container -->
   <div id="main-canvas" class="flex-1 min-w-0 w-full px-4 md:px-10 py-6 md:py-10">
@@ -529,24 +349,26 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <main id="page-vod" class="flex-1 w-full space-y-6">
 
-  <!-- Centered PeakCut-Style Hero -->
-  <div class="text-center max-w-2xl mx-auto space-y-2.5 pt-2">
-    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/25 text-red-300 text-xs font-semibold cursor-pointer hover:bg-red-500/15 transition" onclick="goToPage('live')">
-      <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
-      <span>LIVE</span>
-      <span class="text-zinc-500">·</span>
-      <span class="text-zinc-200">Clip YouTube, Twitch &amp; Kick streams live →</span>
+  <!-- Workspace header -->
+  <div class="max-w-3xl mx-auto space-y-2 pt-1">
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="cv-h" style="font-size:20px">What do you want to clip today?</h1>
+      <button type="button" class="cv-badge-live" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" onclick="goToPage('live')">
+        <span class="w-1.5 h-1.5 rounded-full animate-pulse" style="background:var(--danger)"></span> LIVE · Clip streams as they happen →
+      </button>
     </div>
-    <h1 class="text-3xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight">
-      What do you want to <span class="text-transparent bg-clip-text bg-gradient-to-r from-violet-400 via-purple-300 to-amber-300">clip today?</span>
-    </h1>
-    <p class="text-sm text-zinc-400 leading-relaxed">
-      Paste a link or drop in videos. Get 9:16 captioned shorts with face tracking &amp; viral hooks.
-    </p>
+    <p class="text-[13px] cv-dim leading-relaxed">Paste a link or drop in a video. Get 9:16 captioned shorts with face tracking &amp; viral hooks.</p>
   </div>
 
-  <!-- Single Clean PeakCut-Style Ingestion Card -->
-  <div class="max-w-3xl mx-auto bg-[#14121A] border border-white/10 rounded-2xl p-4 sm:p-6 shadow-2xl space-y-4">
+  <!-- Ingestion card with workflow stepper -->
+  <div class="max-w-3xl mx-auto cv-card p-4 sm:p-5 space-y-4">
+    <div class="cv-steps" id="vod-steps" role="list" aria-label="Clipping workflow">
+      <span class="cv-step is-on" data-step="1" role="listitem"><span class="n">1</span>Import</span><span class="cv-step-sep"></span>
+      <span class="cv-step" data-step="2" role="listitem"><span class="n">2</span>Configure</span><span class="cv-step-sep"></span>
+      <span class="cv-step" data-step="3" role="listitem"><span class="n">3</span>Generate</span><span class="cv-step-sep"></span>
+      <span class="cv-step" data-step="4" role="listitem"><span class="n">4</span>Preview</span><span class="cv-step-sep"></span>
+      <span class="cv-step" data-step="5" role="listitem"><span class="n">5</span>Export</span>
+    </div>
     <div class="flex items-center bg-black/50 border border-white/10 rounded-xl px-4 py-3 focus-within:border-violet-500 transition">
       <i data-lucide="link" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
       <input id="vod-url" type="text" oninput="previewVodUrl(this.value)" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-white focus:outline-none flex-1 font-mono placeholder:font-sans placeholder:text-zinc-500">
@@ -625,13 +447,45 @@
         </div>
       </div>
 
-      <button id="start-btn" onclick="openCaptionModal()" class="bg-[#B98A56] hover:bg-[#A67C44] text-white font-bold text-sm px-6 py-2.5 rounded-xl flex items-center justify-center gap-2 shrink-0 transition active:scale-[0.98]">
+      <button id="start-btn" onclick="openCaptionModal()" class="cv-btn cv-btn-accent" style="padding:10px 20px;font-size:13.5px">
         <i data-lucide="scissors" class="w-4 h-4"></i>
         <span>Make clips</span>
       </button>
     </div>
     <div id="upload-status" class="text-xs text-zinc-400 hidden"></div>
   </div>
+
+  <script>
+    // v2 stepper: reflects the REAL workflow state by observing the existing
+    // progress card and results grid. Presentation only; no flow logic changes.
+    (function(){
+      var steps = document.querySelectorAll('#vod-steps .cv-step');
+      if (!steps.length) return;
+      function setStep(n){
+        steps.forEach(function(s){
+          var k = Number(s.dataset.step);
+          s.classList.toggle('is-done', k < n);
+          s.classList.toggle('is-on', k === n);
+        });
+      }
+      var url = document.getElementById('vod-url');
+      var progress = document.getElementById('progress-card');
+      var grid = document.getElementById('clips-grid');
+      function refresh(){
+        var generating = progress && !progress.classList.contains('hidden');
+        var hasResults = grid && grid.children.length > 0;
+        if (generating) setStep(3);
+        else if (hasResults) setStep(4);
+        else if (url && url.value.trim()) setStep(2);
+        else setStep(1);
+      }
+      if (url) url.addEventListener('input', refresh);
+      var mo = new MutationObserver(refresh);
+      if (progress) mo.observe(progress, { attributes: true, attributeFilter: ['class'] });
+      if (grid) mo.observe(grid, { childList: true });
+      refresh();
+    })();
+  </script>
 
   <!-- Error Card -->
   <div id="error-card" class="bg-[#241315] border border-red-500/40 rounded-2xl p-5 text-xs text-red-200 font-medium shadow-lg space-y-2 hidden">
@@ -755,7 +609,7 @@
     <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
   </div>
 
-<section id="about-clipnova" style="max-width:900px;margin:0 auto;padding:28px 20px 40px;color:#2E2115;line-height:1.65;font-size:15px">
+<section id="about-clipnova" style="max-width:900px;margin:0 auto;padding:28px 20px 40px;color:var(--dim);line-height:1.65;font-size:15px">
   <h2 style="font-size:24px;font-weight:800;margin:0 0 10px">Clipvoro — AI Video Clipper for Shorts, Reels &amp; TikTok</h2>
   <p style="margin:0 0 14px">Clipvoro turns long videos into ready-to-post 9:16 vertical clips. Paste a video link or upload a file, and Clipvoro transcribes the speech, finds the most engaging moments, frames the speaker for vertical video, and burns in karaoke-style captions — in <strong>English</strong> and in <strong>Roman Hinglish</strong> for Hindi and Hinglish speech, a combination few clippers offer. Export finished clips in HD, or use the Live Studio and Podcast modes for streams and long conversations.</p>
   <h3 style="font-size:18px;font-weight:800;margin:22px 0 8px">Frequently asked questions</h3>
@@ -774,8 +628,8 @@
 
 <main id="page-podcast" class="hidden flex-1 w-full space-y-6">
   <div class="space-y-2">
-    <h1 class="text-2xl md:text-4xl font-extrabold text-white">Podcast Clipping</h1>
-    <p class="text-sm text-zinc-400">Clip an episode with the speaker on top, muted gameplay below, and captions at the split.</p>
+    <h1 class="cv-h" style="font-size:20px">Podcast Clipping</h1>
+    <p class="text-[13px] cv-dim">Clip an episode with the speaker on top, muted gameplay below, and captions at the split.</p>
   </div>
   <div class="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
     <form id="podcast-form" class="bg-brand-card border border-brand-border rounded-2xl p-5 sm:p-6">
@@ -842,7 +696,7 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <main id="page-live" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
   <!-- ── Interactive Live Demo (simulated; zero processing, zero credits) ── -->
-  <div class="bg-[#14121A] border border-amber-400/30 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
+  <div class="cv-card2 p-4 sm:p-5 space-y-3" style="border-style:dashed;border-color:var(--accent)">
     <div class="flex flex-wrap items-center gap-2">
       <h2 class="text-base font-bold text-white tracking-tight">Try Live Clipping — Interactive Demo</h2>
       <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-black tracking-wide">DEMO MODE</span>
@@ -926,12 +780,12 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 
 
   <!-- TOP BAR: Link Input + Start Live Button (Step 1 & 2 of user framework) -->
-  <div class="bg-[#14121A] border border-white/10 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
+  <div class="cv-card p-4 sm:p-5 space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2.5">
         <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></span>
         <h2 id="live-title" class="text-base font-bold text-white tracking-tight">Live Stream Clipper</h2>
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-400 text-black tracking-wide">BETA</span>
+        <span class="cv-badge-beta">BETA</span>
         <span class="text-xs text-zinc-500 hidden sm:inline">· AI speaker tracking, dual-judge scoring, and live karaoke clips</span>
       </div>
       <div class="flex items-center gap-2">
@@ -1325,7 +1179,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-600 text-[11px] font-bold uppercase mb-1">Founder &amp; CEO Console</div>
-      <h1 class="text-2xl font-extrabold">Clipvoro Admin Dashboard</h1>
+      <h1 class="cv-h" style="font-size:20px">Clipvoro Admin Dashboard</h1>
       <p class="text-xs text-zinc-400">Manage users, credits, and live server health. Only accessible to armishkhochikar@gmail.com.</p>
     </div>
     <button type="button" onclick="loadAdminOverview()" class="px-4 py-2 rounded-xl bg-[#7C3AED] text-white text-xs font-bold">Refresh Data</button>
@@ -1341,7 +1195,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 </main>
 
   <!-- Clean SaaS Footer (Terms, Privacy, Refund, Contact for Razorpay Compliance) -->
-  <footer class="max-w-6xl mx-auto mt-12 pt-6 border-t border-[#E5E2EE] flex flex-wrap items-center justify-between gap-3 text-xs text-[#7E798B]">
+  <footer class="max-w-6xl mx-auto mt-12 pt-6 flex flex-wrap items-center justify-between gap-3 text-xs" style="border-top:1px solid var(--border);color:var(--faint)">
     <span>© 2026 Clipvoro · AI Video Clipper &amp; Live Stream Engine</span>
     <div class="flex flex-wrap items-center gap-4">
       <button type="button" onclick="openPolicyModal('pricing')" class="hover:text-[#18161E] font-medium">Pricing</button>
@@ -1354,8 +1208,8 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   </div>
 
 <!-- Auth Modal (Split-Screen Interactive Clipvoro Studio Gate) -->
-<div id="auth-modal" class="fixed inset-0 bg-[#140F0A]/75 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)closeAuthModal()">
-  <div class="bg-[#FFFDF8] text-[#2E2115] border border-[#E7D9BE] rounded-3xl max-w-3xl w-full overflow-hidden shadow-[0_28px_70px_-18px_rgba(26,18,9,0.55)] grid grid-cols-1 md:grid-cols-12">
+<div id="auth-modal" class="fixed inset-0 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden" style="background:rgba(5,5,8,.72)" onclick="if(event.target===this)closeAuthModal()">
+  <div class="cv-card max-w-3xl w-full overflow-hidden grid grid-cols-1 md:grid-cols-12" style="border-radius:16px">
 
     <!-- Left Panel: Obsidian Interactive 9:16 Clip Preview -->
     <div id="auth-dark-panel" class="hidden md:flex md:col-span-5 p-6 flex-col justify-between border-r">
@@ -1408,18 +1262,18 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
       </div>
     </div>
 
-    <!-- Right Panel: Warm Cream Latte Auth Form -->
-    <div class="md:col-span-7 p-6 sm:p-7 space-y-4 bg-[#FFFDF8] text-[#2E2115]">
-      <div class="flex items-start justify-between border-b border-[#E7D9BE] pb-3.5">
+    <!-- Right Panel: Auth Form -->
+    <div class="md:col-span-7 p-6 sm:p-7 space-y-4" style="background:var(--surface);color:var(--text)">
+      <div class="flex items-start justify-between pb-3.5" style="border-bottom:1px solid var(--border)">
         <div class="space-y-0.5">
-          <div class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#8A6535]">
-            <span class="w-1.5 h-1.5 rounded-full bg-[#B98A56]"></span>
+          <div class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider" style="color:var(--accent)">
+            <span class="w-1.5 h-1.5 rounded-full" style="background:var(--accent)"></span>
             <span>Clipvoro</span>
           </div>
-          <h3 id="auth-modal-title" class="font-display text-xl font-extrabold tracking-tight text-[#2E2115]">Sign in to Clipvoro</h3>
-          <p class="text-xs text-[#7E6750]">Continue to clip &amp; export your video in 9:16 HD.</p>
+          <h3 id="auth-modal-title" class="cv-h" style="font-size:19px">Sign in to Clipvoro</h3>
+          <p class="text-xs cv-dim">Continue to clip &amp; export your video in 9:16 HD.</p>
         </div>
-        <button type="button" onclick="closeAuthModal()" aria-label="Close sign in modal" class="w-8 h-8 rounded-xl bg-[#FBF6EA] hover:bg-[#F1E6CF] border border-[#E7D9BE] text-[#7E6750] hover:text-[#2E2115] text-sm font-bold flex items-center justify-center transition">✕</button>
+        <button type="button" onclick="closeAuthModal()" aria-label="Close sign in modal" class="cv-btn" style="padding:5px 10px">✕</button>
       </div>
 
       <a id="auth-google-btn" href="/api/auth/google" class="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl bg-white hover:bg-[#FBF6EA] border border-[#E7D9BE] hover:border-[#D3B078] text-[#2E2115] text-xs font-bold transition shadow-sm">
@@ -1877,10 +1731,9 @@ function goToPage(page) {
   if (pStudio) pStudio.classList.toggle('hidden', page !== 'studio');
   if (pAdmin) pAdmin.classList.toggle('hidden', page !== 'admin');
 
-  const base = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition ';
-  const on = 'bg-brand text-brand-ink shadow-sm';
-  const liveOn = 'bg-red-500/15 text-red-300 border border-red-500/30 shadow-sm';
-  const off = 'text-zinc-300 hover:text-white hover:bg-white/5';
+  const base = 'cv-navbtn';
+  const on = ' is-active';
+  const off = '';
 
   const nVod = document.getElementById('nav-vod');
   const nLive = document.getElementById('nav-live');
@@ -1889,8 +1742,8 @@ function goToPage(page) {
   const nStudio = document.getElementById('nav-studio');
 
   if (nVod) nVod.className = base + (page === 'vod' ? on : off);
-  if (nLive) nLive.className = 'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition ' + (page === 'live' ? liveOn : off);
-  nPodcast.className = base + (page === 'podcast' ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/40' : off);
+  if (nLive) nLive.className = base + (page === 'live' ? on : off);
+  nPodcast.className = base + (page === 'podcast' ? on : off);
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
 
@@ -4589,7 +4442,7 @@ async function renderMyClips() {
 
 <!-- Credit Packs & Razorpay Checkout Modal -->
 <div id="credits-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-  <div class="bg-[#151517] border border-white/10 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+  <div class="cv-card max-w-2xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto" style="border-radius:16px">
     <div class="flex items-start justify-between gap-4">
       <div>
         <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[11px] font-bold mb-1">⚡ Clipvoro Credit Packs</div>
@@ -5431,13 +5284,6 @@ function copyReferralLink() {
     }
   } catch {}
 })();
-</script>
-<div id="clipnova-notice" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:70;background:#2E2115;color:#F3EAD9;padding:10px 44px 10px 16px;font-size:13px;line-height:1.5;text-align:center;box-shadow:0 -2px 12px rgba(0,0,0,.25)">
-  <b>ClipNova is now Clipvoro</b> — same tool, same account, same credits, now at clipvoro.net. Tip: keep your wallet recovery code safe (Profile page) — it is your proof of credits on any device.
-  <button onclick="document.getElementById('clipnova-notice').style.display='none';try{localStorage.setItem('clipvoro_notice_dismissed','1')}catch(e){}" aria-label="Dismiss" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:#D3B078;font-size:18px;cursor:pointer;padding:4px 8px">✕</button>
-</div>
-<script>
-  try { if (localStorage.getItem('clipvoro_notice_dismissed') !== '1') document.getElementById('clipnova-notice').style.display = 'block'; } catch (e) { document.getElementById('clipnova-notice').style.display = 'block'; }
 </script>
 </body>
 </html>
