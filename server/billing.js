@@ -40,11 +40,13 @@ export function createBillingManager(dataDir, persister = null) {
           return {
             wallets: parsed.wallets || {},
             usedPayments: parsed.usedPayments || {},
+            adminLedger: Array.isArray(parsed.adminLedger) ? parsed.adminLedger : [],
+            adminTx: (parsed.adminTx && typeof parsed.adminTx === 'object') ? parsed.adminTx : {},
           };
         }
       }
     } catch {}
-    return { wallets: {}, usedPayments: {} };
+    return { wallets: {}, usedPayments: {}, adminLedger: [], adminTx: {} };
   }
 
   function saveStore(store) {
@@ -317,6 +319,54 @@ export function createBillingManager(dataDir, persister = null) {
     return { walletId: wallet.walletId, credits: w.credits, history: w.history.slice(0, 10), recoveryCode: signRecoveryCode(wallet.walletId, w.credits, w.nonce) };
   }
 
+  // ── Founder-only custom credit management ────────────────────────────────
+  // Every grant/deduction is one atomic store write: balance change, wallet
+  // history entry, permanent admin ledger entry and the idempotency record
+  // commit together, so a retry or double-submit can never move credits
+  // twice. The ledger is append-only and NOT subject to the 20-entry wallet
+  // history cap. Grants never set isPaid/planName, so complimentary credits
+  // cannot unlock paid live-clipping tiers (those derive from purchases).
+  const ADMIN_CREDIT_MAX = 1000000;
+  function applyAdminCredits({ walletId: rawWalletId, delta: rawDelta, reason = '', txId, adminEmail = '' } = {}) {
+    const cleanTxId = String(txId || '').trim();
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(cleanTxId)) throw new Error('A valid transaction id is required.');
+    const store = loadStore();
+    const prior = store.adminTx[cleanTxId];
+    if (prior) return { ...prior, duplicate: true };
+    const delta = Number(rawDelta);
+    if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > ADMIN_CREDIT_MAX) {
+      throw new Error(`Amount must be a whole number between 1 and ${ADMIN_CREDIT_MAX}.`);
+    }
+    const cleanReason = String(reason || '').trim().slice(0, 200);
+    const wallet = getOrCreateWallet(rawWalletId);
+    const fresh = loadStore();
+    const w = fresh.wallets[wallet.walletId];
+    const balanceBefore = Number(w.credits || 0);
+    const balanceAfter = balanceBefore + delta;
+    if (balanceAfter < 0) {
+      throw new Error(`Insufficient balance: this user has ${balanceBefore} credits, so ${-delta} cannot be deducted.`);
+    }
+    const at = new Date().toISOString();
+    w.credits = balanceAfter;
+    w.nonce = randomBytes(4).toString('hex');
+    w.updatedAt = at;
+    const action = delta > 0 ? 'grant' : 'deduction';
+    w.history = [{ type: 'admin', credits: delta, note: cleanReason ? `Founder ${action}: ${cleanReason}` : `Founder ${action}`, at }, ...(w.history || []).slice(0, 19)];
+    const entry = { txId: cleanTxId, at, adminEmail: String(adminEmail || ''), walletId: wallet.walletId, delta, balanceBefore, balanceAfter, reason: cleanReason };
+    fresh.adminLedger = [...(fresh.adminLedger || []), entry];
+    fresh.adminTx = { ...(fresh.adminTx || {}), [cleanTxId]: entry };
+    saveStore(fresh);
+    return { ...entry, credits: balanceAfter, duplicate: false };
+  }
+
+  function listAdminCreditLedger({ limit = 50, offset = 0 } = {}) {
+    const store = loadStore();
+    const all = [...(store.adminLedger || [])].reverse();
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
+    const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+    return { total: all.length, entries: all.slice(safeOffset, safeOffset + safeLimit) };
+  }
+
   function grantAdCredit(rawWalletId) {
     const wallet = getOrCreateWallet(rawWalletId);
     const store = loadStore();
@@ -409,6 +459,8 @@ export function createBillingManager(dataDir, persister = null) {
     verifyAndCredit,
     reserveExport,
     grantCredits,
+    applyAdminCredits,
+    listAdminCreditLedger,
     grantAdCredit,
     claimReferral,
   };

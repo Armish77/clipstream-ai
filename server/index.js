@@ -3130,6 +3130,47 @@ const server = http.createServer((req, res) => {
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
+  // ── Founder-only custom credit management ────────────────────────────────
+  // Search a specific user, grant or deduct an exact custom amount with an
+  // idempotency key, and review the permanent admin ledger. Authorization is
+  // enforced here on the server for every route; the UI merely mirrors it.
+  if (url.pathname === '/api/admin/users/search' && req.method === 'GET') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    const matches = auth.listUsers()
+      .filter(u => !q || u.email.toLowerCase().includes(q) || String(u.name || '').toLowerCase().includes(q) || String(u.id).includes(q) || u.walletId.toLowerCase().includes(q))
+      .slice(0, 25)
+      .map(u => {
+        const w = u.isAdmin ? { credits: 999999, isPaid: true, planName: 'Founder' } : billing.getOrCreateWallet(u.walletId);
+        return { id: u.id, email: u.email, name: u.name, isAdmin: u.isAdmin, walletId: u.walletId, credits: w.credits, isPaid: Boolean(w.isPaid), planName: w.planName || null, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt };
+      });
+    sendJson(res, 200, { ok: true, users: matches });
+    return;
+  }
+  if ((url.pathname === '/api/admin/credits/grant' || url.pathname === '/api/admin/credits/deduct') && req.method === 'POST') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    const sign = url.pathname.endsWith('/grant') ? 1 : -1;
+    readJsonBody(req).then(payload => {
+      const target = auth.listUsers().find(u => String(u.id) === String(payload?.userId || '') || u.email.toLowerCase() === String(payload?.userId || '').trim().toLowerCase() || u.walletId === String(payload?.userId || ''));
+      if (!target) { sendJson(res, 404, { error: 'User not found.' }); return; }
+      if (target.isAdmin) { sendJson(res, 400, { error: 'The Founder account already has unlimited credits; complimentary grants do not apply.' }); return; }
+      const amount = Number(payload?.amount);
+      if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) { sendJson(res, 400, { error: 'Enter a whole-number amount between 1 and 1,000,000.' }); return; }
+      const result = billing.applyAdminCredits({ walletId: target.walletId, delta: sign * amount, reason: payload?.reason || '', txId: payload?.txId, adminEmail: me.email });
+      sendJson(res, 200, { ok: true, user: { id: target.id, email: target.email, name: target.name }, ...result });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/admin/credits/history' && req.method === 'GET') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    const byWallet = new Map(auth.listUsers().map(u => [u.walletId, { email: u.email, name: u.name }]));
+    const { total, entries } = billing.listAdminCreditLedger({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
+    sendJson(res, 200, { ok: true, total, entries: entries.map(e => ({ ...e, user: byWallet.get(e.walletId) || null })) });
+    return;
+  }
 
 const adChallenges = new Map();
 const usedAdTokens = new Set();

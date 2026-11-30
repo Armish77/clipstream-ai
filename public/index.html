@@ -1185,6 +1185,61 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <button type="button" onclick="loadAdminOverview()" class="px-4 py-2 rounded-xl bg-[#7C3AED] text-white text-xs font-bold">Refresh Data</button>
   </div>
   <div id="admin-stats" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
+    <div>
+      <h2 class="text-sm font-bold">Founder Credit Management</h2>
+      <p class="text-[11px] text-zinc-400 mt-0.5">Private and Founder-only. Grant or deduct an exact custom amount for one specific user — no presets, no coupons, no automatic distribution. Every action is recorded permanently below. Complimentary credits never unlock paid live-clipping tiers.</p>
+    </div>
+    <div class="relative">
+      <input id="fc-search" type="text" autocomplete="off" placeholder="Search users by email, name or user ID…" class="w-full cv-input" oninput="fcSearchDebounced()">
+      <div id="fc-results" class="hidden absolute left-0 right-0 top-full mt-1 z-20 rounded-xl overflow-hidden" style="background:var(--surface);border:1px solid var(--border);box-shadow:0 12px 32px rgba(0,0,0,.35)"></div>
+    </div>
+    <div id="fc-panel" class="hidden space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3" style="background:var(--surface-2);border:1px solid var(--border)">
+        <div>
+          <div id="fc-user-name" class="text-sm font-bold"></div>
+          <div id="fc-user-meta" class="text-[11px] text-zinc-400"></div>
+        </div>
+        <div class="text-right">
+          <div class="text-[10px] uppercase tracking-wider text-zinc-400 font-bold">Current balance</div>
+          <div class="text-lg font-extrabold"><span id="fc-balance">0</span> credits</div>
+          <div id="fc-plan" class="text-[11px] text-zinc-400"></div>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" id="fc-mode-grant" onclick="fcSetMode('grant')" class="px-3.5 py-2 rounded-xl text-xs font-bold" style="background:var(--accent);color:var(--on-accent)">Grant credits</button>
+        <button type="button" id="fc-mode-deduct" onclick="fcSetMode('deduct')" class="px-3.5 py-2 rounded-xl text-xs font-bold" style="background:var(--surface-2);color:var(--text);border:1px solid var(--border)">Deduct credits</button>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label class="block">
+          <span class="text-[11px] font-bold text-zinc-400">Custom amount (credits)</span>
+          <input id="fc-amount" type="number" min="1" max="1000000" step="1" placeholder="e.g. 40" class="w-full cv-input mt-1" oninput="fcUpdatePreview()">
+        </label>
+        <label class="block">
+          <span class="text-[11px] font-bold text-zinc-400">Reason (optional)</span>
+          <input id="fc-reason" type="text" maxlength="200" placeholder="e.g. Contest winner, support goodwill…" class="w-full cv-input mt-1">
+        </label>
+      </div>
+      <div id="fc-preview" class="text-xs font-semibold text-zinc-400">Resulting balance: —</div>
+      <div class="flex items-center gap-3">
+        <button type="button" onclick="fcOpenReview()" class="px-4 py-2 rounded-xl bg-[#7C3AED] text-white text-xs font-bold">Review &amp; confirm</button>
+        <span id="fc-status" class="text-xs"></span>
+      </div>
+    </div>
+    <div>
+      <div class="flex items-center justify-between">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Administrative credit history</h3>
+        <button type="button" onclick="fcLoadHistory(true)" class="text-[11px] font-bold text-zinc-400">Refresh</button>
+      </div>
+      <div class="overflow-x-auto mt-2">
+        <table class="w-full text-left text-xs">
+          <thead><tr class="border-b border-brand-border text-zinc-400"><th class="py-2 pr-3">When</th><th class="py-2 pr-3">User</th><th class="py-2 pr-3">Change</th><th class="py-2 pr-3">Balance after</th><th class="py-2 pr-3">Reason</th><th class="py-2">By</th></tr></thead>
+          <tbody id="fc-history-tbody"><tr><td colspan="6" class="py-3 text-zinc-400">No administrative credit actions yet.</td></tr></tbody>
+        </table>
+      </div>
+      <button type="button" id="fc-more" onclick="fcLoadHistory(false)" class="hidden mt-2 px-3 py-1.5 rounded-lg text-[11px] font-bold" style="background:var(--surface-2);border:1px solid var(--border)">Load more</button>
+    </div>
+  </div>
   <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3 overflow-x-auto">
     <h2 class="text-sm font-bold">Registered Users &amp; Credits</h2>
     <table class="w-full text-left text-xs">
@@ -1193,6 +1248,21 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     </table>
   </div>
 </main>
+
+<!-- Founder Credit Confirmation Modal -->
+<div id="fc-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background:rgba(5,5,8,.72);backdrop-filter:blur(6px)" onclick="if(event.target===this)fcCloseReview()">
+  <div class="cv-card w-full max-w-md p-6 space-y-4" style="border-radius:16px">
+    <div>
+      <h3 class="text-base font-extrabold">Confirm credit action</h3>
+      <p class="text-[11px] text-zinc-400 mt-0.5">This is final and will be recorded in the permanent administrative history.</p>
+    </div>
+    <div id="fc-modal-body" class="text-sm space-y-1.5"></div>
+    <div class="flex gap-2 pt-1">
+      <button type="button" onclick="fcCloseReview()" class="flex-1 px-4 py-2.5 rounded-xl text-xs font-bold" style="background:var(--surface-2);border:1px solid var(--border)">Cancel</button>
+      <button type="button" id="fc-confirm" onclick="fcConfirm()" class="flex-1 px-4 py-2.5 rounded-xl bg-[#7C3AED] text-white text-xs font-bold">Confirm</button>
+    </div>
+  </div>
+</div>
 
   <!-- Clean SaaS Footer (Terms, Privacy, Refund, Contact for Razorpay Compliance) -->
   <footer class="max-w-6xl mx-auto mt-12 pt-6 flex flex-wrap items-center justify-between gap-3 text-xs" style="border-top:1px solid var(--border);color:var(--faint)">
@@ -4986,6 +5056,7 @@ async function loadAdminOverview() {
     const r = await fetch('/api/admin/overview');
     const d = await safeReadJson(r);
     if (!r.ok) { tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-red-500">${escapeHtml(d.error || 'Access denied')}</td></tr>`; return; }
+    window.__adminUsers = d.users || [];
     const s = d.stats || {};
     statsEl.innerHTML = [
       ['Total Users', s.totalUsers ?? 0],
@@ -4999,18 +5070,163 @@ async function loadAdminOverview() {
         <td class="py-2.5 pr-3">${u.isAdmin ? '<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 font-bold">Founder &amp; CEO</span>' : 'Creator'}</td>
         <td class="py-2.5 pr-3 font-mono font-bold">${u.isAdmin ? '∞' : u.credits}</td>
         <td class="py-2.5 pr-3 text-zinc-400">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '—'}</td>
-        <td class="py-2.5">${u.isAdmin ? '—' : `<button type="button" onclick="adminGrantCredits('${escapeAttribute(u.walletId)}', 25)" class="px-2.5 py-1 rounded-lg bg-[#7C3AED] text-white font-bold text-[11px]">+25 Credits</button>`}</td>
+        <td class="py-2.5">${u.isAdmin ? '—' : `<button type="button" onclick="fcPickUser('${escapeAttribute(u.email)}')" class="px-2.5 py-1 rounded-lg bg-[#7C3AED] text-white font-bold text-[11px]">Manage credits</button>`}</td>
       </tr>`).join('');
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-red-500">${escapeHtml(err.message)}</td></tr>`;
   }
 }
-async function adminGrantCredits(walletId, amount) {
-  await fetch('/api/admin/grant-credits', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ walletId, amount })
-  });
-  loadAdminOverview();
+// ── Founder Credit Management (private, Founder-only) ─────────────────────
+const fcState = { user: null, mode: 'grant', txId: null, historyOffset: 0 };
+let fcSearchTimer = null;
+function fcSearchDebounced() {
+  clearTimeout(fcSearchTimer);
+  fcSearchTimer = setTimeout(fcRunSearch, 250);
+}
+async function fcRunSearch() {
+  const box = document.getElementById('fc-results');
+  const q = document.getElementById('fc-search').value.trim();
+  if (!q) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  try {
+    const r = await fetch('/api/admin/users/search?q=' + encodeURIComponent(q));
+    const d = await safeReadJson(r);
+    if (!r.ok) throw new Error(d.error || 'Search failed');
+    const users = d.users || [];
+    box.innerHTML = users.length ? users.map(u => `
+      <button type="button" onclick="fcSelectUser('${escapeAttribute(u.id)}')" class="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3" style="border-bottom:1px solid var(--border)" onmouseover="this.style.background='var(--surface-2)'" onmouseout="this.style.background=''">
+        <span><span class="block text-xs font-bold">${escapeHtml(u.name)}</span><span class="block text-[11px] text-zinc-400">${escapeHtml(u.email)} · ID ${escapeHtml(String(u.id))}</span></span>
+        <span class="text-xs font-mono font-bold shrink-0">${u.isAdmin ? '∞' : u.credits + ' cr'}</span>
+      </button>`).join('') : '<div class="px-4 py-3 text-xs text-zinc-400">No users match that search.</div>';
+    window.__fcSearchResults = users;
+    box.classList.remove('hidden');
+  } catch (err) {
+    box.innerHTML = `<div class="px-4 py-3 text-xs text-red-500">${escapeHtml(err.message)}</div>`;
+    box.classList.remove('hidden');
+  }
+}
+function fcSelectUser(id) {
+  const u = (window.__fcSearchResults || []).find(x => String(x.id) === String(id));
+  if (u) fcShowUser(u);
+  document.getElementById('fc-results').classList.add('hidden');
+}
+async function fcPickUser(email) {
+  try {
+    const r = await fetch('/api/admin/users/search?q=' + encodeURIComponent(email));
+    const d = await safeReadJson(r);
+    const u = (d.users || []).find(x => x.email === email);
+    if (u) {
+      fcShowUser(u);
+      document.getElementById('fc-search').value = email;
+      document.getElementById('fc-panel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  } catch {}
+}
+function fcShowUser(u) {
+  fcState.user = u;
+  fcState.txId = null;
+  document.getElementById('fc-panel').classList.remove('hidden');
+  document.getElementById('fc-user-name').textContent = u.name;
+  document.getElementById('fc-user-meta').textContent = `${u.email} · User ID ${u.id}`;
+  document.getElementById('fc-balance').textContent = u.isAdmin ? '∞' : u.credits;
+  document.getElementById('fc-plan').textContent = u.isAdmin ? 'Founder account' : (u.isPaid ? `Paid · ${u.planName || 'Credit pack'}` : 'Free plan (complimentary credits do not change this)');
+  document.getElementById('fc-status').textContent = '';
+  fcUpdatePreview();
+}
+function fcSetMode(mode) {
+  fcState.mode = mode;
+  const g = document.getElementById('fc-mode-grant');
+  const d = document.getElementById('fc-mode-deduct');
+  const on = 'background:var(--accent);color:var(--on-accent);border:1px solid transparent';
+  const off = 'background:var(--surface-2);color:var(--text);border:1px solid var(--border)';
+  g.style.cssText = mode === 'grant' ? on : off;
+  d.style.cssText = mode === 'deduct' ? on : off;
+  fcUpdatePreview();
+}
+function fcAmount() {
+  const v = Number(document.getElementById('fc-amount').value);
+  return Number.isInteger(v) && v >= 1 && v <= 1000000 ? v : null;
+}
+function fcUpdatePreview() {
+  const el = document.getElementById('fc-preview');
+  const amt = fcAmount();
+  if (!fcState.user) { el.textContent = 'Resulting balance: —'; return; }
+  if (amt === null) { el.textContent = 'Enter a whole-number amount between 1 and 1,000,000.'; return; }
+  const after = fcState.mode === 'grant' ? fcState.user.credits + amt : fcState.user.credits - amt;
+  el.textContent = after < 0
+    ? `Cannot deduct ${amt} — this user only has ${fcState.user.credits} credits.`
+    : `Resulting balance: ${after} credits (${fcState.mode === 'grant' ? '+' : '−'}${amt})`;
+  el.style.color = after < 0 ? '#ef4444' : '';
+}
+function fcOpenReview() {
+  const status = document.getElementById('fc-status');
+  if (!fcState.user) return;
+  const amt = fcAmount();
+  if (amt === null) { status.textContent = 'Enter a valid amount first.'; status.style.color = '#ef4444'; return; }
+  const after = fcState.mode === 'grant' ? fcState.user.credits + amt : fcState.user.credits - amt;
+  if (after < 0) { status.textContent = 'That deduction exceeds the current balance.'; status.style.color = '#ef4444'; return; }
+  const reason = document.getElementById('fc-reason').value.trim();
+  fcState.txId = 'fc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  document.getElementById('fc-modal-body').innerHTML = `
+    <div class="flex justify-between gap-3"><span class="text-zinc-400">User</span><span class="font-bold text-right">${escapeHtml(fcState.user.name)}<br><span class="text-[11px] text-zinc-400 font-medium">${escapeHtml(fcState.user.email)}</span></span></div>
+    <div class="flex justify-between gap-3"><span class="text-zinc-400">Action</span><span class="font-bold">${fcState.mode === 'grant' ? 'Grant' : 'Deduct'} ${amt} credits</span></div>
+    <div class="flex justify-between gap-3"><span class="text-zinc-400">Balance</span><span class="font-bold">${fcState.user.credits} → ${after} credits</span></div>
+    ${reason ? `<div class="flex justify-between gap-3"><span class="text-zinc-400">Reason</span><span class="font-medium text-right">${escapeHtml(reason)}</span></div>` : ''}`;
+  document.getElementById('fc-confirm').textContent = fcState.mode === 'grant' ? `Confirm grant of ${amt}` : `Confirm deduction of ${amt}`;
+  document.getElementById('fc-modal').classList.remove('hidden');
+}
+function fcCloseReview() { document.getElementById('fc-modal').classList.add('hidden'); }
+async function fcConfirm() {
+  const btn = document.getElementById('fc-confirm');
+  const status = document.getElementById('fc-status');
+  btn.disabled = true;
+  try {
+    const r = await fetch(fcState.mode === 'grant' ? '/api/admin/credits/grant' : '/api/admin/credits/deduct', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: fcState.user.id, amount: fcAmount(), reason: document.getElementById('fc-reason').value.trim(), txId: fcState.txId })
+    });
+    const d = await safeReadJson(r);
+    if (!r.ok) throw new Error(d.error || 'Action failed');
+    fcCloseReview();
+    fcState.user.credits = d.balanceAfter;
+    document.getElementById('fc-balance').textContent = d.balanceAfter;
+    status.textContent = d.duplicate
+      ? 'Already recorded — this confirmation was a duplicate and was not applied twice.'
+      : `Done: balance ${d.balanceBefore} → ${d.balanceAfter} credits.`;
+    status.style.color = '#22c55e';
+    fcUpdatePreview();
+    fcLoadHistory(true);
+    loadAdminOverview();
+  } catch (err) {
+    fcCloseReview();
+    status.textContent = err.message;
+    status.style.color = '#ef4444';
+  } finally {
+    btn.disabled = false;
+  }
+}
+async function fcLoadHistory(reset) {
+  const tbody = document.getElementById('fc-history-tbody');
+  if (reset) fcState.historyOffset = 0;
+  try {
+    const r = await fetch(`/api/admin/credits/history?limit=25&offset=${fcState.historyOffset}`);
+    const d = await safeReadJson(r);
+    if (!r.ok) throw new Error(d.error || 'History failed');
+    const rows = (d.entries || []).map(e => `
+      <tr class="border-b border-brand-border">
+        <td class="py-2 pr-3 text-zinc-400 whitespace-nowrap">${new Date(e.at).toLocaleString()}</td>
+        <td class="py-2 pr-3"><div class="font-bold">${escapeHtml(e.user?.name || e.walletId)}</div><div class="text-[11px] text-zinc-400">${escapeHtml(e.user?.email || '')}</div></td>
+        <td class="py-2 pr-3 font-mono font-bold" style="color:${e.delta > 0 ? '#22c55e' : '#ef4444'}">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</td>
+        <td class="py-2 pr-3 font-mono">${e.balanceAfter}</td>
+        <td class="py-2 pr-3 text-zinc-400">${escapeHtml(e.reason || '—')}</td>
+        <td class="py-2 text-zinc-400">${escapeHtml(e.adminEmail || '')}</td>
+      </tr>`).join('');
+    if (reset) tbody.innerHTML = rows || '<tr><td colspan="6" class="py-3 text-zinc-400">No administrative credit actions yet.</td></tr>';
+    else tbody.insertAdjacentHTML('beforeend', rows);
+    fcState.historyOffset += (d.entries || []).length;
+    document.getElementById('fc-more').classList.toggle('hidden', fcState.historyOffset >= d.total);
+  } catch (err) {
+    if (reset) tbody.innerHTML = `<tr><td colspan="6" class="py-3 text-red-500">${escapeHtml(err.message)}</td></tr>`;
+  }
 }
 refreshAuth();
 </script>
