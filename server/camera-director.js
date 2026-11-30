@@ -379,6 +379,7 @@ export const DIRECTOR_DEFAULTS = {
   speakerSwitchMargin: 1.35,
   reactionHoldSec: 2.0,   // both-active => keep both framed (scenario D)
   reactionActivity: 0.055, // mouth-deviation proxy threshold for "reacting" (≈ laugh amplitude)
+  groupShrinkHoldSec: 2.5, // group/wide crop width: widen instantly, shrink only after the narrower union persists this long (anti-breathing)
   groupMarginFaces: 0.55, // union margin, in face widths per side
   wideMarginFaces: 0.25,
   singleMinZoom: 0.85,    // tightest single-speaker crop, x base 9:16 width
@@ -487,6 +488,9 @@ export function planFraming(analysis, options = {}) {
   let singleRawSince = null;  // raw has wanted single since…
   let challengerSince = null; // a challenger speaker has dominated since…
   let reactionUntil = -Infinity;
+  let heldGroupW = null;      // committed group/wide crop width (anti-breathing hold)
+  let shrinkSince = null;     // a narrower group union has persisted since…
+  let shrinkWindowMax = 0;    // widest target seen during the shrink hold
   for (const r of raw) {
     if (r.bothActive && (r.mode === 'group' || r.mode === 'wide')) reactionUntil = Math.max(reactionUntil, r.t + opts.reactionHoldSec);
     const inReaction = r.t < reactionUntil;
@@ -570,6 +574,31 @@ export function planFraming(analysis, options = {}) {
           cropW: target.cropW + (r.cropW - target.cropW) * blend,
         };
       }
+    }
+    // Group/wide crop-width hysteresis (anti-breathing): in a static
+    // two-shot the union target wobbles as heads turn (a turning head's
+    // detected box width oscillates ~25%; measured on the genuine DTNS
+    // panel: cropW 1074-1162px with 5 direction flips in 90s, and 12.1
+    // flips/min on the matching synthetic). A professional camera holds
+    // its width: widen the moment the union needs more room, but shrink
+    // only after a narrower union has persisted groupShrinkHoldSec, and
+    // then only to the widest target seen during that hold — never into
+    // a face that bobbed back.
+    if (mode === 'group' || mode === 'wide') {
+      if (r.cut || heldGroupW === null) {
+        heldGroupW = target.cropW; shrinkSince = null;
+      } else if (target.cropW >= heldGroupW * 1.02) {
+        heldGroupW = target.cropW; shrinkSince = null;
+      } else if (target.cropW < heldGroupW * 0.92) {
+        if (shrinkSince === null) { shrinkSince = r.t; shrinkWindowMax = target.cropW; }
+        else {
+          shrinkWindowMax = Math.max(shrinkWindowMax, target.cropW);
+          if (r.t - shrinkSince >= opts.groupShrinkHoldSec) { heldGroupW = shrinkWindowMax; shrinkSince = null; }
+        }
+      } else shrinkSince = null;
+      target = { ...target, cropW: heldGroupW };
+    } else {
+      heldGroupW = null; shrinkSince = null;
     }
     committed.push({ t: r.t, mode, cut: r.cut, activeId, ...target });
   }

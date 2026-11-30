@@ -228,6 +228,43 @@ test('fallback: no faces, or only transient specks, yields the honest fallback',
   assert.equal(specks.fallback, true);
 });
 
+test('group mode: gentle head sway in a static panel must not make the zoom breathe', () => {
+  // Three seated people (DTNS-like). Centres barely move, but heads TURN:
+  // a turning head's detected box width oscillates by ~25% (measured on
+  // the genuine DTNS panel: plan cropW wobbled 1074-1162px, 5 direction
+  // flips in 90s). The union target inherits that wobble; a professional
+  // camera holds its width instead of breathing with it.
+  const samples = makeSamples(20, t => [
+    face(300 + 5 * Math.sin(t * 1.1), 330, 120 + 16 * Math.sin(t * 0.9), 120, speaking(0.05)(t)),
+    face(640 + 5 * Math.sin(t * 0.9 + 2), 330, 115 + 15 * Math.sin(t * 0.7 + 1), 115, still()),
+    face(990 + 5 * Math.cos(t * 1.3), 330, 125 + 16 * Math.cos(t * 0.8), 125, still()),
+  ]);
+  const plan = planFraming(analysis(samples));
+  assert.equal(plan.fallback, false);
+  assert.ok(plan.keyframes.some(k => k.mode === 'group' || k.mode === 'wide'));
+  assert.ok(plan.metrics.zoomReversalsPerMin <= 1.5,
+    `zoom reversals ${plan.metrics.zoomReversalsPerMin}/min — the zoom is breathing on a static panel`);
+  assert.equal(plan.metrics.faceClippingEvents, 0);
+});
+
+test('group mode: a subject who genuinely leans out still widens the frame promptly', () => {
+  // The right-hand subject slides 180px outward over 2s and stays there.
+  // Widen-fast must beat the shrink-hold: no steady-state clipping allowed.
+  const samples = makeSamples(14, t => {
+    const slide = t < 4 ? 0 : Math.min(180, (t - 4) * 90);
+    return [
+      face(420, 330, 150, 150, speaking(0.05)(t)),
+      face(830 + slide, 330, 150, 150, still()),
+    ];
+  });
+  const plan = planFraming(analysis(samples));
+  assert.equal(plan.fallback, false);
+  assert.equal(plan.metrics.faceClippingEvents, 0, 'lean-out must not clip in steady state');
+  const late = plan.keyframes.filter(k => k.t > 9).at(-1);
+  const early = plan.keyframes.filter(k => k.t < 3).at(-1);
+  assert.ok(late.cropW > early.cropW + 100, `frame widened for the lean-out (${early.cropW} -> ${late.cropW})`);
+});
+
 test('graph builder: static-zoom plans take the cheap crop path; zooming plans take zoompan', () => {
   const samples = makeSamples(6, t => [face(620, 320, 190, 190, speaking(0.05)(t))]);
   const plan = planFraming(analysis(samples));
