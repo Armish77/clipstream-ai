@@ -153,6 +153,20 @@ export function createBillingManager(dataDir, persister = null) {
     return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
   }
 
+  // Account wallets are minted by the auth layer as `u_<user id>` where the
+  // user id is sha256(email)[:16] — i.e. the wallet id is DERIVABLE from
+  // the account's email address alone. Guest wallets are `vc_<random>` /
+  // `w_<random>` and are unguessable, so for guests the id itself is the
+  // credential. Any route that reads or spends a wallet keyed by a
+  // client-supplied id must therefore refuse ACCOUNT wallet ids unless the
+  // request carries that account's session (P8 billing-integrity fix:
+  // without this, anyone who knows a user's email could read their wallet
+  // — balance, history and a fresh recovery code — and spend its credits
+  // by naming the id in an anonymous export request).
+  function isAccountWalletId(rawId) {
+    return /^u_[0-9a-f]{16}$/.test(sanitizeWalletId(rawId));
+  }
+
   function isEnforced() {
     if (process.env.CREDIT_ENFORCEMENT === '0') return false;
     if (process.env.CREDIT_ENFORCEMENT === '1') return true;
@@ -474,6 +488,7 @@ export function createBillingManager(dataDir, persister = null) {
     packs: CREDIT_PACKS,
     isGatewayConfigured,
     isEnforced,
+    isAccountWalletId,
     getOrCreateWallet,
     isPaidWallet,
     restoreWallet,
