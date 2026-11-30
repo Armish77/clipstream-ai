@@ -75,7 +75,7 @@ test('create clip posts to Helix with Client-Id + Bearer and parses id/edit_url'
 
 test('get clip + download URL: portrait preferred, fields mapped', async () => {
   const fetcher = fakeFetcher([
-    ['/helix/clips/download', () => ({ body: { data: [{ clip_id: 'clip1', landscape_download_url: 'https://cdn/land.mp4', portrait_download_url: 'https://cdn/port.mp4' }] } })],
+    ['/helix/clips/downloads', () => ({ body: { data: [{ clip_id: 'clip1', landscape_download_url: 'https://cdn/land.mp4', portrait_download_url: 'https://cdn/port.mp4' }] } })],
     ['/helix/clips?id=', () => ({ body: { data: [{ id: 'clip1', title: 'Big play', url: 'https://clips.twitch.tv/clip1', thumbnail_url: 'https://cdn/t.jpg', duration: 30, created_at: '2026-11-30T00:00:00Z', view_count: 7 }] } })],
   ]);
   const client = createTwitchClient({ ...CFG, fetcher });
@@ -87,6 +87,18 @@ test('get clip + download URL: portrait preferred, fields mapped', async () => {
   const q = new URL(fetcher.calls[1].url).searchParams;
   assert.equal(q.get('broadcaster_id'), 'broad42');
   assert.equal(q.get('editor_id'), 'broad42');
+  // The downloads endpoint takes clip_id (not id) — regression pin for the
+  // P8 fix (the old code called /clips/download?id=…, which Twitch rejects).
+  assert.equal(q.get('clip_id'), 'clip1');
+  assert.equal(q.get('id'), null);
+  assert.ok(fetcher.calls[1].url.includes('/helix/clips/downloads?'));
+});
+
+test('scopes: clip creation plus the downloads scope (channel:manage:clips)', () => {
+  // /helix/clips/downloads requires channel:manage:clips (or
+  // editor:manage:clips); without it in the grant, downloads fail even
+  // though creation works. Adding it forces existing users to re-consent.
+  assert.deepEqual(TWITCH_SCOPES, ['clips:edit', 'channel:manage:clips']);
 });
 
 test('store persists records, dedupes clip ids and syncs via the persister', () => {

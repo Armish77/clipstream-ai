@@ -1,14 +1,22 @@
 // Official Twitch integration (Helix) — the one public-platform route
 // Twitch itself supports for clipping: the creator connects their own
-// channel with OAuth (scope clips:edit), and clips are created, listed and
-// downloaded through the Helix API with that authorization. No scraping,
-// no stream ripping, and no automatic highlight detection is claimed:
-// clip creation is an explicit action while the channel is live.
+// channel with OAuth (scopes clips:edit + channel:manage:clips), and clips
+// are created, listed and downloaded through the Helix API with that
+// authorization. No scraping, no stream ripping, and no automatic
+// highlight detection is claimed: clip creation is an explicit action
+// while the channel is live.
+//
+// NOTE (P8 fix): clip *downloads* use GET /helix/clips/downloads, which
+// requires channel:manage:clips (or editor:manage:clips) — the previous
+// code called a non-existent /clips/download path under clips:edit only,
+// so downloads could never succeed. Adding the scope means every already
+// connected user must RE-CONSENT (reconnect) before downloads work for
+// them; clip creation under the existing grant is unaffected.
 import fs from 'fs';
 import path from 'path';
 import { liveTierFor } from './live-entitlements.js';
 
-export const TWITCH_SCOPES = ['clips:edit'];
+export const TWITCH_SCOPES = ['clips:edit', 'channel:manage:clips'];
 const ID_BASE = 'https://id.twitch.tv/oauth2';
 const HELIX_BASE = 'https://api.twitch.tv/helix';
 
@@ -144,9 +152,11 @@ export function createTwitchClient({ clientId, clientSecret, redirectUri, fetche
     },
     // Official download URLs for a clip on the connected user's own channel
     // (the requester is both broadcaster and editor in the self-clip case).
+    // Endpoint: GET /helix/clips/downloads (plural), clip_id parameter,
+    // requires the channel:manage:clips scope (see header note).
     async getClipDownload(accessToken, broadcasterId, clipId) {
-      const q = new URLSearchParams({ broadcaster_id: broadcasterId, editor_id: broadcasterId, id: clipId });
-      const data = await helix(accessToken, 'GET', `/clips/download?${q}`);
+      const q = new URLSearchParams({ broadcaster_id: broadcasterId, editor_id: broadcasterId, clip_id: clipId });
+      const data = await helix(accessToken, 'GET', `/clips/downloads?${q}`);
       const d = data?.data?.[0];
       return d?.portrait_download_url || d?.landscape_download_url || null;
     },

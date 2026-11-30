@@ -1703,7 +1703,7 @@ async function loadTwitchPanel() {
     }
     if (!d.connected) {
       box.innerHTML = note + `<a href="/api/twitch/connect" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#9146FF] hover:bg-[#7d3fe0] text-white text-xs font-bold transition">Connect Twitch channel</a>
-        <p class="text-[11px] text-zinc-500">Twitch will ask you to allow Clipvoro to create clips on your channel (clips:edit). You can revoke it any time from your Twitch settings.</p>`;
+        <p class="text-[11px] text-zinc-500">Twitch will ask you to allow Clipvoro to create clips on your channel and fetch their download files (clips:edit + channel:manage:clips). You can revoke it any time from your Twitch settings.</p>`;
       return;
     }
     box.innerHTML = note + `
