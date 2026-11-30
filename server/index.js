@@ -1544,10 +1544,11 @@ function podcastStack(framing, width = 1080, height = 960) {
 
 // Camera Director framing (smart-framing mission, 2026-11-30): multi-person
 // tracking, relevance filtering and a smoothed virtual-camera path from
-// camera_worker.py samples. Opt-in via framingStyle 'director'. ANY failure
-// or low-confidence plan returns null and the caller falls back to the
-// untouched default face path — the director can never make framing worse
-// than today by crashing a job.
+// camera_worker.py samples. Opt-in via framingStyle 'director', and the
+// DEFAULT via framingStyle 'auto' behind the eligibility gate below. ANY
+// failure or low-confidence plan returns null and the caller falls back to
+// the untouched default face path — the director can never make framing
+// worse than today by crashing a job.
 // The director fallback is silent BY DESIGN for users, but never silent in
 // the logs: a broken worker/model/environment must be distinguishable from a
 // legitimate "no faces found" null (review finding CQ-4). Log once per
@@ -1559,17 +1560,60 @@ function logDirectorFailure(stage, err) {
   console.warn(`[director] ${stage} failed, falling back to default framing: ${err?.message || err}`);
 }
 
-async function directorFraming(videoPath, start, duration) {
+// 'auto' eligibility gate (P1 genuine-footage evidence, quality mission
+// 2026-11-30; ported in the infra mission): the Director becomes the
+// automatic default ONLY where the evidence says it wins — landscape
+// sources with at least two relevant subjects and confident track
+// coverage. Every genuine Director win is landscape multi-person
+// (ISS/STA/VOA/Makalu/DTNS/Jenks); the one genuine regression is portrait
+// (the mall vlog: relevance promotes background shoppers, standard
+// visibility 100% -> 91.1%), so portrait sources NEVER engage the
+// Director under 'auto'. Single-subject landscape stays on the legacy
+// path too: the NASA control showed only a marginal, noisy Director gain
+// (standard visibility 98.1% -> 99.1% against added camera motion), which
+// is not evidence enough to move the most common creator shape off the
+// proven path. The coverage floor sits between the mall failure (0.40,
+// shoppers promoted at low coverage) and the weakest genuine win (Jenks,
+// 0.66 — masked/walking subjects the Director still frames far better
+// than the baseline); planFraming itself already falls back below 0.30.
+const AUTO_DIRECTOR_MIN_COVERAGE = 0.5;
+function directorAutoEligibility({ width, height, relevantCount, coverage }) {
+  if (!(width > height)) return { ok: false, reason: 'source is not landscape' };
+  if (!(relevantCount >= 2)) return { ok: false, reason: 'fewer than two relevant subjects' };
+  if (!(coverage >= AUTO_DIRECTOR_MIN_COVERAGE)) return { ok: false, reason: 'relevant-subject coverage too low' };
+  return { ok: true, reason: 'landscape multi-subject with confident coverage' };
+}
+
+// Cheap dimension probe (ffprobe) so the 'auto' gate can refuse portrait
+// sources BEFORE paying for camera_worker analysis they will never use.
+function probeVideoDims(videoPath) {
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', videoPath], { timeout: 30000, windowsHide: true }, (e, o) => {
+      const [w, hh] = String(o || '').trim().split(',').map(Number);
+      resolve(w > 0 && hh > 0 ? { width: w, height: hh } : null);
+    });
+  });
+}
+
+async function directorFraming(videoPath, start, duration, { auto = false } = {}) {
   const analysis = await runPythonJson(path.join(__dirname, 'camera_worker.py'), [videoPath, start, duration], 180000)
     .catch(err => { logDirectorFailure('camera_worker', err); return null; });
   if (!analysis?.samples?.length) return null;
   const width = Number(analysis.width), height = Number(analysis.height);
   if (!width || !height) return null;
+  // 'auto' gate, layer 1 (aspect): portrait/square sources keep the legacy
+  // path — the Director is never engaged for them under 'auto'. (Explicit
+  // 'director' keeps its historical behaviour below.)
+  if (auto && width <= height) return null;
   if (width < height * 0.60) {
     return { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'portrait fill', complex: false };
   }
   const plan = planFraming(analysis);
   if (plan.fallback) return null;
+  // 'auto' gate, layer 2 (subjects + confidence): only landscape plans
+  // with >= 2 relevant subjects at confident coverage may take over the
+  // default. Anything else returns null and the caller uses legacy.
+  if (auto && !directorAutoEligibility({ width, height, relevantCount: plan.relevantIds?.length || 0, coverage: plan.coverage }).ok) return null;
   const built = buildDirectorGraph({ width, height, keyframes: plan.keyframes, fps: Number(analysis.fps) || 30 });
   if (!built) return null;
   return {
@@ -1583,13 +1627,31 @@ async function directorFraming(videoPath, start, duration) {
   };
 }
 
-async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
+async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'auto') {
   if (framingStyle === 'podcast') return podcastFraming(videoPath, start, duration);
-  if (framingStyle === 'director') {
-    const directed = await directorFraming(videoPath, start, duration)
-      .catch(err => { logDirectorFailure('directorFraming', err); return null; });
-    if (directed) return directed;
-    framingStyle = 'face'; // low confidence: fall through to the default path
+  // 'auto' is the DEFAULT when the user made no explicit framing choice:
+  // the Camera Director plans first, but only behind the eligibility gate
+  // (landscape + >= 2 relevant subjects + confident coverage — see
+  // directorAutoEligibility); on any ineligibility, failure or
+  // low-confidence plan it falls through to the legacy face path below.
+  // An explicit 'director' behaves as it always has (no gate); every
+  // other explicit style bypasses the Director entirely.
+  if (framingStyle === 'director' || framingStyle === 'auto') {
+    const auto = framingStyle === 'auto';
+    let engage = true;
+    if (auto) {
+      // Gate layer 0 (cheap pre-check): probe dimensions first so
+      // portrait sources — the common case — never pay for Director
+      // analysis. An unprobeable file simply skips the Director.
+      const dims = await probeVideoDims(videoPath).catch(() => null);
+      if (!dims || dims.width <= dims.height) engage = false;
+    }
+    if (engage) {
+      const directed = await directorFraming(videoPath, start, duration, { auto })
+        .catch(err => { logDirectorFailure('directorFraming', err); return null; });
+      if (directed) return directed;
+    }
+    framingStyle = 'face'; // ineligible / low confidence: fall through to the default path
   }
   // Speed 40/60 Layout (Top: 40% Streamer Facecam 1080x768, Middle: Captions in Between, Bottom: 60% Gameplay 1080x1152)
   // ONLY for live streams / gameplay clipping when explicitly requested as speed / split / stacked
@@ -2587,7 +2649,7 @@ async function applyMusicBed(exportPath, style) {
 }
 
 // ─── Generate Smart Vertical Clips ───────────────────────────────────────────
-async function generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle = 'face') {
+async function generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle = 'auto') {
   const duration = videoInfo.duration || 300;
   const moments = await analyzeWithAI(duration, videoInfo.rawCues || [], videoInfo.localPath);
 
@@ -4005,7 +4067,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const captionLang = ['english', 'hi'].includes(payload.captionLang) ? payload.captionLang : 'hinglish';
         const sourceQuality = ['360', '480', '720', '1080'].includes(String(payload.quality)) ? String(payload.quality) : 'auto';
         const captionStyle = payload.captionStyle || 'hormozi';
-        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast', 'director'].includes(payload.framingStyle) ? payload.framingStyle : 'face';
+        const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast', 'director', 'auto'].includes(payload.framingStyle) ? payload.framingStyle : 'auto';
 
         if (!inputUrl) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -4135,7 +4197,7 @@ function appendWatermarkToAss(assText, durationSec) {
     const requestedLang = url.searchParams.get('captionLang');
     const captionLang = ['english', 'hi'].includes(requestedLang) ? requestedLang : 'hinglish';
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
-    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast', 'director'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'face';
+    const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast', 'director', 'auto'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'auto';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
     const uploadId = `upload-${Date.now()}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
@@ -4360,7 +4422,7 @@ function appendWatermarkToAss(assText, durationSec) {
         // the export crop is exactly the crop the preview showed.
         const template = previewOnly ? 'podcast' : (['gameplay', 'podcast'].includes(p.template) ? p.template : 'full');
         const framingStyle = template === 'podcast' ? 'podcast'
-          : ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'director'].includes(p.framingStyle) ? p.framingStyle : 'face';
+          : ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'director', 'auto'].includes(p.framingStyle) ? p.framingStyle : 'auto';
         let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`);
         if (!framing) {
           try {
@@ -4786,6 +4848,7 @@ if (BOOT_SERVICES) server.listen(PORT, () => console.log(`🚀 ClipStream AI Eng
 
 export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, devanagariToHinglish, convertSubtitle, makeKaraokeCues };
 export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
+export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAGE };
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
