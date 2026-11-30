@@ -1543,8 +1543,20 @@ function podcastStack(framing, width = 1080, height = 960) {
 // or low-confidence plan returns null and the caller falls back to the
 // untouched default face path — the director can never make framing worse
 // than today by crashing a job.
+// The director fallback is silent BY DESIGN for users, but never silent in
+// the logs: a broken worker/model/environment must be distinguishable from a
+// legitimate "no faces found" null (review finding CQ-4). Log once per
+// process per failure stage.
+const directorFailureLog = new Set();
+function logDirectorFailure(stage, err) {
+  if (directorFailureLog.has(stage)) return;
+  directorFailureLog.add(stage);
+  console.warn(`[director] ${stage} failed, falling back to default framing: ${err?.message || err}`);
+}
+
 async function directorFraming(videoPath, start, duration) {
-  const analysis = await runPythonJson(path.join(__dirname, 'camera_worker.py'), [videoPath, start, duration], 180000).catch(() => null);
+  const analysis = await runPythonJson(path.join(__dirname, 'camera_worker.py'), [videoPath, start, duration], 180000)
+    .catch(err => { logDirectorFailure('camera_worker', err); return null; });
   if (!analysis?.samples?.length) return null;
   const width = Number(analysis.width), height = Number(analysis.height);
   if (!width || !height) return null;
@@ -1569,7 +1581,8 @@ async function directorFraming(videoPath, start, duration) {
 async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'face') {
   if (framingStyle === 'podcast') return podcastFraming(videoPath, start, duration);
   if (framingStyle === 'director') {
-    const directed = await directorFraming(videoPath, start, duration).catch(() => null);
+    const directed = await directorFraming(videoPath, start, duration)
+      .catch(err => { logDirectorFailure('directorFraming', err); return null; });
     if (directed) return directed;
     framingStyle = 'face'; // low confidence: fall through to the default path
   }

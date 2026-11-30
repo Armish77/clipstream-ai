@@ -157,6 +157,8 @@ body{background:var(--bg);color:var(--text);font-feature-settings:"cv11","ss01";
 .cv-btn-accent{background:var(--accent);color:var(--accent-ink);border-color:transparent}
 .cv-btn-accent:hover{background:var(--accent2)}
 .cv-btn-danger{background:#C62F34;color:#fff;border-color:transparent}
+.fc-dim{color:var(--dim)}
+.fc-mini-btn{display:inline-flex;align-items:center;min-height:32px;padding:6px 12px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);color:var(--dim);font-size:11px;font-weight:700;cursor:pointer}
 html[data-theme="light"] .cv-btn-accent,html[data-theme="light"] .cv-badge-beta,html[data-theme="light"] .cv-step.is-on .n{background:var(--accent-press);border-color:var(--accent-press)}
 html[data-theme="light"] .cv-accent{color:var(--accent-press)}
 .cv-btn[disabled]{opacity:.45;pointer-events:none}
@@ -282,7 +284,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       <button onclick="goToPage('live')" class="cv-btn" style="padding:5px 10px;font-size:11px;color:var(--danger)">Live</button>
       <button onclick="goToPage('podcast')" class="cv-btn" style="padding:5px 10px;font-size:11px">Podcast</button>
       <button onclick="goToPage('clips')" class="cv-btn" style="padding:5px 10px;font-size:11px">Campaigns</button>
-      <button type="button" onclick="cv2ToggleTheme()" class="cv-btn" style="padding:5px 8px" aria-label="Toggle theme"><i data-lucide="sun-moon" class="w-3.5 h-3.5"></i></button>
+      <button type="button" onclick="cv2ToggleTheme()" class="cv-btn cv2-theme-toggle" style="padding:5px 8px" aria-label="Toggle theme" aria-pressed="false"><i data-lucide="sun-moon" class="w-3.5 h-3.5"></i></button>
     </div>
   </header>
 
@@ -378,7 +380,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       <div id="sidebar-auth-card" class="cv-card2 p-3">
         <button type="button" onclick="openAuthModal()" class="cv-btn cv-btn-primary w-full" style="font-size:12px">Sign in / Sign up</button>
       </div>
-      <button type="button" onclick="cv2ToggleTheme()" class="cv-navbtn">
+      <button type="button" onclick="cv2ToggleTheme()" class="cv-navbtn cv2-theme-toggle" aria-pressed="false" aria-label="Theme">
         <i data-lucide="sun-moon" class="w-4 h-4"></i>
         <span class="cv-navlabel">Theme</span>
         <span class="cv-navdot text-[11px] cv-faint" id="cv2-theme-label">Dark</span>
@@ -387,7 +389,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
   </aside>
   <script>
     // Clipvoro v2 shell: theme + sidebar persistence (presentation only).
-    function cv2ApplyTheme(t){ document.documentElement.dataset.theme = t; try{ localStorage.setItem('cv2-theme', t); }catch(e){} var l = document.getElementById('cv2-theme-label'); if (l) l.textContent = t === 'light' ? 'Light' : 'Dark'; }
+    function cv2ApplyTheme(t){ document.documentElement.dataset.theme = t; try{ localStorage.setItem('cv2-theme', t); }catch(e){} var l = document.getElementById('cv2-theme-label'); if (l) l.textContent = t === 'light' ? 'Light' : 'Dark'; document.querySelectorAll('.cv2-theme-toggle').forEach(function(b){ b.setAttribute('aria-pressed', t === 'light' ? 'true' : 'false'); }); }
     function cv2ToggleTheme(){ cv2ApplyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'); }
     function cv2ToggleSidebar(){ var d = document.documentElement; var c = d.dataset.sidebar === 'collapsed'; d.dataset.sidebar = c ? '' : 'collapsed'; try{ localStorage.setItem('cv2-sidebar', c ? '' : 'collapsed'); }catch(e){} }
     try {
@@ -1284,15 +1286,15 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <div>
       <div class="flex items-center justify-between">
         <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Administrative credit history</h3>
-        <button type="button" onclick="fcLoadHistory(true)" class="text-[11px] font-bold text-zinc-400">Refresh</button>
+        <button type="button" onclick="fcLoadHistory(true)" class="fc-mini-btn">Refresh</button>
       </div>
       <div class="overflow-x-auto mt-2">
         <table class="w-full text-left text-xs">
           <thead><tr class="border-b border-brand-border text-zinc-400"><th class="py-2 pr-3">When</th><th class="py-2 pr-3">User</th><th class="py-2 pr-3">Change</th><th class="py-2 pr-3">Balance after</th><th class="py-2 pr-3">Reason</th><th class="py-2">By</th></tr></thead>
-          <tbody id="fc-history-tbody"><tr><td colspan="6" class="py-3 text-zinc-400">No administrative credit actions yet.</td></tr></tbody>
+          <tbody id="fc-history-tbody"><tr><td colspan="6" class="py-3 fc-dim">No administrative credit actions yet.</td></tr></tbody>
         </table>
       </div>
-      <button type="button" id="fc-more" onclick="fcLoadHistory(false)" class="hidden mt-2 px-3 py-1.5 rounded-lg text-[11px] font-bold" style="background:var(--surface2);border:1px solid var(--border)">Load more</button>
+      <button type="button" id="fc-more" onclick="fcLoadHistory(false)" class="hidden mt-2 px-3 py-2 rounded-lg text-[11px] font-bold" style="background:var(--surface2);border:1px solid var(--border);min-height:32px">Load more</button>
     </div>
   </div>
   <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3 overflow-x-auto">
@@ -5216,7 +5218,7 @@ async function loadAdminOverview() {
         <td class="py-2.5 pr-3">${u.isAdmin ? '<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 font-bold">Founder &amp; CEO</span>' : 'Creator'}</td>
         <td class="py-2.5 pr-3 font-mono font-bold">${u.isAdmin ? '∞' : u.credits}</td>
         <td class="py-2.5 pr-3 text-zinc-400">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '—'}</td>
-        <td class="py-2.5">${u.isAdmin ? '—' : `<button type="button" onclick="fcPickUser('${escapeAttribute(u.email)}')" class="cv-btn cv-btn-accent" style="padding:4px 10px;font-size:11px">Manage credits</button>`}</td>
+        <td class="py-2.5">${u.isAdmin ? '—' : `<button type="button" onclick="fcPickUser('${escapeAttribute(u.email)}')" class="cv-btn cv-btn-accent" style="padding:8px 12px;font-size:11px;min-height:32px">Manage credits</button>`}</td>
       </tr>`).join('');
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-red-500">${escapeHtml(err.message)}</td></tr>`;
@@ -5302,15 +5304,15 @@ function fcUpdatePreview() {
   el.textContent = after < 0
     ? `Cannot deduct ${amt} — this user only has ${fcState.user.credits} credits.`
     : `Resulting balance: ${after} credits (${fcState.mode === 'grant' ? '+' : '−'}${amt})`;
-  el.style.color = after < 0 ? '#ef4444' : '';
+  el.style.color = after < 0 ? 'var(--danger)' : '';
 }
 function fcOpenReview() {
   const status = document.getElementById('fc-status');
   if (!fcState.user) return;
   const amt = fcAmount();
-  if (amt === null) { status.textContent = 'Enter a valid amount first.'; status.style.color = '#ef4444'; return; }
+  if (amt === null) { status.textContent = 'Enter a valid amount first.'; status.style.color = 'var(--danger)'; return; }
   const after = fcState.mode === 'grant' ? fcState.user.credits + amt : fcState.user.credits - amt;
-  if (after < 0) { status.textContent = 'That deduction exceeds the current balance.'; status.style.color = '#ef4444'; return; }
+  if (after < 0) { status.textContent = 'That deduction exceeds the current balance.'; status.style.color = 'var(--danger)'; return; }
   const reason = document.getElementById('fc-reason').value.trim();
   if (!fcState.txId) fcState.txId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'fc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
   document.getElementById('fc-modal-body').innerHTML = `
@@ -5340,14 +5342,14 @@ async function fcConfirm() {
     status.textContent = d.duplicate
       ? 'Already recorded — this confirmation was a duplicate and was not applied twice.'
       : `Done: balance ${d.balanceBefore} → ${d.balanceAfter} credits.`;
-    status.style.color = '#22c55e';
+    status.style.color = 'var(--ok)';
     fcUpdatePreview();
     fcLoadHistory(true);
     loadAdminOverview();
   } catch (err) {
     fcCloseReview();
     status.textContent = err.message;
-    status.style.color = '#ef4444';
+    status.style.color = 'var(--danger)';
   } finally {
     btn.disabled = false;
   }
@@ -5361,14 +5363,14 @@ async function fcLoadHistory(reset) {
     if (!r.ok) throw new Error(d.error || 'History failed');
     const rows = (d.entries || []).map(e => `
       <tr class="border-b border-brand-border">
-        <td class="py-2 pr-3 text-zinc-400 whitespace-nowrap">${new Date(e.at).toLocaleString()}</td>
-        <td class="py-2 pr-3"><div class="font-bold">${escapeHtml(e.user?.name || e.walletId)}</div><div class="text-[11px] text-zinc-400">${escapeHtml(e.user?.email || '')}</div></td>
-        <td class="py-2 pr-3 font-mono font-bold" style="color:${e.delta > 0 ? '#22c55e' : '#ef4444'}">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</td>
+        <td class="py-2 pr-3 fc-dim whitespace-nowrap">${new Date(e.at).toLocaleString()}</td>
+        <td class="py-2 pr-3"><div class="font-bold">${escapeHtml(e.user?.name || e.walletId)}</div><div class="text-[11px] fc-dim">${escapeHtml(e.user?.email || '')}</div></td>
+        <td class="py-2 pr-3 font-mono font-bold" style="color:${e.delta > 0 ? 'var(--ok)' : 'var(--danger)'}">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</td>
         <td class="py-2 pr-3 font-mono">${e.balanceAfter}</td>
-        <td class="py-2 pr-3 text-zinc-400">${escapeHtml(e.reason || '—')}</td>
-        <td class="py-2 text-zinc-400">${escapeHtml(e.adminEmail || '')}</td>
+        <td class="py-2 pr-3 fc-dim">${escapeHtml(e.reason || '—')}</td>
+        <td class="py-2 fc-dim">${escapeHtml(e.adminEmail || '')}</td>
       </tr>`).join('');
-    if (reset) tbody.innerHTML = rows || '<tr><td colspan="6" class="py-3 text-zinc-400">No administrative credit actions yet.</td></tr>';
+    if (reset) tbody.innerHTML = rows || '<tr><td colspan="6" class="py-3 fc-dim">No administrative credit actions yet.</td></tr>';
     else tbody.insertAdjacentHTML('beforeend', rows);
     fcState.historyOffset += (d.entries || []).length;
     document.getElementById('fc-more').classList.toggle('hidden', fcState.historyOffset >= d.total);

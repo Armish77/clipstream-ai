@@ -75,6 +75,32 @@ test('A-1/A-2: token contrast fixes are in place', () => {
   assert.ok(!html.includes('var(--on-accent)'), 'no undefined --on-accent token remains');
 });
 
+test('CQ-2: every CSS variable used in index.html is defined there', () => {
+  const defined = new Set([...html.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map(m => m[1]));
+  const missing = new Set();
+  for (const m of html.matchAll(/var\(\s*(--[a-z0-9-]+)(\s*,)?/gi)) {
+    if (!defined.has(m[1]) && !m[2]) missing.add(m[1]); // a fallback makes an undefined var safe
+  }
+  assert.deepEqual([...missing], [], `undefined tokens: ${[...missing].join(', ')}`);
+});
+
+test('A-5/A-6/A-7: founder panel targets, theme state and token colours', () => {
+  assert.ok(html.includes('.fc-mini-btn{display:inline-flex;align-items:center;min-height:32px'), 'small founder buttons meet a 32px target height');
+  assert.ok(html.includes('class="fc-mini-btn">Refresh</button>'), 'history Refresh uses the mini-button');
+  assert.ok(html.includes("style=\"padding:8px 12px;font-size:11px;min-height:32px\">Manage credits</button>"), 'Manage credits meets the target height');
+  assert.ok(html.includes('.fc-dim{color:var(--dim)}'), 'founder secondary text uses the --dim token');
+  assert.ok(!html.includes("'#22c55e'") && !html.includes("'#ef4444'"), 'no hardcoded delta/status colours remain');
+  assert.ok(html.includes("e.delta > 0 ? 'var(--ok)' : 'var(--danger)'"), 'history deltas use tokens');
+  assert.ok(html.includes("setAttribute('aria-pressed', t === 'light' ? 'true' : 'false')"), 'theme toggles expose their state');
+  assert.ok((html.match(/cv2-theme-toggle/g) || []).length >= 3, 'both theme toggle buttons carry the shared class');
+});
+
+test('CQ-4: director fallback failures are logged, not swallowed silently', () => {
+  assert.ok(server.includes('function logDirectorFailure(stage, err)'), 'logging helper exists');
+  assert.ok(server.includes("logDirectorFailure('camera_worker', err)"), 'worker failure is logged at the inner catch');
+  assert.ok(server.includes("logDirectorFailure('directorFraming', err)"), 'director failure is logged at the outer catch');
+});
+
 test('A-3/A-4: modals have dialog semantics; navs expose aria-current', () => {
   for (const id of ['fc-modal', 'auth-modal', 'clip-editor-modal']) {
     assert.ok(html.includes(`id="${id}" role="dialog" aria-modal="true"`), `${id} is a modal dialog`);
