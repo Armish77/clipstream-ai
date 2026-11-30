@@ -1,0 +1,189 @@
+import fs from 'fs';
+import path from 'path';
+import { randomBytes } from 'crypto';
+
+// ─── Per-owner media registry ────────────────────────────────────────────────
+// The media gate used to check only "is someone signed in" before serving
+// files under /downloads and /exports, so any signed-in user could fetch
+// another user's export by filename (audit item S-7). This registry records
+// who owns each media file at creation time and is the single source the
+// gate, the signed-URL minter and the Drive share route consult.
+//
+// Records live in data/media-owners.json and are mirrored through the same
+// persister as users/wallets, so ownership survives restarts and deploys.
+//
+// Access rules (enforced in canAccess / canMint):
+//   - kind 'export' | 'podcast-preview' | 'live-clip' | 'recap' | 'upload':
+//     the owning user only, plus the founder (admin) account.
+//   - kind 'source': a file acquired from a public URL and cached by video
+//     ID. The app deliberately shares this cache between users (the same
+//     public video is never downloaded twice), and the content is a copy of
+//     a public video, so any signed-in user may read it. Anonymous never.
+//   - legacy / unknown ownership (files that predate the registry, temp
+//     artefacts, anything created without an identified owner): founder
+//     only. Ownership is never guessed — an unclaimed file fails closed.
+// The loopback allowance for the owner's own PC is applied by the caller
+// (it is disabled outright on hosted deployments; see isLoopbackRequest).
+//
+// Signed sharing links stay possible, but a link's HMAC is bound to the
+// file's current owner + link generation (see linkBind), so transferring
+// ownership or revoking links (revokeLinks) invalidates every outstanding
+// link for that file.
+
+const PATH_RE = /^\/(downloads|exports)\/([^/\\]+)$/;
+export const OWNER_ONLY_KINDS = new Set(['export', 'podcast-preview', 'live-clip', 'recap', 'upload']);
+
+export function createMediaOwnership({ dataDir, persister = null, downloadsDir, exportsDir }) {
+  const storeFile = path.join(dataDir, 'media-owners.json');
+  let records = {};
+  let loadedMtimeMs = -1;
+
+  function loadFromDisk() {
+    try {
+      const stat = fs.statSync(storeFile);
+      if (stat.mtimeMs === loadedMtimeMs) return;
+      const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        records = parsed;
+        loadedMtimeMs = stat.mtimeMs;
+      }
+    } catch {
+      // No registry yet (first boot) or unreadable: start empty. Files on
+      // disk are picked up as legacy by backfill(), so nothing becomes
+      // more public than the founder-only default.
+    }
+  }
+
+  function save() {
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    const tmp = `${storeFile}.${randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf8');
+    fs.renameSync(tmp, storeFile);
+    try { loadedMtimeMs = fs.statSync(storeFile).mtimeMs; } catch {}
+    persister?.sync('media-owners.json', records);
+  }
+
+  // Only flat files directly under /downloads or /exports are registrable.
+  // Anything else (nested paths such as live segment buffers) has no key
+  // and therefore no record: the gate treats it as unknown ownership.
+  function keyOf(relPath) {
+    const m = PATH_RE.exec(String(relPath || ''));
+    if (!m || m[2] === '.' || m[2] === '..') return null;
+    return `/${m[1]}/${m[2]}`;
+  }
+
+  function record(relPath) {
+    loadFromDisk();
+    const key = keyOf(relPath);
+    return key ? records[key] || null : null;
+  }
+
+  // Called by every flow that creates a media file. First real owner wins:
+  // re-registering an already-owned file (e.g. the shared source cache
+  // being re-processed by another user) never silently changes hands. A
+  // legacy record IS replaced — a pre-registry file that a flow recreates
+  // gains its true owner.
+  function register(relPath, { ownerId = null, ownerEmail = '', kind = 'media' } = {}) {
+    loadFromDisk();
+    const key = keyOf(relPath);
+    if (!key) return null;
+    const existing = records[key];
+    if (existing && !existing.legacy) return existing;
+    const rec = {
+      ownerId: ownerId || null,
+      ownerEmail: String(ownerEmail || ''),
+      kind: String(kind || 'media'),
+      createdAt: new Date().toISOString(),
+      legacy: false,
+      linkGen: existing?.linkGen || 0,
+    };
+    records[key] = rec;
+    save();
+    return rec;
+  }
+
+  function isFounder(user) {
+    return Boolean(user?.isAdmin);
+  }
+
+  // May this session (or anonymous visitor) read the file's bytes?
+  function canAccess(relPath, user) {
+    const rec = record(relPath);
+    if (!rec || rec.legacy || !rec.ownerId) return isFounder(user);
+    if (isFounder(user)) return true;
+    if (!user) return false;
+    if (rec.kind === 'source') return true;
+    return user.id === rec.ownerId;
+  }
+
+  // May this user mint a signed sharing link (or a Drive share link) for
+  // the file? Stricter than canAccess for legacy media: only the founder
+  // may share a file whose owner is unknown.
+  function canMint(relPath, user) {
+    if (!user) return false;
+    if (isFounder(user)) return true;
+    const rec = record(relPath);
+    if (!rec || rec.legacy || !rec.ownerId) return false;
+    if (rec.kind === 'source') return true;
+    return user.id === rec.ownerId;
+  }
+
+  // Value bound into signed-link HMACs for this file. Changes whenever the
+  // owner changes or links are revoked, which kills outstanding links.
+  function linkBind(relPath) {
+    const rec = record(relPath);
+    if (!rec) return 'unknown:0';
+    return `${rec.ownerId || ''}:${rec.linkGen || 0}`;
+  }
+
+  function revokeLinks(relPath) {
+    loadFromDisk();
+    const key = keyOf(relPath);
+    if (!key || !records[key]) return false;
+    records[key].linkGen = (records[key].linkGen || 0) + 1;
+    save();
+    return true;
+  }
+
+  // Startup migration: every media file already on disk that the registry
+  // does not know is recorded as legacy (founder-only) — nothing is deleted
+  // and nothing becomes public. Records whose file has been removed (the
+  // cleanup sweep deletes old media) are pruned so the registry cannot
+  // grow without bound or resurrect access to a recreated filename.
+  function backfill() {
+    loadFromDisk();
+    let added = 0;
+    let pruned = 0;
+    const dirs = [['downloads', downloadsDir], ['exports', exportsDir]];
+    for (const [name, dir] of dirs) {
+      if (!dir || !fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const key = `/${name}/${entry.name}`;
+        if (!records[key]) {
+          records[key] = {
+            ownerId: null,
+            ownerEmail: '',
+            kind: 'legacy',
+            createdAt: new Date().toISOString(),
+            legacy: true,
+            linkGen: 0,
+          };
+          added++;
+        }
+      }
+    }
+    for (const key of Object.keys(records)) {
+      const dir = key.startsWith('/downloads/') ? downloadsDir : exportsDir;
+      if (!dir) continue;
+      if (!fs.existsSync(path.join(dir, path.basename(key)))) {
+        delete records[key];
+        pruned++;
+      }
+    }
+    if (added || pruned) save();
+    return { added, pruned };
+  }
+
+  return { register, record, canAccess, canMint, linkBind, revokeLinks, backfill, keyOf };
+}

@@ -583,6 +583,7 @@ export function createLiveManager(deps) {
         clip.downloadUrl = `/exports/${filename}`;
         clip.filename = filename;
         clip.status = 'ready';
+        deps.onMediaCreated?.(filename, s.owner || null, 'live-clip');
         persist();
         broadcast('clip_ready', { sessionId: s.id, clip });
         driveUpload(outputPath).then(file => { clip.driveFile = file; })
@@ -1708,6 +1709,7 @@ export function createLiveManager(deps) {
       clip.filename = filename;
       try { clip.driveFile = await driveUpload(outputPath); } catch (e) { clip.driveError = e.message; }
       clip.status = 'ready';
+      deps.onMediaCreated?.(filename, s.owner || null, 'recap');
       broadcast('clip_ready', { sessionId: s.id, clip });
     } catch (err) {
       clip.status = 'failed';

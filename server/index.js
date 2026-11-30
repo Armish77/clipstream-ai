@@ -19,6 +19,7 @@ import { createRateLimiter } from './rate-limit.js';
 import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, freshRecord } from './twitch.js';
 import { createTwitchAutoClipper } from './twitch-auto.js';
 import { createPersister } from './persist.js';
+import { createMediaOwnership } from './media-ownership.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
@@ -88,6 +89,10 @@ try {
 const persister = createPersister(DATA_DIR);
 const billing = createBillingManager(DATA_DIR, persister);
 const auth = createAuthManager(DATA_DIR, persister);
+// Per-owner media registry (audit S-7): every file created under
+// /downloads or /exports is recorded with its owner, and the media gate,
+// signed-URL minting and Drive sharing all authorize against it.
+const mediaOwnership = createMediaOwnership({ dataDir: DATA_DIR, persister, downloadsDir: DOWNLOADS_DIR, exportsDir: EXPORTS_DIR });
 const USE_ACQUISITION_SERVICE = process.env.USE_ACQUISITION_SERVICE !== '0';
 // Shared SSRF/DNS-rebinding gate for every URL a client can hand the server
 // (the acquisition service builds its own instance; this one guards the
@@ -2324,6 +2329,13 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     sourceHeight = await probeVideoHeight(finalVideo);
     try { sourceSizeBytes = fs.statSync(finalVideo).size; } catch { /* informational only */ }
   }
+  // Register the acquired source with the media registry. Kind 'source'
+  // is the deliberately shared public-URL cache (see media-ownership.js);
+  // the acquiring user is recorded for attribution, first owner wins.
+  mediaOwnership.register(`/downloads/${actualId}.mp4`, {
+    ownerId: options.userId && options.userId !== 'anon' ? options.userId : null,
+    kind: 'source',
+  });
   return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null, sourceHeight, sourceSizeBytes };
 }
 
@@ -2784,6 +2796,11 @@ const live = createLiveManager({
   buildKaraokeAss: buildLegacyCaptionAss,
   makeKaraokeCues,
   driveUpload,
+  // Live clips and recaps land in /exports like every other render: the
+  // session owner becomes the media owner (audit S-7).
+  onMediaCreated: (filename, ownerId, kind) => {
+    try { mediaOwnership.register(`/exports/${filename}`, { ownerId: ownerId || null, kind }); } catch {}
+  },
   broadcast: broadcastSSE,
   judgeLiveWindow,
   liveBounds,
@@ -3661,18 +3678,28 @@ function appendWatermarkToAss(assText, durationSec) {
   }
 
   // ── Signed media URLs (expiring access to a private media file) ────────────
+  // Minting is owner-only (audit S-7): a signed-in user can no longer mint
+  // a sharing link for someone else's file. The signature is bound to the
+  // file's current owner + link generation, so links die on ownership
+  // change or revocation instead of living out their full TTL.
   if (url.pathname === '/api/media/sign' && req.method === 'GET') {
     const user = auth.getSessionUser(req);
     if (!user && !isLoopbackRequest(req)) { sendJson(res, 401, { error: 'Sign in required.' }); return; }
     const p = String(url.searchParams.get('path') || '');
     if (!/^\/(downloads|exports)\/[\w.@-]+$/.test(p) || p.includes('..')) { sendJson(res, 400, { error: 'Invalid media path.' }); return; }
-    const { exp, sig } = auth.signMediaAccess(p);
+    if (user && !mediaOwnership.canMint(p, user)) { sendJson(res, 403, { error: 'You can only create links for your own files.' }); return; }
+    const { exp, sig } = auth.signMediaAccess(p, 60 * 60 * 1000, mediaOwnership.linkBind(p));
     sendJson(res, 200, { url: `${p}?exp=${exp}&sig=${sig}`, exp });
     return;
   }
 
   // ── Share links (through the user's Drive) ─────────────────────────────────
+  // This route previously had no authorization at all: anyone who knew a
+  // filename could push that export to the connected Drive and receive a
+  // public link. It now requires a session and ownership of the file.
   if (url.pathname === '/api/share' && req.method === 'POST') {
+    const shareUser = auth.getSessionUser(req);
+    if (!shareUser && !isLoopbackRequest(req)) { sendJson(res, 401, { error: 'Sign in required.' }); return; }
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
@@ -3680,6 +3707,10 @@ function appendWatermarkToAss(assText, durationSec) {
         const p = JSON.parse(body || '{}');
         const filePath = path.join(EXPORTS_DIR, path.basename(String(p.filename || '')));
         if (!p.filename || !fs.existsSync(filePath)) throw new Error('That clip file is not in exports.');
+        if (shareUser && !mediaOwnership.canMint(`/exports/${path.basename(filePath)}`, shareUser)) {
+          sendJson(res, 403, { error: 'You can only share your own files.' });
+          return;
+        }
         const link = await driveShareLink(filePath);
         if (!link) throw new Error('Connect Google in the app first — share links are created through your Drive.');
         sendJson(res, 200, { url: link });
@@ -4147,6 +4178,14 @@ function appendWatermarkToAss(assText, durationSec) {
         const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
         const rawCues = asr.segments || [];
         if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
+        // Uploaded files are the user's private content: register the
+        // uploader as owner (kind 'upload' is owner-only in the registry).
+        const uploadUser = auth.getSessionUser(req);
+        mediaOwnership.register(`/downloads/${uploadId}.mp4`, {
+          ownerId: uploadUser?.id || null,
+          ownerEmail: uploadUser?.email || '',
+          kind: 'upload',
+        });
         const videoInfo = {
           id: uploadId,
           title: rawName.replace(/\.[^.]+$/, '') || 'Uploaded video',
@@ -4305,6 +4344,13 @@ function appendWatermarkToAss(assText, durationSec) {
         const exportId = Date.now() + '-' + randomBytes(4).toString('hex');
         const filename = `${previewOnly ? "podcast-preview" : "clipvoro"}-${exportId}.mp4`;
         const outputPath = path.join(EXPORTS_DIR, filename);
+        // Register ownership before the file exists, so the export is
+        // protected from the first byte written (audit S-7).
+        mediaOwnership.register(`/exports/${filename}`, {
+          ownerId: sessUser2?.id || null,
+          ownerEmail: sessUser2?.email || '',
+          kind: previewOnly ? 'podcast-preview' : 'export',
+        });
         const assPath = path.join(EXPORTS_DIR, `sub-${exportId}.ass`);
 
         files.push(outputPath, assPath);
@@ -4560,15 +4606,27 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // Static file serving
   let safePath = path.normalize(url.pathname).replace(/^(\.\.[\\/\\\\])+/, '');
-  // Private user media is never public-by-filename: files under /downloads
-  // and /exports require a signed-in session, the local owner's loopback
-  // app, or an expiring signed URL minted for a signed-in user.
+  // Private user media is never public-by-filename, and a session alone
+  // no longer opens every file (audit S-7): files under /downloads and
+  // /exports require the local owner's loopback app, an expiring signed
+  // URL bound to the file's current owner, or a session the media
+  // registry authorizes for this exact file. Anonymous visitors still
+  // get 401; a signed-in user reaching for someone else's file gets 403.
   if (/^\/(downloads|exports)\//.test(safePath)) {
-    const allowed = auth.getSessionUser(req) || isLoopbackRequest(req)
-      || auth.verifyMediaAccess(safePath, url.searchParams.get('exp'), url.searchParams.get('sig'));
+    const sessionUser = auth.getSessionUser(req);
+    const signedOk = auth.verifyMediaAccess(
+      safePath, url.searchParams.get('exp'), url.searchParams.get('sig'),
+      mediaOwnership.linkBind(safePath));
+    const allowed = isLoopbackRequest(req) || signedOk
+      || mediaOwnership.canAccess(safePath, sessionUser);
     if (!allowed) {
-      res.writeHead(401, { 'Content-Type': 'text/plain' });
-      res.end('Sign in to access this file.');
+      if (sessionUser) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('This file belongs to another account.');
+      } else {
+        res.writeHead(401, { 'Content-Type': 'text/plain' });
+        res.end('Sign in to access this file.');
+      }
       return;
     }
   }
@@ -4698,6 +4756,7 @@ await persister.init([
   'schedule.json',
   'google-drive-token.json',
   'twitch-tokens.json',
+  'media-owners.json',
   'auth-secret.key',
   'billing-secret.key',
   'acquisition-quota.json',
@@ -4708,6 +4767,15 @@ loadAcquisitionQuota();
 // VIRACUT_NO_LISTEN=1 imports this module for tests without booting services.
 const BOOT_SERVICES = process.env.VIRACUT_NO_LISTEN !== '1';
 if (BOOT_SERVICES) restoreProcessJobs();
+// Media migration (audit S-7): any media file the registry does not know
+// is recorded as legacy (founder-only). Nothing is deleted or made public;
+// files created from now on are registered with their real owner.
+if (BOOT_SERVICES) {
+  try {
+    const { added, pruned } = mediaOwnership.backfill();
+    if (added || pruned) console.log(`🗂️  Media registry migration: ${added} legacy file(s) recorded, ${pruned} stale record(s) pruned.`);
+  } catch (err) { console.warn('Media registry migration:', err.message); }
+}
 if (BOOT_SERVICES && !workerMode && process.env.ENABLE_SCHEDULER !== '0') setInterval(() => processSchedule().catch(err => console.warn('Scheduler:', err.message)), 30000);
 if (BOOT_SERVICES) setTimeout(() => { if (loadCleanupSettings().enabled) { try { runCleanup(); } catch {} } }, 90000);
 if (BOOT_SERVICES) setInterval(() => {

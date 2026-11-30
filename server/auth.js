@@ -173,18 +173,25 @@ export function createAuthManager(dataDir, persister = null) {
   }
 
   // Scoped, expiring access to private media files (/downloads, /exports):
-  // a signed URL is minted only for a signed-in user (see /api/media/sign)
-  // and stays valid for a bounded time without exposing the session cookie.
-  function signMediaAccess(pathname, ttlMs = 60 * 60 * 1000) {
+  // a signed URL is minted only for a user authorized on that file (see
+  // /api/media/sign) and stays valid for a bounded time without exposing
+  // the session cookie. When a `bind` value is supplied (the media
+  // registry's owner + link generation for the file), it is mixed into
+  // the HMAC: the link then dies if the file changes owner or its links
+  // are revoked, instead of surviving until expiry. Calls without a bind
+  // keep the original formula for compatibility with existing tests.
+  function signMediaAccess(pathname, ttlMs = 60 * 60 * 1000, bind = null) {
     const exp = Date.now() + ttlMs;
-    const sig = createHmac('sha256', getSecret()).update(`media:${pathname}:${exp}`).digest('base64url').slice(0, 32);
+    const payload = bind == null ? `media:${pathname}:${exp}` : `media:${pathname}:${bind}:${exp}`;
+    const sig = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
     return { exp, sig };
   }
 
-  function verifyMediaAccess(pathname, exp, sig) {
+  function verifyMediaAccess(pathname, exp, sig, bind = null) {
     const e = Number(exp || 0);
     if (!e || Date.now() > e || !sig) return false;
-    const expected = createHmac('sha256', getSecret()).update(`media:${pathname}:${e}`).digest('base64url').slice(0, 32);
+    const payload = bind == null ? `media:${pathname}:${e}` : `media:${pathname}:${bind}:${e}`;
+    const expected = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
     const a = Buffer.from(String(sig));
     const b = Buffer.from(expected);
     return a.length === b.length && timingSafeEqual(a, b);
