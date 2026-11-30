@@ -20,12 +20,19 @@ export const EXPORT_PROFILES = Object.freeze({
     label: 'High quality',
     width: 1080,
     height: 1920,
-    crf: 20,
-    preset: 'medium',
+    // veryfast / CRF 21 adopted 2026-11-30 (infra mission P4): two measured
+    // rounds through this exact export path (quality-mission/p45 round 1 +
+    // infra-mission/p4-export confirmation on this branch head) showed it
+    // ~2.1x faster than medium / CRF 20 with SMALLER files (-31% NASA,
+    // -11% mall) at SSIM 0.989-0.994 vs a lossless reference (medium/CRF 20:
+    // 0.991-0.996) and no visible face/caption degradation. Every other
+    // delivery decision in this profile is unchanged from the medium era.
+    crf: 21,
+    preset: 'veryfast',
     threads: 4,
     x264Params: null,
     fps: 30,
-    // NVENC mirrors the CPU ladder: a bitrate ceiling that a CRF-20 x264
+    // NVENC mirrors the CPU ladder: a bitrate ceiling that a CRF-21 x264
     // encode of a talking head roughly lands on, so both paths look alike.
     nvencBitrate: '10M',
     maxrate: '14M',
