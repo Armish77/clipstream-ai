@@ -16,6 +16,7 @@ import { createBillingManager } from './billing.js';
 import { createCampaignFeed } from './campaigns.js';
 import { createAuthManager } from './auth.js';
 import { createRateLimiter } from './rate-limit.js';
+import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, freshRecord } from './twitch.js';
 import { createPersister } from './persist.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
@@ -183,6 +184,23 @@ function sweepExpiredStates(map, getExp) {
   for (const [k, v] of map) if (getExp(v) <= now) map.delete(k);
 }
 const oauthStates = new Map();
+const twitchOauthStates = new Map();
+const twitchClipCooldowns = new Map();
+const twitchStore = createTwitchStore({ file: path.join(DATA_DIR, 'twitch-tokens.json'), persister });
+function twitchRedirectUriFor(req) {
+  const envUri = twitchConfig().redirectUri;
+  if (envUri) return envUri;
+  const proto = req?.headers?.['x-forwarded-proto'] || (process.env.RENDER ? 'https' : 'http');
+  const host = req?.headers?.host;
+  if (host && (GOOGLE_OAUTH_HOSTS.has(host) || host.startsWith('localhost') || host.startsWith('127.0.0.1'))) {
+    return `${proto}://${host}/api/twitch/callback`;
+  }
+  return 'http://localhost:3001/api/twitch/callback';
+}
+function twitchClientFor(req) {
+  const cfg = twitchConfig();
+  return createTwitchClient({ clientId: cfg.clientId, clientSecret: cfg.clientSecret, redirectUri: twitchRedirectUriFor(req) });
+}
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
@@ -3222,6 +3240,113 @@ function appendWatermarkToAss(assText, durationSec) {
     res.end(JSON.stringify({ connected: fs.existsSync(DRIVE_TOKEN_FILE), youtube }));
     return;
   }
+  // ── Twitch (official Helix integration) ────────────────────────────────
+  if (url.pathname === '/api/twitch/status' && req.method === 'GET') {
+    const cfg = twitchConfig();
+    const me = auth.getSessionUser(req);
+    const rec = me ? twitchStore.get(me.id) : null;
+    sendJson(res, 200, {
+      configured: cfg.configured,
+      signedIn: Boolean(me),
+      connected: Boolean(rec),
+      login: rec?.login || null,
+      displayName: rec?.displayName || null,
+      canClip: me ? twitchClipGate({ isAdmin: me.isAdmin, ...billing.getOrCreateWallet(me.walletId) }).allowed : false,
+    });
+    return;
+  }
+  if (url.pathname === '/api/twitch/connect' && req.method === 'GET') {
+    const me = auth.getSessionUser(req);
+    if (!me) { sendJson(res, 401, { error: 'Sign in first, then connect Twitch.' }); return; }
+    if (!twitchConfig().configured) { sendJson(res, 503, { error: 'Twitch is not configured on this server yet.' }); return; }
+    const state = randomBytes(24).toString('hex');
+    sweepExpiredStates(twitchOauthStates, v => v.exp);
+    twitchOauthStates.set(state, { userId: me.id, exp: Date.now() + 10 * 60 * 1000 });
+    res.writeHead(302, { Location: twitchClientFor(req).authorizeUrl(state) });
+    res.end();
+    return;
+  }
+  if (url.pathname === '/api/twitch/callback' && req.method === 'GET') {
+    (async () => {
+      try {
+        const state = url.searchParams.get('state') || '';
+        const st = twitchOauthStates.get(state);
+        twitchOauthStates.delete(state);
+        if (!st || Date.now() > st.exp) throw new Error('Twitch connection expired. Try connecting again.');
+        if (url.searchParams.get('error')) throw new Error(`Twitch declined the connection: ${url.searchParams.get('error_description') || url.searchParams.get('error')}`);
+        const code = url.searchParams.get('code') || '';
+        if (!code) throw new Error('Twitch did not return an authorization code.');
+        const client = twitchClientFor(req);
+        const tok = await client.exchangeCode(code);
+        const own = await client.getOwnUser(tok.access_token);
+        twitchStore.set(st.userId, {
+          twitchId: own.twitchId, login: own.login, displayName: own.displayName,
+          accessToken: tok.access_token, refreshToken: tok.refresh_token || '',
+          expiresAt: Date.now() + Number(tok.expires_in || 0) * 1000,
+          scope: tok.scope || [], connectedAt: new Date().toISOString(), clipIds: [],
+        });
+        res.writeHead(302, { Location: '/?twitch=connected' });
+        res.end();
+      } catch (err) {
+        res.writeHead(302, { Location: '/?twitch_error=' + encodeURIComponent(err.message) });
+        res.end();
+      }
+    })();
+    return;
+  }
+  if (url.pathname === '/api/twitch/disconnect' && req.method === 'POST') {
+    const me = auth.getSessionUser(req);
+    if (!me) { sendJson(res, 401, { error: 'Sign in first.' }); return; }
+    twitchStore.delete(me.id);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (url.pathname === '/api/twitch/clip' && req.method === 'POST') {
+    (async () => {
+      try {
+        const me = auth.getSessionUser(req);
+        if (!me) { sendJson(res, 401, { error: 'Sign in first.' }); return; }
+        if (!twitchStore.get(me.id)) { sendJson(res, 400, { error: 'Connect your Twitch channel first.' }); return; }
+        const wallet = billing.getOrCreateWallet(me.walletId);
+        const gate = twitchClipGate({ isAdmin: me.isAdmin, isPaid: wallet.isPaid, planName: wallet.planName });
+        if (!gate.allowed) { sendJson(res, 403, { error: 'Creating clips through Twitch is a paid-plan feature. Free accounts can connect and view clips.', code: 'UPGRADE_REQUIRED' }); return; }
+        const last = twitchClipCooldowns.get(me.id) || 0;
+        if (Date.now() - last < 10_000) { sendJson(res, 429, { error: 'Give it a few seconds between clips.' }); return; }
+        twitchClipCooldowns.set(me.id, Date.now());
+        let rec;
+        try { rec = await freshRecord(twitchClientFor(req), twitchStore, me.id); }
+        catch { sendJson(res, 401, { error: 'Twitch connection expired — disconnect and connect again.', code: 'TWITCH_RECONNECT' }); return; }
+        const made = await twitchClientFor(req).createClip(rec.accessToken, rec.twitchId);
+        twitchStore.addClipId(me.id, made.clipId);
+        sendJson(res, 200, { success: true, clipId: made.clipId, editUrl: made.editUrl });
+      } catch (err) { sendJson(res, err.status === 401 ? 401 : 422, { error: err.message }); }
+    })();
+    return;
+  }
+  if (url.pathname === '/api/twitch/clips' && req.method === 'GET') {
+    (async () => {
+      try {
+        const me = auth.getSessionUser(req);
+        if (!me) { sendJson(res, 401, { error: 'Sign in first.' }); return; }
+        const existing = twitchStore.get(me.id);
+        if (!existing) { sendJson(res, 200, { success: true, clips: [] }); return; }
+        let rec;
+        try { rec = await freshRecord(twitchClientFor(req), twitchStore, me.id); }
+        catch { sendJson(res, 401, { error: 'Twitch connection expired — disconnect and connect again.', code: 'TWITCH_RECONNECT' }); return; }
+        const client = twitchClientFor(req);
+        const clips = [];
+        for (const clipId of (rec.clipIds || []).slice(0, 20)) {
+          const c = await client.getClip(rec.accessToken, clipId).catch(() => null);
+          if (!c) continue; // freshly created clips can take a few seconds to appear
+          c.downloadUrl = await client.getClipDownload(rec.accessToken, rec.twitchId, clipId).catch(() => null);
+          clips.push(c);
+        }
+        sendJson(res, 200, { success: true, clips });
+      } catch (err) { sendJson(res, 500, { error: err.message }); }
+    })();
+    return;
+  }
+
   if ((url.pathname === '/api/drive/connect' || url.pathname === '/api/youtube/connect') && req.method === 'GET') {
     if (!requireOwnerAccess(req, res)) return;
     try {
@@ -4416,6 +4541,7 @@ await persister.init([
   'brand.json',
   'schedule.json',
   'google-drive-token.json',
+  'twitch-tokens.json',
   'auth-secret.key',
   'billing-secret.key',
   'acquisition-quota.json',
