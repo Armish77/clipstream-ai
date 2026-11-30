@@ -1694,7 +1694,6 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 window.lucide?.createIcons();
 let liveCapabilities = { mode: "off", canStart: false };
 void initLiveDashboard();
-{ const savedLink = localStorage.getItem('cs-paylink'); const pl = document.getElementById('req-paylink'); if (savedLink && pl) pl.value = savedLink; }
 
 // ── State ────────────────────────────────────────────────────────────────────
 let currentPage   = 'vod';
@@ -1709,7 +1708,6 @@ let liveMoments = [];
 async function initLiveDashboard() {
   await refreshLiveCapabilities();
   if (liveCapabilities.mode === 'local') {
-    loadRequests();
     loadWatch();
     loadCreators();
     setInterval(loadCreators, 30000);
@@ -3754,7 +3752,6 @@ async function pollLive() {
 
     renderLoudness(liveSession.loudnessHistory || [], false);
     renderLiveInsight(liveSession);
-    loadRequests();
     loadWatch();
     renderLivePeaks(liveSession.peaks || []);
     renderLiveClips(liveSession.clips || []);
@@ -4148,106 +4145,6 @@ async function deleteCreator(id) {
 async function removeWatchChannel(id) {
   await fetch('/api/live/watch/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
   loadWatch();
-}
-
-async function loadRequests() {
-  try {
-    const res = await fetch('/api/live/requests');
-    const data = await safeReadJson(res);
-    if (data.success) renderRequests(data);
-  } catch { /* panel just keeps its last state */ }
-}
-
-function renderRequests({ requests, earned }) {
-  const chip = document.getElementById('req-earned');
-  if (chip) chip.textContent = `Earned ₹${earned || 0}`;
-  const box = document.getElementById('req-list');
-  if (!box) return;
-  if (!requests.length) {
-    box.innerHTML = '<p class="text-xs text-zinc-500">No requests yet. Paste the announcement in your stream chat — when a fan pays, add them here, mark paid, and make their clip.</p>';
-    return;
-  }
-  const chipFor = st => st === 'waiting'
-    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700">Waiting for payment</span>'
-    : st === 'paid'
-      ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/10 text-violet-300">Paid — ready to clip</span>'
-      : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">Clipped ✓</span>';
-  box.innerHTML = requests.map(r => `
-    <div class="flex flex-wrap items-center gap-3 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
-      <div class="min-w-0">
-        <span class="text-xs font-semibold text-zinc-100">${escReq(r.name)}</span>
-        <span class="text-xs font-mono font-semibold text-violet-300 ml-1">₹${r.amount || 0}</span>
-        ${r.message ? `<span class="block text-[11px] text-zinc-400 truncate max-w-md">“${escReq(r.message)}”</span>` : ''}
-      </div>
-      <div class="ml-auto flex items-center gap-2">
-        ${chipFor(r.status)}
-        ${r.status === 'waiting' ? `<button onclick="reqMarkPaid('${r.id}')" class="text-[11px] font-semibold bg-brand-card border border-brand-border hover:border-violet-600 hover:text-violet-300 rounded-lg px-2.5 py-1.5 transition">Mark paid</button>` : ''}
-        ${r.status === 'paid' ? `<button onclick="reqMakeClip('${r.id}', this)" class="text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-lg px-3 py-1.5 transition">Make the clip</button>` : ''}
-        <button onclick="reqDismiss('${r.id}')" class="text-slate-300 hover:text-red-500 transition" title="Remove request"><i data-lucide="x" class="w-4 h-4 pointer-events-none"></i></button>
-      </div>
-    </div>`).join('');
-  window.lucide?.createIcons();
-}
-
-async function addPaidRequest() {
-  const name = document.getElementById('req-name').value.trim();
-  if (!name) { showLiveError('Add the fan’s name first.'); return; }
-  try {
-    const res = await fetch('/api/live/requests', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        amount: Number(document.getElementById('req-amount').value) || 0,
-        message: document.getElementById('req-msg').value.trim(),
-        seconds: Number(document.getElementById('req-seconds').value),
-        sessionId: liveSession?.id || null
-      })
-    });
-    const data = await safeReadJson(res);
-    if (!res.ok || data.error) { showLiveError(data.error || 'Could not add the request.'); return; }
-    document.getElementById('req-name').value = '';
-    document.getElementById('req-amount').value = '';
-    document.getElementById('req-msg').value = '';
-    loadRequests();
-  } catch (err) { showLiveError('Network error: ' + err.message); }
-}
-
-async function reqMarkPaid(id) {
-  await fetch('/api/live/requests/paid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
-  loadRequests();
-}
-
-async function reqDismiss(id) {
-  await fetch('/api/live/requests/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
-  loadRequests();
-}
-
-async function reqMakeClip(id, btn) {
-  if (!liveSession) { showLiveError('Start live clipping first — the sponsored clip is cut from the live buffer.'); return; }
-  const old = btn.innerHTML;
-  btn.disabled = true; btn.innerHTML = 'Making clip…';
-  try {
-    const res = await fetch('/api/live/requests/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, walletId: getWalletId() }) });
-    const data = await safeReadJson(res);
-    if (res.status === 402 || data.code === 'INSUFFICIENT_CREDITS') { openCreditsModal(); showLiveError(data.error || 'Out of credits.'); return; }
-    if (!res.ok || data.error) { showLiveError(data.error || 'Could not make the sponsored clip.'); return; }
-    if (typeof data.credits === 'number') applyWalletToUi(data);
-    loadRequests();
-    pollLive();
-  } catch (err) { showLiveError('Network error: ' + err.message); }
-  finally { btn.disabled = false; btn.innerHTML = old; }
-}
-
-function copyReqAnnouncement() {
-  const link = document.getElementById('req-paylink').value.trim();
-  if (!link) { showLiveError('Paste your payment link first — that is where fans pay you.'); return; }
-  const text = `Want a clip with YOUR name burned into it? Pay here: ${link} — then drop your name in chat and I'll clip the moment for you.`;
-  navigator.clipboard.writeText(text).then(() => {
-    const err = document.getElementById('live-error');
-    err.classList.remove('hidden');
-    err.textContent = 'Announcement copied — paste it in your stream chat or pin it.';
-    setTimeout(hideLiveError, 3500);
-  });
 }
 
 async function makeStreamRecap(btn) {

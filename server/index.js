@@ -388,10 +388,41 @@ function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 });
 
-function driveOAuthClient() {
+// The free demo's video assets are stored in the repo as base64 text (the
+// deploy pipeline cannot carry binary files); materialize the real .mp4
+// files once at boot. Guarded so a failure here can never block startup.
+try {
+  const demoDir = path.join(PUBLIC_DIR, 'demo');
+  if (fs.existsSync(demoDir)) {
+    for (const name of fs.readdirSync(demoDir)) {
+      if (!name.endsWith('.mp4.b64')) continue;
+      const target = path.join(demoDir, name.slice(0, -4));
+      const encoded = fs.readFileSync(path.join(demoDir, name), 'utf8').trim();
+      const expectedBytes = Math.floor(encoded.length * 3 / 4);
+      if (!fs.existsSync(target) || Math.abs(fs.statSync(target).size - expectedBytes) > 2) {
+        fs.writeFileSync(target, Buffer.from(encoded, 'base64'));
+      }
+    }
+  }
+} catch (err) { console.warn('Demo asset materialization skipped:', err.message); }
+
+// Google OAuth redirect URIs must match the domain the user is actually on:
+// deriving from the request host (for known app hosts) keeps sign-in on
+// clipvoro.net instead of bouncing to the legacy domain pinned in env.
+const GOOGLE_OAUTH_HOSTS = new Set(['clipvoro.net', 'www.clipvoro.net', 'viracut.dpdns.org', 'viracut-fyyq.onrender.com']);
+function googleRedirectUriFor(req) {
+  const proto = (req && (req.headers['x-forwarded-proto'] || (process.env.RENDER ? 'https' : 'http'))) || 'https';
+  const host = req && req.headers.host;
+  if (host && (GOOGLE_OAUTH_HOSTS.has(host) || host.startsWith('localhost') || host.startsWith('127.0.0.1'))) {
+    return `${proto}://${host}/drive/callback`;
+  }
+  return process.env.GOOGLE_REDIRECT_URI || (host ? `${proto}://${host}/drive/callback` : 'http://localhost:3001/drive/callback');
+}
+
+function driveOAuthClient(req) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3001/drive/callback';
+  const redirectUri = req ? googleRedirectUriFor(req) : (process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3001/drive/callback');
   if (!clientId || !clientSecret) throw new Error('Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the server environment first.');
   return { clientId, clientSecret, redirectUri };
 }
@@ -2975,8 +3006,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/auth/google' && req.method === 'GET') {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     if (!clientId || !process.env.GOOGLE_CLIENT_SECRET) { sendJson(res, 400, { error: "Google sign-in is not configured on this server." }); return; }
-    const proto = req.headers['x-forwarded-proto'] || (process.env.RENDER ? 'https' : 'http');
-    const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${proto}://${req.headers.host}/drive/callback`;
+    const redirectUri = googleRedirectUriFor(req);
     const state = randomBytes(16).toString('hex');
     sweepExpiredStates(authOauthStates, v => v.exp);
     authOauthStates.set(state, { redirectUri, exp: Date.now() + 10 * 60 * 1000 });
@@ -3195,7 +3225,7 @@ function appendWatermarkToAss(assText, durationSec) {
   if ((url.pathname === '/api/drive/connect' || url.pathname === '/api/youtube/connect') && req.method === 'GET') {
     if (!requireOwnerAccess(req, res)) return;
     try {
-      const auth = driveOAuthClient();
+      const auth = driveOAuthClient(req);
       const state = randomBytes(24).toString('hex');
       sweepExpiredStates(oauthStates, v => v);
       oauthStates.set(state, Date.now() + 10 * 60 * 1000);
@@ -3253,7 +3283,7 @@ function appendWatermarkToAss(assText, durationSec) {
       oauthStates.delete(state);
       if (url.searchParams.get('error')) throw new Error(`Google declined the request: ${url.searchParams.get('error')}`);
       if (!expires || expires < Date.now() || !url.searchParams.get('code')) throw new Error('Google authorization expired. Connect Drive again.');
-      const auth = driveOAuthClient();
+      const auth = driveOAuthClient(req);
       const response = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ code: url.searchParams.get('code'), client_id: auth.clientId, client_secret: auth.clientSecret, redirect_uri: auth.redirectUri, grant_type: 'authorization_code' })
@@ -3616,31 +3646,12 @@ function appendWatermarkToAss(assText, durationSec) {
     catch (err) { sendJson(res, 500, { error: err.message }); }
     return;
   }
-  if (url.pathname === '/api/live/requests' && req.method === 'POST') {
-    readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, request: live.addRequest(payload) }); }
-      catch (err) { sendJson(res, 422, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
-    return;
-  }
-  if (url.pathname === '/api/live/requests/paid' && req.method === 'POST') {
-    readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, request: live.setRequestPaid(payload.id) }); }
-      catch (err) { sendJson(res, 404, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
-    return;
-  }
-  if (url.pathname === '/api/live/requests/clip' && req.method === 'POST') {
-    readJsonBody(req).then(async payload => {
-      return serveLiveExport(res, payload.walletId, 'Sponsored live clip', () => live.clipRequest(payload.id));
-    }).catch(err => sendJson(res, 400, { error: err.message }));
-    return;
-  }
-  if (url.pathname === '/api/live/requests/dismiss' && req.method === 'POST') {
-    readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, ...live.dismissRequest(payload.id) }); }
-      catch (err) { sendJson(res, 404, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+  // Paid Clip Requests was retired by owner decision (2026-11-30): the panel
+  // is removed from the public interface and no new requests can be created,
+  // marked paid, clipped or dismissed. Existing request records are preserved
+  // untouched in the live store and stay readable via GET /api/live/requests.
+  if (url.pathname.startsWith('/api/live/requests') && req.method === 'POST') {
+    sendJson(res, 410, { error: 'Paid Clip Requests has been retired.' });
     return;
   }
 
