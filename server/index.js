@@ -9,7 +9,7 @@ import { gzipSync } from 'zlib';
 import https from 'https';
 import { createLiveManager } from './live.js';
 import { createLiveTransport } from './live-transport.js';
-import { createLiveEntitlements } from './live-entitlements.js';
+import { createLiveEntitlements, liveTierFor } from './live-entitlements.js';
 import { createLiveBudget } from './live-budget.js';
 import { getChatCandidates } from './chatspikes.js';
 import { createBillingManager } from './billing.js';
@@ -2794,7 +2794,7 @@ const liveEntitlements = remoteLiveMode === 'control'
   ? createLiveEntitlements({ file: path.join(DATA_DIR, 'live-usage-accounts.json'), persister })
   : null;
 const remoteLive = createLiveTransport({
-  mode: remoteLiveMode, token: process.env.VIRACUT_LIVE_TOKEN, workerUrl: process.env.VIRACUT_LIVE_WORKER_URL,
+  mode: remoteLiveMode, token: process.env.VIRACUT_LIVE_WORKER_TOKEN || process.env.VIRACUT_LIVE_TOKEN, workerUrl: process.env.VIRACUT_LIVE_WORKER_URL,
   allowedSources: process.env.VIRACUT_LIVE_ALLOWED_SOURCES,
   sourcePolicy: process.env.VIRACUT_LIVE_SOURCE_POLICY === 'platforms' ? 'platforms' : 'allowlist',
   live, auth, billing, exportsDir: EXPORTS_DIR, sendJson, entitlements: liveEntitlements,
@@ -2829,11 +2829,25 @@ const server = http.createServer((req, res) => {
   }
   if (!workerMode && url.pathname === '/api/live/capabilities' && req.method === 'GET') {
     res.setHeader('Cache-Control', 'private, no-store');
+    let controlCanStart = false;
+    if (remoteLiveMode === 'control') {
+      const user = auth.getSessionUser(req);
+      let tier = null;
+      if (user) {
+        let wallet = null;
+        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
+      }
+      controlCanStart = Boolean(
+        user && tier
+        && process.env.VIRACUT_LIVE_WORKER_URL?.trim()
+        && (process.env.VIRACUT_LIVE_WORKER_TOKEN?.trim() || process.env.VIRACUT_LIVE_TOKEN?.trim())
+        && (process.env.VIRACUT_LIVE_SOURCE_POLICY === 'platforms' || process.env.VIRACUT_LIVE_ALLOWED_SOURCES?.trim()),
+      );
+    }
     return sendJson(res, 200, {
       mode: remoteLiveMode || 'local',
-      canStart: remoteLiveMode === 'control'
-        ? Boolean(auth.getSessionUser(req) && process.env.VIRACUT_LIVE_ALLOWED_SOURCES?.trim())
-        : !remoteLiveMode,
+      canStart: remoteLiveMode === 'control' ? controlCanStart : !remoteLiveMode,
     });
   }
   if (remoteLive && (workerMode || url.pathname.startsWith('/api/live/'))) {
