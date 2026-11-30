@@ -31,7 +31,7 @@ import { randomBytes } from 'crypto';
 // link for that file.
 
 const PATH_RE = /^\/(downloads|exports)\/([^/\\]+)$/;
-export const OWNER_ONLY_KINDS = new Set(['export', 'podcast-preview', 'live-clip', 'recap', 'upload']);
+export const OWNER_ONLY_KINDS = new Set(['export', 'podcast-preview', 'clip-preview', 'live-clip', 'recap', 'upload']);
 
 export function createMediaOwnership({ dataDir, persister = null, downloadsDir, exportsDir }) {
   const storeFile = path.join(dataDir, 'media-owners.json');

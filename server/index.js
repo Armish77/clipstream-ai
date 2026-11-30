@@ -20,6 +20,7 @@ import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, fr
 import { createTwitchAutoClipper } from './twitch-auto.js';
 import { createPersister } from './persist.js';
 import { createMediaOwnership } from './media-ownership.js';
+import { createBandwidthMeter, setDefaultBandwidthMeter, recordEgress } from './bandwidth.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
@@ -93,6 +94,17 @@ const auth = createAuthManager(DATA_DIR, persister);
 // /downloads or /exports is recorded with its owner, and the media gate,
 // signed-URL minting and Drive sharing all authorize against it.
 const mediaOwnership = createMediaOwnership({ dataDir: DATA_DIR, persister, downloadsDir: DOWNLOADS_DIR, exportsDir: EXPORTS_DIR });
+// Bandwidth accounting + protection (infra mission P0c): Render's 5 GB
+// monthly outbound allowance is the budget this meter watches. It counts
+// every response byte plus service-initiated egress (worker uploads, ASR,
+// Drive) and drives the 50/70/85/95% protection ladder — see
+// server/bandwidth.js for the full design and env config.
+const bandwidth = createBandwidthMeter({ dataDir: DATA_DIR, persister });
+setDefaultBandwidthMeter(bandwidth);
+// At the ladder's expensive-operations level, streaming a source file
+// larger than this counts as an expensive operation (clip preview
+// renditions are far below it and keep flowing until the media level).
+const BANDWIDTH_LARGE_SOURCE_BYTES = Math.max(0, Number(process.env.BANDWIDTH_LARGE_FILE_BYTES || 10 * 1024 * 1024) || 0);
 const USE_ACQUISITION_SERVICE = process.env.USE_ACQUISITION_SERVICE !== '0';
 // Shared SSRF/DNS-rebinding gate for every URL a client can hand the server
 // (the acquisition service builds its own instance; this one guards the
@@ -517,6 +529,9 @@ async function driveUpload(filePath, mimeType = 'video/mp4') {
     uploaded = end;
     if (response.status !== 308) result = await response.json();
   }
+  // The whole file just left this process for Google Drive: on Render
+  // that is outbound bandwidth, so it belongs in the meter (exact size).
+  recordEgress({ cls: 'drive-upload', bytes: size });
   return { id: result?.id, name: result?.name || path.basename(filePath), url: result?.webViewLink || `https://drive.google.com/file/d/${result?.id}/view` };
 }
 
@@ -2068,6 +2083,24 @@ ${chunks[i]}`;
 }
 
 // ─── Fetch Real Video & Captions via yt-dlp ───────────────────────────────────
+// Bandwidth accounting (P0c): when the Groq backend is used, the ASR
+// worker uploads the extracted audio (48 kbps mono MP3 ≈ 6,000 B/s of
+// source) to api.groq.com — service-initiated egress on Render. The
+// worker's fallback chain can re-upload per attempt (up to ~4x), so this
+// single-upload figure is a documented lower-bound estimate.
+async function noteAsrEgress(file) {
+  if (!process.env.GROQ_API_KEY || process.env.CLIPSTREAM_ASR_BACKEND === 'local') return;
+  try {
+    const durationSec = await new Promise((resolve) => {
+      execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file],
+        { timeout: 15000, windowsHide: true }, (err, stdout) => resolve(err ? NaN : Number.parseFloat(stdout)));
+    });
+    if (Number.isFinite(durationSec) && durationSec > 0) {
+      recordEgress({ cls: 'asr-upload', bytes: Math.round(durationSec * 6000), estimated: true });
+    }
+  } catch { /* estimate is best-effort */ }
+}
+
 const pendingTranscripts = new Map();
 async function transcribeCachedSource(file, language) {
   const stat = await fs.promises.stat(file);
@@ -2078,6 +2111,7 @@ async function transcribeCachedSource(file, language) {
   const key = file + '|' + identity;
   if (pendingTranscripts.has(key)) return pendingTranscripts.get(key);
   const job = runPythonJson(path.join(__dirname, 'asr_worker.py'), [file, language], 3600000).then(async result => {
+    await noteAsrEgress(file);
     if (result.segments?.length) {
       const tmp = sidecar + '.' + randomBytes(8).toString('hex') + '.tmp';
       try {
@@ -2398,7 +2432,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     ownerId: options.userId && options.userId !== 'anon' ? options.userId : null,
     kind: 'source',
   });
-  return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null, sourceHeight, sourceSizeBytes };
+  return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null, sourceHeight, sourceSizeBytes, ownerId: options.userId && options.userId !== 'anon' ? options.userId : null };
 }
 
 async function makeKaraokeCues(cues, clipStart, clipEnd, captionLang) {
@@ -2649,6 +2683,32 @@ async function applyMusicBed(exportPath, style) {
 }
 
 // ─── Generate Smart Vertical Clips ───────────────────────────────────────────
+// ─── Bounded clip preview renditions (infra mission P0c) ────────────────────
+// Clip cards used to stream the FULL source file (typical ~51 MB, cap
+// 500 MB) just to show a ~30 s window — the largest single Render-egress
+// leak in the root-cause report. Each VOD clip now gets a small rendition
+// of only its own window (<=480 px wide, CRF 30, faststart) stored in
+// /exports and registered owner-only; the card plays that instead (see
+// renderClips in public/index.html). Exports still use the full source.
+// Podcast clips are skipped: their previews are rendered on request.
+// Disable with CLIP_PREVIEW_RENDITIONS=off.
+async function renderClipPreview(videoInfo, clip) {
+  if (process.env.CLIP_PREVIEW_RENDITIONS === 'off') return;
+  const name = `preview-${videoInfo.id}-${clip.clipNumber}.mp4`;
+  const outPath = path.join(EXPORTS_DIR, name);
+  const rel = `/exports/${name}`;
+  if (!fs.existsSync(outPath) || !fs.statSync(outPath).size) {
+    await new Promise((resolve, reject) => execFile('ffmpeg', [
+      '-y', '-ss', String(clip.startTime), '-i', videoInfo.localPath, '-t', String(Math.max(1, clip.duration)),
+      '-vf', "scale='min(480,iw)':-2:force_divisible_by=2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30',
+      '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', outPath,
+    ], { timeout: 240000, windowsHide: true }, (e) => (e ? reject(new Error('preview ffmpeg failed')) : resolve())));
+  }
+  if (!fs.statSync(outPath).size) throw new Error('preview rendition is empty');
+  mediaOwnership.register(rel, { ownerId: videoInfo.ownerId || null, kind: 'clip-preview' });
+  clip.previewUrl = rel;
+}
+
 async function generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle = 'auto') {
   const duration = videoInfo.duration || 300;
   const moments = await analyzeWithAI(duration, videoInfo.rawCues || [], videoInfo.localPath);
@@ -2745,6 +2805,12 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
   // the 512 MB hosted memory cap (see the heavy-pipeline gate above).
   await mapLimit(enrichJobs, (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 1 : 4, async (job) => {
     const { clip, sTime, clipDur, cuesInSegment } = job;
+    // Bounded preview rendition (P0c): failure is non-fatal — the card
+    // falls back to streaming the source, exactly as before.
+    if (framingStyle !== 'podcast') {
+      try { await renderClipPreview(videoInfo, clip); }
+      catch (previewError) { console.warn('Clip preview rendition failed; card falls back to the source:', previewError.message); }
+    }
     if (framingStyle === 'podcast') {
       clip.framingStyle = 'podcast';
       clip.previewMode = 'podcast 50/50';
@@ -2937,6 +3003,16 @@ const remoteLive = createLiveTransport({
 });
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  // Bandwidth accounting: count every byte this response carries (plus a
+  // per-response overhead estimate). Attribution defaults to the route
+  // class; the media handler refines req.bwClass for media responses.
+  bandwidth.instrument(req, res, (r) => auth.getSessionUser(r)?.id || null);
+  // Bandwidth protection: starting a live session is an expensive
+  // operation. This single check covers every live mode (local, control,
+  // worker) because all of them enter through POST /api/live/start.
+  if (url.pathname === '/api/live/start' && req.method === 'POST' && !bandwidth.guard('expensive').allowed) {
+    return sendJson(res, 503, { error: 'Live clipping is temporarily paused to protect the service. The site, your account and your saved projects are unaffected — please try again after the monthly bandwidth allowance renews.', code: 'BANDWIDTH_PAUSED' });
+  }
   // Per-IP API rate limiting (server/rate-limit.js). Skipped on the
   // bounded-live worker (its only client is the app server itself, and it
   // is already bearer-token + single-flight protected) and for non-API
@@ -3254,6 +3330,15 @@ const server = http.createServer((req, res) => {
         live: { mode: process.env.VIRACUT_LIVE_MODE || 'local' },
       }
     });
+    return;
+  }
+  // Bandwidth status (infra mission P0c): month-to-date egress against the
+  // configured allowance, per-class breakdown and the protection-ladder
+  // state. Founder-only, and never gated by the ladder itself.
+  if (url.pathname === '/api/admin/bandwidth' && req.method === 'GET') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    sendJson(res, 200, { ok: true, bandwidth: bandwidth.status() });
     return;
   }
   // The legacy /api/admin/grant-credits route was removed in the V2 quality
@@ -4238,6 +4323,7 @@ function appendWatermarkToAss(assText, durationSec) {
         if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
         await acquireHeavySlot(); uploadSlotHeld = true;
         const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
+        await noteAsrEgress(savedPath);
         const rawCues = asr.segments || [];
         if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
         // Uploaded files are the user's private content: register the
@@ -4252,6 +4338,7 @@ function appendWatermarkToAss(assText, durationSec) {
           id: uploadId,
           title: rawName.replace(/\.[^.]+$/, '') || 'Uploaded video',
           duration,
+          ownerId: uploadUser?.id || null,
           videoUrl: `/downloads/${uploadId}.mp4`,
           rawCues,
           localPath: savedPath,
@@ -4385,6 +4472,12 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
         const addWatermark = !isPaidUser && !adUnlocked;
+        // Bandwidth protection (P0c): a remote-render submission uploads
+        // the full source to the worker — an expensive operation that
+        // pauses at the ladder's 85% level, before any credit is held.
+        if (!previewOnly && remoteRenderEnabled() && !bandwidth.guard('expensive').allowed) {
+          return sendJson(res, 503, { error: 'HD exports are temporarily paused to protect the service. Your credits are untouched — please try again after the monthly bandwidth allowance renews.', code: 'BANDWIDTH_PAUSED' });
+        }
         if (hdExportActive) {
           return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
         }
@@ -4691,6 +4784,33 @@ function appendWatermarkToAss(assText, durationSec) {
       }
       return;
     }
+    // Bandwidth attribution + protection ladder (infra mission P0c).
+    // Signed-link delivery is its own class; clip/podcast preview
+    // renditions are 'preview'; finished exports are 'download'; files
+    // under /downloads are 'source' (full-length originals).
+    const isPreviewFile = /^\/exports\/(preview-|podcast-preview)/.test(safePath);
+    req.bwClass = signedOk ? 'signed' : isPreviewFile ? 'preview' : safePath.startsWith('/exports/') ? 'download' : 'source';
+    if (!bandwidth.guard('media').allowed) {
+      res.writeHead(503, { 'Content-Type': 'text/plain' });
+      res.end('Media delivery is temporarily paused to protect the service. The site itself is unaffected — please try again after the monthly allowance renews.');
+      return;
+    }
+    if (req.bwClass === 'source' && !bandwidth.guard('expensive').allowed) {
+      let sourceSize = 0;
+      try { sourceSize = fs.statSync(path.join(PUBLIC_DIR, safePath)).size; } catch {}
+      if (sourceSize > BANDWIDTH_LARGE_SOURCE_BYTES) {
+        res.writeHead(503, { 'Content-Type': 'text/plain' });
+        res.end('Full-source streaming is temporarily paused to protect the service. Clip previews and downloads are unaffected.');
+        return;
+      }
+    }
+  }
+  // The public demo video is media too: at the media-pause level its file
+  // pauses (the page around it keeps loading normally).
+  if (safePath.startsWith('/demo/') && /\.(mp4|webm)$/i.test(safePath) && !bandwidth.guard('media').allowed) {
+    res.writeHead(503, { 'Content-Type': 'text/plain' });
+    res.end('Media delivery is temporarily paused to protect the service. The site itself is unaffected — please try again after the monthly allowance renews.');
+    return;
   }
   if (safePath === '/' || safePath === '\\') safePath = '/index.html';
   const captionFont = /^\/caption-fonts\/(Poppins-ExtraBold|Anton-Regular)\.ttf$/.exec(url.pathname);
@@ -4819,6 +4939,7 @@ await persister.init([
   'google-drive-token.json',
   'twitch-tokens.json',
   'media-owners.json',
+  'bandwidth-usage.json',
   'auth-secret.key',
   'billing-secret.key',
   'acquisition-quota.json',
@@ -4853,6 +4974,7 @@ export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAG
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     live.shutdown();
+    try { bandwidth.flush(); } catch {}
     persister.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
