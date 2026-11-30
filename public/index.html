@@ -4904,19 +4904,49 @@ function renderAuthSidebar() {
   if (bal && currentUser.isAdmin) bal.textContent = 'Unlimited (CEO)';
 }
 async function refreshAuth() {
+  // Post-OAuth landing (?auth=google / ?auth_error=...): clean the marker
+  // params so a manual refresh does not replay them, and surface a Google
+  // error in the auth modal if one came back.
   try {
-    const r = await fetch('/api/auth/me');
-    const d = await safeReadJson(r);
+    const params = new URLSearchParams(location.search);
+    const authError = params.get('auth_error');
+    if (params.has('auth') || params.has('auth_error')) {
+      params.delete('auth'); params.delete('auth_error');
+      const qs = params.toString();
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+    }
+    if (authError) {
+      openAuthModal();
+      const errEl = document.getElementById('auth-error');
+      if (errEl) { errEl.textContent = authError; errEl.classList.remove('hidden'); }
+    }
+  } catch {}
+  // The /api/auth/me answer drives the header UI, so a transient failure
+  // (cold start, restart, proxy 5xx) must never be read as "signed out":
+  // retry with backoff and only trust a well-formed response. A failure
+  // leaves the UI exactly as rendered — crucially, it never hides the
+  // Google sign-in button; only an explicit googleEnabled === false does.
+  const delays = [0, 700, 1600, 3000];
+  for (let attempt = 0; attempt < delays.length; attempt++) {
+    if (delays[attempt]) await new Promise(r => setTimeout(r, delays[attempt]));
+    let d = null;
+    try {
+      const r = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      const body = await safeReadJson(r);
+      if (r.ok && body && !body._nonJson && ('user' in body) && ('googleEnabled' in body)) d = body;
+    } catch { /* network error — fall through to the next attempt */ }
+    if (!d) continue;
     currentUser = d.user || null;
     const gBtn = document.getElementById('auth-google-btn');
-    if (gBtn) gBtn.classList.toggle('hidden', !d.googleEnabled);
+    if (gBtn) gBtn.classList.toggle('hidden', d.googleEnabled === false);
     renderAuthSidebar();
     if (d.wallet) applyWalletUpdate(d.wallet);
     if (currentUser?.isAdmin) {
       const bal = document.getElementById('credits-balance-label');
       if (bal) bal.textContent = 'Unlimited (CEO)';
     }
-  } catch {}
+    return;
+  }
 }
 async function submitAuthForm(e) {
   e.preventDefault();
