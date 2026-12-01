@@ -191,7 +191,8 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
             }
             if (state.clip?.status !== 'ready' || (remoteId && state.status !== 'done')) throw Error('Live render unsuccessful.');
             rewrite(state.clip);
-            return { clip: state.clip, ...reservation.commit() };
+            const settled = reservation.commit();
+            return { clip: state.clip, credits: settled.credits };
           } finally { reservation.release(); }
         });
         hold = null;

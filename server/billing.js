@@ -85,6 +85,43 @@ export function createBillingManager(dataDir, persister = null) {
     return { walletId: sanitizeWalletId(data.w), credits: Math.floor(Number(data.c)), nonce: String(data.n || '') };
   }
 
+  // ── Wallet summary / recovery-code handling (Defect 14) ────────────────
+  // The recovery code is a signed BEARER credential: whoever holds it can
+  // restore (and therefore control) the wallet. It must never ride along
+  // with routine wallet summaries. Summaries carry only a masked form plus
+  // a hasRecoveryCode flag; the raw code is issued solely through the
+  // dedicated reveal path (revealRecoveryCode), which the HTTP layer gates
+  // with exactly the same authorization as wallet access itself.
+  function maskRecoveryCode(code) {
+    const raw = String(code || '');
+    if (!raw) return null;
+    return `VC1 •••••••• ${raw.slice(-4)}`;
+  }
+
+  function getWalletSummary(rawId) {
+    const { recoveryCode, ...rest } = getOrCreateWallet(rawId);
+    return {
+      ...rest,
+      hasRecoveryCode: Boolean(recoveryCode),
+      recoveryCodeMasked: maskRecoveryCode(recoveryCode),
+    };
+  }
+
+  // Explicit-action only: returns the CURRENT raw recovery code for a
+  // wallet. Callers (HTTP layer) must apply the wallet-access guard first.
+  function revealRecoveryCode(rawId) {
+    const w = getOrCreateWallet(rawId);
+    return { walletId: w.walletId, recoveryCode: w.recoveryCode };
+  }
+
+  // Server-minted guest wallet ids: 96 bits of CSPRNG entropy, no
+  // timestamp, no client-side Math.random. Legacy client-minted ids
+  // (vc_<base36><timestamp>) keep working — sanitizeWalletId accepts them
+  // and existing wallets are keyed by whatever id they already hold.
+  function mintGuestWalletId() {
+    return `vc_${randomBytes(12).toString('hex')}`;
+  }
+
   function isPaidWallet(rawId) {
     const walletId = sanitizeWalletId(rawId);
     const w = loadStore().wallets[walletId];
@@ -234,7 +271,10 @@ export function createBillingManager(dataDir, persister = null) {
 
   async function createOrder(packId, rawWalletId) {
     if (!isGatewayConfigured()) {
-      throw new Error('Razorpay keys (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET) are not configured on the server yet.');
+      // Generic buyer-facing copy ONLY (Defect 13): env-var names and
+      // hosting setup detail belong in the founder-gated config channel,
+      // never in an error any buyer can trigger.
+      throw new Error('Payments are not available right now — please check back soon.');
     }
     const pack = CREDIT_PACKS.find(p => p.id === packId);
     if (!pack) throw new Error('Invalid credit pack selected.');
@@ -457,7 +497,7 @@ export function createBillingManager(dataDir, persister = null) {
   }
 
   async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
-    if (!isGatewayConfigured()) throw new Error('Razorpay keys are not configured.');
+    if (!isGatewayConfigured()) throw new Error('Payments are not available right now — please check back soon.');
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       throw new Error('Missing Razorpay payment confirmation fields.');
     }
@@ -608,6 +648,49 @@ export function createBillingManager(dataDir, persister = null) {
     return { ...entry, credits: balanceAfter, duplicate: false };
   }
 
+  // ── Founder console aggregates (genuine, store-derived) ────────────────
+  // Revenue comes from usedPayments — the permanent exactly-once payment
+  // ledger — valued at the pack price recorded for each payment's packId,
+  // so the figure is exact, not sampled. Credit consumption and the recent
+  // transaction list come from per-wallet history, which is capped at 20
+  // entries per wallet; they are labelled "recorded" for that reason.
+  function adminPaymentSummary() {
+    const store = loadStore();
+    let revenueInr = 0;
+    let creditsSold = 0;
+    const payments = Object.values(store.usedPayments || {});
+    for (const p of payments) {
+      const pack = CREDIT_PACKS.find(pk => pk.id === p.packId);
+      if (pack) { revenueInr += pack.priceInr; creditsSold += pack.credits; }
+    }
+    let creditsOutstanding = 0;
+    let creditsConsumedRecorded = 0;
+    for (const w of Object.values(store.wallets || {})) {
+      creditsOutstanding += Number(w.credits || 0);
+      for (const h of (w.history || [])) {
+        if (h.type === 'spend') creditsConsumedRecorded += Math.abs(Number(h.credits || 0));
+      }
+    }
+    return {
+      paymentsCount: payments.length,
+      revenueInr,
+      creditsSold,
+      walletsCount: Object.keys(store.wallets || {}).length,
+      creditsOutstanding,
+      creditsConsumedRecorded,
+    };
+  }
+
+  function recentTransactions({ limit = 25 } = {}) {
+    const store = loadStore();
+    const out = [];
+    for (const [walletId, w] of Object.entries(store.wallets || {})) {
+      for (const h of (w.history || [])) out.push({ walletId, ...h });
+    }
+    out.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    return out.slice(0, Math.min(100, Math.max(1, Math.floor(Number(limit) || 25))));
+  }
+
   function listAdminCreditLedger({ limit = 50, offset = 0 } = {}) {
     const store = loadStore();
     const all = [...(store.adminLedger || [])].reverse();
@@ -704,6 +787,12 @@ export function createBillingManager(dataDir, persister = null) {
     isAccountWalletId,
     walletIdFromRecoveryCode,
     getOrCreateWallet,
+    getWalletSummary,
+    revealRecoveryCode,
+    mintGuestWalletId,
+    maskRecoveryCode,
+    adminPaymentSummary,
+    recentTransactions,
     isPaidWallet,
     restoreWallet,
     createOrder,

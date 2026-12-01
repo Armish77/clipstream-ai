@@ -3408,19 +3408,46 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // ── Wallet summary: the SINGLE source of truth every UI surface reads ──
+  // Defect 12: founder "unlimited" used to be synthesized only by the auth
+  // endpoints ({credits:999999}) while /api/billing/wallet returned the
+  // founder's real stored wallet (seeded 3), so the sidebar and the Top-Up
+  // dialog disagreed. Now ONE builder serves auth + billing: it returns
+  // the real stored balance (kept intact for accounting — founder spend
+  // paths never debit it: export holds are no-ops for admins at the
+  // /api/export-high-res and VOD paths, and liveTierFor grants the founder
+  // tier an infinite allowance) PLUS unlimited:true when the session is
+  // the founder's own. Defect 14: the summary never carries the raw
+  // recovery code — only the masked form + hasRecoveryCode (see billing).
+  function walletSummaryFor(walletId, sessionUser) {
+    if (!walletId) return null;
+    const summary = billing.getWalletSummary(walletId);
+    if (sessionUser?.isAdmin && sessionUser.walletId === walletId) {
+      return { ...summary, unlimited: true };
+    }
+    return summary;
+  }
+  // Strip a raw recovery code from any action response before it leaves
+  // the server; the code is available only via the gated reveal route.
+  function withoutRecoveryCode(obj) {
+    if (!obj || typeof obj !== 'object' || !('recoveryCode' in obj)) return obj;
+    const { recoveryCode, ...rest } = obj;
+    return { ...rest, hasRecoveryCode: Boolean(recoveryCode), recoveryCodeMasked: billing.maskRecoveryCode(recoveryCode) };
+  }
+
   // ── Auth & Founder/Admin Console ──────────────────────────────────────────
   if (url.pathname === '/api/auth/me' && req.method === 'GET') {
     const user = auth.getSessionUser(req);
     const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
-    const wallet = user ? (user.isAdmin ? { walletId: user.walletId, credits: 999999, unlimited: true } : billing.getOrCreateWallet(user.walletId)) : null;
-    sendJson(res, 200, { user, googleEnabled, wallet });
+    const wallet = user ? walletSummaryFor(user.walletId, user) : null;
+    sendJson(res, 200, { user, googleEnabled, oauthEnabled: googleEnabled, wallet });
     return;
   }
   if (url.pathname === '/api/auth/register' && req.method === 'POST') {
     readJsonBody(req).then(payload => {
       const user = auth.registerUser(payload.email, payload.password, payload.name);
       auth.setSessionHeader(res, user, req);
-      const wallet = user.isAdmin ? { walletId: user.walletId, credits: 999999, unlimited: true } : billing.getOrCreateWallet(user.walletId);
+      const wallet = walletSummaryFor(user.walletId, user);
       sendJson(res, 200, { ok: true, user, wallet });
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -3429,7 +3456,7 @@ const server = http.createServer((req, res) => {
     readJsonBody(req).then(payload => {
       const user = auth.loginUser(payload.email, payload.password);
       auth.setSessionHeader(res, user, req);
-      const wallet = user.isAdmin ? { walletId: user.walletId, credits: 999999, unlimited: true } : billing.getOrCreateWallet(user.walletId);
+      const wallet = walletSummaryFor(user.walletId, user);
       sendJson(res, 200, { ok: true, user, wallet });
     }).catch(err => sendJson(res, 401, { error: err.message }));
     return;
@@ -3497,10 +3524,18 @@ const server = http.createServer((req, res) => {
       stats: {
         totalUsers: users.length,
         activeJobs: processJobs.size,
+        // Job outcomes are counted from the live job registry (the same
+        // records the status poller serves; roughly the last hour).
+        jobsDone: [...processJobs.values()].filter(j => j.status === 'done').length,
+        jobsFailed: [...processJobs.values()].filter(j => j.status === 'error').length,
         billingEnabled: billing.isGatewayConfigured(),
         cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
         proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
+        // Exact payment ledger aggregates + recorded credit consumption.
+        ...billing.adminPaymentSummary(),
       },
+      // Recent wallet transactions across all wallets (recorded history).
+      transactions: billing.recentTransactions({ limit: 25 }),
       // One shared view of the three resource budgets (acquisition bytes,
       // render-worker quota ledger, live mode) for the owner console.
       resources: {
@@ -3682,7 +3717,7 @@ function appendWatermarkToAss(assText, durationSec) {
       const updated = billing.grantAdCredit(effectiveWalletId);
       if (usedAdTokens.size > 5000) { let trim = 1000; for (const t of usedAdTokens) { usedAdTokens.delete(t); if (--trim <= 0) break; } }
       usedAdTokens.add(adToken);
-      sendJson(res, 200, { ok: true, ...updated });
+      sendJson(res, 200, { ok: true, ...withoutRecoveryCode(updated) });
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
@@ -3699,36 +3734,93 @@ function appendWatermarkToAss(assText, durationSec) {
         throw new Error('Sign in to use an account wallet in a referral claim.');
       }
       const result = billing.claimReferral(walletId, payload?.referrerId);
-      sendJson(res, 200, result);
+      sendJson(res, 200, withoutRecoveryCode(result));
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
 
   // ── Razorpay Credit Packs Billing ─────────────────────────────────────────
   if (url.pathname === '/api/billing/config' && req.method === 'GET') {
-    sendJson(res, 200, {
-      enabled: billing.isGatewayConfigured(),
+    // Defect 13: buyers get ONLY what a buyer needs — a paymentsEnabled
+    // boolean, the packs, and (when disabled) an honest generic message.
+    // No env-var names, no hosting instructions, no key id. Setup detail
+    // (which keys are missing, where to configure them) is returned ONLY
+    // to a founder session, in the `setup` block. The checkout key id is
+    // delivered inside the create-order response, never broadcast here.
+    const me = auth.getSessionUser(req);
+    const enabled = billing.isGatewayConfigured();
+    const body = {
+      enabled,
+      paymentsEnabled: enabled,
       enforced: billing.isEnforced(),
-      keyId: process.env.RAZORPAY_KEY_ID || null,
+      oauthEnabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
       packs: billing.packs,
-    });
+      paymentsMessage: enabled ? null : 'Payments are not available right now — please check back soon.',
+    };
+    if (me?.isAdmin) {
+      body.viewerIsFounder = true;
+      if (!enabled) {
+        const missing = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'].filter(k => !process.env[k]);
+        body.setup = {
+          missing,
+          note: `Founder only: add ${missing.join(' and ')} in the server environment (Render → Environment) to enable Razorpay checkout.`,
+        };
+      }
+    }
+    sendJson(res, 200, body);
     return;
   }
   if (url.pathname === '/api/billing/wallet' && req.method === 'GET') {
     try {
       const walletId = url.searchParams.get('id');
       // Account wallet ids are derivable from the owner's email, so the
-      // wallet summary (balance, history, recovery code) for one may only
-      // be read by that account's own session. Guest wallets (unguessable
-      // ids) keep the id-as-credential behaviour.
+      // wallet summary (balance, history) for one may only be read by
+      // that account's own session. Guest wallets (unguessable ids) keep
+      // the id-as-credential behaviour. The summary NEVER contains the
+      // raw recovery code (Defect 14) — see the reveal route below.
+      const sessUser = auth.getSessionUser(req);
       if (billing.isAccountWalletId(walletId)) {
-        const sessUser = auth.getSessionUser(req);
         if (!sessUser || sessUser.walletId !== walletId) {
           sendJson(res, 403, { error: 'Sign in to view this wallet.' });
           return;
         }
       }
-      sendJson(res, 200, { success: true, ...billing.getOrCreateWallet(walletId) });
+      sendJson(res, 200, { success: true, ...walletSummaryFor(walletId, sessUser) });
+    } catch (err) {
+      sendJson(res, 400, { error: err.message });
+    }
+    return;
+  }
+  if (url.pathname === '/api/billing/reveal-recovery' && req.method === 'POST') {
+    readJsonBody(req).then(payload => {
+      try {
+        // The raw recovery code leaves the server ONLY here, on explicit
+        // user action, under exactly the same authorization as wallet
+        // access: account wallets require the owner's own session; guest
+        // wallets keep the existing id-as-credential bearer model.
+        const walletId = String(payload?.walletId || '');
+        const sessUser = auth.getSessionUser(req);
+        if (billing.isAccountWalletId(walletId)) {
+          if (!sessUser || sessUser.walletId !== walletId) {
+            sendJson(res, 403, { error: 'Sign in to reveal this wallet\'s recovery key.' });
+            return;
+          }
+        } else if (!walletId) {
+          sendJson(res, 400, { error: 'A wallet id is required.' });
+          return;
+        }
+        sendJson(res, 200, { success: true, ...billing.revealRecoveryCode(walletId) });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/billing/guest-wallet' && req.method === 'POST') {
+    // Server-minted guest wallet ids (Defect 14e): 96-bit CSPRNG ids
+    // replace client-side Math.random+timestamp minting. Legacy
+    // client-minted ids keep working unchanged.
+    try {
+      const walletId = billing.mintGuestWalletId();
+      sendJson(res, 200, { success: true, ...walletSummaryFor(walletId, null) });
     } catch (err) {
       sendJson(res, 400, { error: err.message });
     }
@@ -3751,7 +3843,7 @@ function appendWatermarkToAss(assText, durationSec) {
             return;
           }
         }
-        sendJson(res, 200, { success: true, ...billing.restoreWallet(payload.recoveryCode) });
+        sendJson(res, 200, { success: true, ...withoutRecoveryCode(billing.restoreWallet(payload.recoveryCode)) });
       }
       catch (err) { sendJson(res, 400, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
@@ -3760,7 +3852,13 @@ function appendWatermarkToAss(assText, durationSec) {
   if (url.pathname === '/api/billing/create-order' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
       try { sendJson(res, 200, { success: true, ...(await billing.createOrder(payload.packId, payload.walletId)) }); }
-      catch (err) { sendJson(res, 400, { error: err.message }); }
+      catch (err) {
+        // Defect 13: never echo internal setup detail to a buyer; the
+        // founder sees setup detail via the gated config channel instead.
+        const me = auth.getSessionUser(req);
+        const safe = me?.isAdmin ? err.message : (/razorpay|env|render/i.test(err.message) && !/not available/i.test(err.message) ? 'Payments are not available right now — please check back soon.' : err.message);
+        sendJson(res, 400, { error: safe });
+      }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }
@@ -3789,7 +3887,7 @@ function appendWatermarkToAss(assText, durationSec) {
   }
   if (url.pathname === '/api/billing/verify' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      try { sendJson(res, 200, { success: true, ...(await billing.verifyAndCredit(payload)) }); }
+      try { sendJson(res, 200, { success: true, ...withoutRecoveryCode(await billing.verifyAndCredit(payload)) }); }
       catch (err) { sendJson(res, 400, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -4337,8 +4435,10 @@ function appendWatermarkToAss(assText, durationSec) {
           !fs.statSync(path.join(EXPORTS_DIR, clip.filename)).size) {
         throw new Error(clip?.error || 'Export did not produce a clip.');
       }
-      const { credits, recoveryCode } = hold.commit();
-      sendJson(res, 200, { success: true, ...result, credits, recoveryCode });
+      const { credits } = hold.commit();
+      // No recoveryCode here (Defect 14): balance updates carry the
+      // balance only; the code is available via the gated reveal route.
+      sendJson(res, 200, { success: true, ...result, credits });
     } catch (err) { sendJson(res, 422, { error: err.message }); }
     finally { hold.release(); }
   }
@@ -5156,7 +5256,7 @@ function appendWatermarkToAss(assText, durationSec) {
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); }
           catch (error) { driveError = error.message; console.warn('Drive clip sync:', driveError); }
-          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode };
+          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits };
         }
       } catch (cause) {
         if (job) console.error(previewOnly ? 'Podcast preview failed:' : 'HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
