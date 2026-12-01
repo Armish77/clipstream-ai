@@ -18,6 +18,7 @@ import { createAuthManager } from './auth.js';
 import { createRateLimiter } from './rate-limit.js';
 import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, freshRecord } from './twitch.js';
 import { createTwitchAutoClipper } from './twitch-auto.js';
+import { eventsubConfig, createEventSubHandler, createCreatorStateStore } from './eventsub.js';
 import { createPersister } from './persist.js';
 import { createMediaOwnership } from './media-ownership.js';
 import { createBandwidthMeter, setDefaultBandwidthMeter, recordEgress } from './bandwidth.js';
@@ -238,6 +239,12 @@ const oauthStates = new Map();
 const twitchOauthStates = new Map();
 const twitchClipCooldowns = new Map();
 const twitchStore = createTwitchStore({ file: path.join(DATA_DIR, 'twitch-tokens.json'), persister });
+// EventSub (MM-705): handler is fully inert while TWITCH_EVENTSUB_SECRET is
+// unset — eventsubConfig().enabled is false and the handler answers 404 to
+// every delivery, so this mount changes no behaviour until the owner sets
+// the secret in the server environment.
+const eventsubStateStore = createCreatorStateStore({ file: path.join(DATA_DIR, 'twitch-creators.json'), persister });
+const eventsubHandler = createEventSubHandler({ secret: eventsubConfig().secret, stateStore: eventsubStateStore });
 function twitchRedirectUriFor(req) {
   const envUri = twitchConfig().redirectUri;
   if (envUri) return envUri;
@@ -3670,6 +3677,19 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   // ── Twitch (official Helix integration) ────────────────────────────────
+  // EventSub webhook delivery (MM-705 mount). Raw body is required: the
+  // HMAC is computed over the exact bytes Twitch sent.
+  if (url.pathname === '/api/twitch/eventsub' && req.method === 'POST') {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => { size += c.length; if (size <= 1024 * 1024) chunks.push(c); });
+    req.on('end', () => {
+      const out = eventsubHandler.handle({ headers: req.headers, rawBody: Buffer.concat(chunks).toString('utf8') });
+      res.writeHead(out.status, { 'Content-Type': out.contentType });
+      res.end(out.body);
+    });
+    return;
+  }
   if (url.pathname === '/api/twitch/status' && req.method === 'GET') {
     const cfg = twitchConfig();
     const me = auth.getSessionUser(req);
