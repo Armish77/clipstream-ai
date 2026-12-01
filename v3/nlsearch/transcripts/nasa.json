@@ -1,0 +1,151 @@
+{
+ "fixture": "nasa",
+ "provenance": "Whisper small, task=translate, detected en, caption-intel/outputs/pipeline_nasa.json",
+ "segments": [
+  {
+   "start": 0.0,
+   "end": 2.26,
+   "text": "The clock has started, sir. I'm here."
+  },
+  {
+   "start": 8.17,
+   "end": 9.25,
+   "text": "What's your favorite color?"
+  },
+  {
+   "start": 9.81,
+   "end": 10.41,
+   "text": "Favorite book?"
+  },
+  {
+   "start": 10.53,
+   "end": 13.15,
+   "text": "Anna Karenina or Galapagos by Kurt Vonnegut"
+  },
+  {
+   "start": 13.15,
+   "end": 13.83,
+   "text": "Favorite song?"
+  },
+  {
+   "start": 14.05,
+   "end": 15.59,
+   "text": "Probably Anything By The National"
+  },
+  {
+   "start": 15.59,
+   "end": 17.77,
+   "text": "Are you a morning person, or a night person?"
+  },
+  {
+   "start": 17.83,
+   "end": 19.55,
+   "text": "Definitely not a morning person"
+  },
+  {
+   "start": 19.55,
+   "end": 21.39,
+   "text": "What's one thing that you're afraid of?"
+  },
+  {
+   "start": 21.49,
+   "end": 23.07,
+   "text": "My plants dying while I'm on the space station"
+  },
+  {
+   "start": 23.07,
+   "end": 24.75,
+   "text": "Who is the person who makes you laugh the most?"
+  },
+  {
+   "start": 25.03,
+   "end": 26.33,
+   "text": "My best friend from college, Jacqueline"
+  },
+  {
+   "start": 26.33,
+   "end": 29.05,
+   "text": "What is something you do outside of work to have fun?"
+  },
+  {
+   "start": 29.27,
+   "end": 31.57,
+   "text": "Spend time in the outdoors and nature hiking skiing"
+  },
+  {
+   "start": 31.57,
+   "end": 32.79,
+   "text": "What's your favorite animal?"
+  },
+  {
+   "start": 33.15,
+   "end": 36.21,
+   "text": "Probably an ock, a seabird like a myrrh."
+  },
+  {
+   "start": 36.25,
+   "end": 38.69,
+   "text": "If you could have one superpower what would it be?"
+  },
+  {
+   "start": 38.83,
+   "end": 39.63,
+   "text": "Definitely to fly"
+  },
+  {
+   "start": 39.63,
+   "end": 43.15,
+   "text": "The most valuable high school or college class that you ever took"
+  },
+  {
+   "start": 43.15,
+   "end": 44.95,
+   "text": "My introductory biology class at Brown"
+  },
+  {
+   "start": 44.95,
+   "end": 47.77,
+   "text": "Most important advice you would give to your younger self"
+  },
+  {
+   "start": 47.77,
+   "end": 49.29,
+   "text": "Appreciate and enjoy the moment"
+  },
+  {
+   "start": 49.29,
+   "end": 50.81,
+   "text": "Who inspires you?"
+  },
+  {
+   "start": 51.03,
+   "end": 53.01,
+   "text": "My mentor from grad school Jerry Coyman"
+  },
+  {
+   "start": 53.01,
+   "end": 55.53,
+   "text": "What's a goal you plan on achieving this year?"
+  },
+  {
+   "start": 55.93,
+   "end": 59.01,
+   "text": "To fulfill my future plans for my high school yearbook"
+  },
+  {
+   "start": 59.67,
+   "end": 62.07,
+   "text": "If you could spend one day on Mars,"
+  },
+  {
+   "start": 62.39,
+   "end": 63.79,
+   "text": "what would you do there for fun?"
+  },
+  {
+   "start": 64.65,
+   "end": 68.43,
+   "text": "Explore. Maybe some kind of sand-dune surfing."
+  }
+ ]
+}
