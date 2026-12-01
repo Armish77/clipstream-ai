@@ -10,7 +10,7 @@
  * acquisition can work for free (see docs/CLOUD_ARCHITECTURE.md).
  *
  * Endpoints
- *   GET  /healthz   -> toolchain, egress identity, readiness
+ *   GET  /healthz   -> toolchain, egress identity, readiness, budget ledger
  *   POST /acquire   -> { url, maxBytes? } -> video/mp4 stream
  *                      headers: x-source-title, x-source-format, x-source-bytes
  *                      errors:  JSON { error, code } with a matching status
@@ -19,6 +19,29 @@
  * Without the variable the service refuses to start unless
  * ACQUISITION_ALLOW_ANONYMOUS=1, because an open downloader is an open proxy
  * for anyone who finds the URL.
+ *
+ * Monthly budget (infra mission P3): every job first RESERVES its worst
+ * case (the per-job byte cap) in a persistent ledger
+ * (server/usage-ledger.js) and settles with measured bytes when it ends.
+ * The provider (Freestyle) meters transfer in BOTH directions across its
+ * datacenter boundary, so a delivered file of S bytes settles as 2*S:
+ * S in from the platform, S out to the caller. A failed job settles the
+ * bytes actually found in its work directory (ingress that crossed
+ * before the failure); a job refused before any download releases its
+ * reservation in full. When the period cap cannot cover a reservation
+ * the job is refused with 503 ACQUISITION_BUDGET_EXHAUSTED before a
+ * single byte is downloaded.
+ *   ACQUISITION_CAP_BYTES      period cap (default 15 GB; env may lower
+ *                              it, never raise it above 15 GB)
+ *   ACQUISITION_PERIOD_START   period anchor date (default: the stored
+ *                              ledger anchor, else first-boot date)
+ *   ACQUISITION_PERIOD_DAYS    period length in days (default 30 — a
+ *                              conservative self-imposed window, NOT a
+ *                              claim about the provider's renewal day)
+ *   ACQUISITION_LEDGER_PATH    ledger file (default
+ *                              /var/lib/viracut-acquisition/ledger.json,
+ *                              falling back to the work dir if that path
+ *                              is not writable)
  *
  * Run:  PORT=8080 ACQUISITION_SERVICE_TOKEN=... node scripts/acquisition-service.mjs
  */
@@ -37,6 +60,7 @@ import {
   YtdlpProvider,
 } from '../server/acquisition.js';
 import { qualityFormatSelector } from '../server/acquisition.js';
+import { createUsageLedger, clampCapBytes } from '../server/usage-ledger.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const TOKEN = process.env.ACQUISITION_SERVICE_TOKEN || '';
@@ -44,6 +68,15 @@ const ALLOW_ANONYMOUS = process.env.ACQUISITION_ALLOW_ANONYMOUS === '1';
 const MAX_BYTES = Number(process.env.ACQUISITION_MAX_FILE_BYTES || 500 * 1024 * 1024);
 const FORMAT = process.env.ACQUISITION_FORMAT
   || 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+
+// Owner-approved December upper limit for acquisition transfer (P3): the
+// env may set a lower cap, never a higher one.
+const ACQUISITION_CAP_MAX_BYTES = 15_000_000_000;
+const acqCap = clampCapBytes(process.env.ACQUISITION_CAP_BYTES, ACQUISITION_CAP_MAX_BYTES, ACQUISITION_CAP_MAX_BYTES);
+if (acqCap.clamped) {
+  console.warn(`[acq-service] ACQUISITION_CAP_BYTES exceeds the approved ${ACQUISITION_CAP_MAX_BYTES}-byte maximum; clamped.`);
+}
+const ACQUISITION_CAP_BYTES = acqCap.value;
 
 if (!TOKEN && !ALLOW_ANONYMOUS) {
   console.error('[acq-service] Refusing to run unauthenticated. Set ACQUISITION_SERVICE_TOKEN (or ACQUISITION_ALLOW_ANONYMOUS=1 for local tests).');
@@ -58,6 +91,39 @@ const provider = new YtdlpProvider({
 });
 const mediaValidator = new MediaValidator({ requireAudio: false });
 const baseDir = process.env.ACQUISITION_TMP_DIR || path.join(os.tmpdir(), 'viracut-acq-service');
+
+// Persistent monthly budget ledger. The production path mirrors the
+// render worker's /var/lib home; if it is not writable (local dev), fall
+// back to a file beside the work directory and say so loudly — a worker
+// without a persistent ledger would silently lose its budget on restart.
+function openLedger() {
+  const configured = process.env.ACQUISITION_LEDGER_PATH || '/var/lib/viracut-acquisition/ledger.json';
+  const options = {
+    capBytes: ACQUISITION_CAP_BYTES,
+    periodStart: process.env.ACQUISITION_PERIOD_START || undefined,
+    periodDays: Number(process.env.ACQUISITION_PERIOD_DAYS || 30) || 30,
+  };
+  try {
+    return { ledger: createUsageLedger({ ...options, file: configured }), ledgerPath: configured };
+  } catch (err) {
+    const fallback = path.join(baseDir, 'acquisition-ledger.json');
+    console.warn(`[acq-service] ledger at ${configured} unavailable (${err.message}); falling back to ${fallback}`);
+    return { ledger: createUsageLedger({ ...options, file: fallback }), ledgerPath: fallback };
+  }
+}
+const { ledger, ledgerPath } = openLedger();
+
+async function dirBytes(dir) {
+  let total = 0;
+  let entries;
+  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return 0; }
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) total += await dirBytes(p);
+    else { try { total += (await fs.stat(p)).size; } catch { /* vanished mid-count */ } }
+  }
+  return total;
+}
 
 function authorized(req) {
   if (!TOKEN) return true;
@@ -94,6 +160,9 @@ const server = http.createServer(async (req, res) => {
     provider: provider.name,
     formatSelector: FORMAT,
     maxBytes: MAX_BYTES,
+    caps: { monthlyBytes: ACQUISITION_CAP_BYTES },
+    ledger: ledger.status(),
+    ledgerPath,
     startedAt: STARTED_AT,
   });
 
@@ -113,10 +182,27 @@ const server = http.createServer(async (req, res) => {
       const work = new AbortController();
       res.once('close', () => { if (!res.writableFinished) work.abort(); });
       let phase = 'source validation';
+      let reserved = false;
+      let probedBytes = 0;
+      let deliveredBytes = 0;
       try {
         const payload = JSON.parse(body || '{}');
         const sourceUrl = String(payload.url || '').trim();
         const cap = Math.min(Number(payload.maxBytes) || MAX_BYTES, MAX_BYTES);
+        // Budget gate BEFORE any byte is downloaded: reserve the job's
+        // worst case (its byte cap) for the current configured period.
+        try {
+          ledger.reserve(jobId, cap);
+          reserved = true;
+        } catch (err) {
+          if (err?.code === 'BUDGET_EXHAUSTED') {
+            return json(res, 503, {
+              error: 'The monthly source-download budget is used up, so new video imports are paused until the next budget period. Your existing clips, exports and the site itself are unaffected.',
+              code: 'ACQUISITION_BUDGET_EXHAUSTED',
+            });
+          }
+          throw err;
+        }
         await validator.validate(sourceUrl); // SSRF / DNS-rebinding gate
         await fs.mkdir(jobDir, { recursive: true });
 
@@ -151,6 +237,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         const stat = await fs.stat(result.filePath);
+        probedBytes = stat.size;
         const readyAt = Date.now();
         phase = 'transfer';
         res.writeHead(200, {
@@ -163,6 +250,9 @@ const server = http.createServer(async (req, res) => {
         });
         const stream = (await import('node:fs')).createReadStream(result.filePath);
         await pipeline(stream, res);
+        // Provider transfer basis: the file crossed the datacenter
+        // boundary twice — in from the platform, out to the caller.
+        deliveredBytes = 2 * stat.size;
         console.log(`[acq-service] ${jobId} bytes=${stat.size} downloadMuxMs=${result.diagnostics.elapsedMs} readyMs=${readyAt - startedAt} transferMs=${Date.now() - readyAt}`);
       } catch (err) {
         const code = err?.code && Object.values(ERROR_CODES).includes(err.code) ? err.code : ERROR_CODES.UNSUPPORTED;
@@ -176,6 +266,19 @@ const server = http.createServer(async (req, res) => {
           json(res, status, { error, code });
         }
       } finally {
+        if (reserved) {
+          try {
+            if (deliveredBytes > 0) ledger.settle(jobId, deliveredBytes);
+            else if (probedBytes > 0) ledger.settle(jobId, 2 * probedBytes);
+            else {
+              // Failed before/while downloading: settle whatever partial
+              // ingress is on disk; if nothing crossed, release in full.
+              const partial = await dirBytes(jobDir);
+              if (partial > 0) ledger.settle(jobId, partial);
+              else ledger.release(jobId);
+            }
+          } catch { /* accounting must never break cleanup */ }
+        }
         await fs.rm(jobDir, { recursive: true, force: true }).catch(() => {});
       }
     });
@@ -187,5 +290,6 @@ const server = http.createServer(async (req, res) => {
 
 const STARTED_AT = new Date().toISOString();
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[acq-service] listening on 0.0.0.0:${PORT} (auth: ${TOKEN ? 'bearer token' : 'ANONYMOUS'})`);
+  const s = ledger.status();
+  console.log(`[acq-service] listening on 0.0.0.0:${PORT} (auth: ${TOKEN ? 'bearer token' : 'ANONYMOUS'}, budget: ${s.usedBytes}/${s.capBytes} bytes in period ${s.periodId}, ledger ${ledgerPath})`);
 });

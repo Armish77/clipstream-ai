@@ -7,6 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { periodWindow } from './usage-ledger.js';
 
 const execFile = promisify(execFileCb);
 
@@ -414,10 +415,31 @@ export class ResourceBudgetManager {
     this.activeJobs = new Set();
     this.inFlight = new Map();
     this.monthlyBytesUsed = options.initialMonthlyBytes ?? 0;
+    // Period discipline (infra mission P3): when a period anchor is
+    // configured, the budget window is a fixed-length period anchored at
+    // that date and NEVER rolls merely because the calendar month
+    // changed. Without an anchor the legacy calendar-month key remains
+    // for unconfigured library consumers; the app wiring always sets an
+    // anchor (see server/index.js).
+    this.periodStart = options.periodStart || null;
+    this.periodDays = Math.max(1, Math.floor(Number(options.periodDays) || 30));
     this.currentMonthKey = this._getMonthKey();
   }
 
+  setPeriodAnchor(periodStart, periodDays) {
+    this.periodStart = periodStart || null;
+    if (periodDays) this.periodDays = Math.max(1, Math.floor(Number(periodDays) || 30));
+    const key = this._getMonthKey();
+    if (key !== this.currentMonthKey) {
+      this.currentMonthKey = key;
+      this.monthlyBytesUsed = 0;
+    }
+  }
+
   _getMonthKey() {
+    if (this.periodStart) {
+      return periodWindow({ anchor: this.periodStart, days: this.periodDays, now: new Date(this.now()) }).id;
+    }
     const d = new Date(this.now());
     const y = d.getUTCFullYear();
     const m = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -518,6 +540,9 @@ export class ResourceBudgetManager {
       maxDurationSec: this.maxDurationSec,
       maxFileSizeBytes: this.maxFileSizeBytes,
       currentMonthKey: this.currentMonthKey,
+      periodStart: this.periodStart,
+      periodDays: this.periodDays,
+      periodAnchored: Boolean(this.periodStart),
     };
   }
 }
@@ -891,6 +916,17 @@ export class RemoteAcquisitionProvider {
 
     if (!response.ok) {
       const detail = await response.text().catch(() => '').finally(() => clearTimeout(timer));
+      // Worker budget exhaustion (infra mission P3): the acquisition
+      // worker's period ledger refused the job before downloading. This
+      // is a graceful product state, not a failure — surface it as a
+      // non-retryable quota error with a message a user can act on.
+      if (detail.includes('ACQUISITION_BUDGET_EXHAUSTED')) {
+        throw new AcquisitionError(
+          ERROR_CODES.QUOTA_EXHAUSTED,
+          'The monthly source-download budget is used up, so new video imports are paused until the next budget period. Your existing clips and exports are unaffected.',
+          { retryable: false, diagnostics: { provider: this.name, statusCode: response.status, workerCode: 'ACQUISITION_BUDGET_EXHAUSTED' } },
+        );
+      }
       const classified = response.status === 504
         ? { code: ERROR_CODES.TIMEOUT, retryable: true }
         : ErrorClassifier.classify(detail, { statusCode: response.status });
@@ -1023,6 +1059,16 @@ export class VideoAcquisitionService {
       try {
         jobDir = await this.storage.createJobDir(jobId);
         const provider = this.providers.resolve(normalizedUrl, options.provider);
+        // Provider-basis accounting (infra mission P3): a remote
+        // acquisition crosses the worker provider's boundary twice —
+        // platform -> worker, then worker -> app — and that provider
+        // meters both directions, so remote bytes count 2x here. Local
+        // downloads count 1x (the app's own outbound is metered
+        // separately by the bandwidth module when media is served).
+        const basis = provider?.name === 'remote' ? 2 : 1;
+        // Conservative reservation: refuse BEFORE the download starts
+        // when the period budget cannot cover this job's worst case.
+        this.budget.checkMonthlyBudget(this.budget.maxFileSizeBytes * basis);
 
         const rawResult = await provider.acquire({
           jobId,
@@ -1038,7 +1084,7 @@ export class VideoAcquisitionService {
         const mediaInfo = await this.mediaValidator.validate(rawResult.filePath);
         this.budget.validateDuration(mediaInfo.durationSec);
         this.budget.validateFileSize(mediaInfo.sizeBytes);
-        this.budget.recordUsage(mediaInfo.sizeBytes);
+        this.budget.recordUsage(mediaInfo.sizeBytes * basis);
 
         return {
           jobId,
@@ -1084,4 +1130,36 @@ export class VideoAcquisitionService {
   async sweepExpired(maxAgeMs) {
     return this.storage.sweepExpired(maxAgeMs);
   }
+}
+
+// Owner-facing acquisition worker status for the shared resource
+// accounting view (infra mission P3): last known budget-ledger snapshot
+// from the worker's /healthz, refreshed in the background at most every
+// 30s so callers never block on the worker. Mirrors the render worker's
+// status pattern in render-remote.js.
+let acqStatusCache = { at: 0, value: null, pending: null };
+export function getAcquisitionWorkerStatus() {
+  const baseUrl = String(process.env.ACQUISITION_REMOTE_URL || '').replace(/\/+$/, '');
+  if (!baseUrl) return { configured: false };
+  const token = String(process.env.ACQUISITION_REMOTE_TOKEN || '');
+  const now = Date.now();
+  if (now - acqStatusCache.at > 30000 && !acqStatusCache.pending) {
+    acqStatusCache.pending = (async () => {
+      try {
+        const res = await fetch(`${baseUrl}/healthz`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: AbortSignal.timeout(8000),
+        });
+        const data = await res.json();
+        acqStatusCache = {
+          at: Date.now(),
+          value: { configured: true, ok: Boolean(data.ok), caps: data.caps || null, ledger: data.ledger || null },
+          pending: null,
+        };
+      } catch {
+        acqStatusCache = { at: Date.now(), value: { configured: true, ok: false }, pending: null };
+      }
+    })();
+  }
+  return acqStatusCache.value || { configured: true, ok: null, note: 'status check in flight' };
 }
