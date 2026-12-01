@@ -1268,9 +1268,9 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
       </button>
     </div>
 
-    <div class="flex flex-col sm:flex-row gap-2 pt-1">
+    <div class="flex flex-col sm:flex-row gap-2 pt-1 live-stack-row">
       <input id="creator-name" type="text" placeholder="Streamer Name (e.g. CarryMinati, Shroud)" class="sm:w-56 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
-      <input id="creator-url" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+      <input id="creator-url" style="min-width:0" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
       <button onclick="addCreator()" class="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-5 py-2 rounded-xl transition shrink-0">+ Add Streamer</button>
     </div>
 
@@ -1281,8 +1281,8 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <div class="border-t border-white/10 pt-4 space-y-3">
       <h4 class="text-xs font-extrabold text-white uppercase tracking-wider">Watch a channel link</h4>
       <p class="text-xs text-zinc-500">Watching checks the channel about once a minute while this app is running; recording starts by itself when it goes live.</p>
-      <div class="flex flex-col sm:flex-row gap-2">
-        <input id="watch-url" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+      <div class="flex flex-col sm:flex-row gap-2 live-stack-row">
+        <input id="watch-url" style="min-width:0" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
         <button onclick="addWatchChannel()" class="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-5 py-2 rounded-xl transition shrink-0">+ Watch channel</button>
       </div>
       <div id="watch-list" class="space-y-2">

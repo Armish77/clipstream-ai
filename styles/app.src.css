@@ -321,3 +321,4 @@ html[data-theme="dark"] .cv4-layoutthumb .spk{color:var(--accent)}
   #mobile-account-btn{width:44px;height:44px}
   #vod-quick-lang,#vod-quick-style,#vod-quick-layout{min-height:44px}
 }
+@media (max-width:1100px){ #page-live .live-stack-row{flex-direction:column} #page-live .live-stack-row input{width:100%} }
