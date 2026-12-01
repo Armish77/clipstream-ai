@@ -2127,12 +2127,14 @@ ${chunks[i]}`;
 }
 
 // ─── Fetch Real Video & Captions via yt-dlp ───────────────────────────────────
-// Bandwidth accounting (P0c): when the Groq backend is used, the ASR
-// worker uploads the extracted audio (48 kbps mono MP3 ≈ 6,000 B/s of
+// Bandwidth accounting (P0c + MM-306): when the Groq backend is used, the
+// ASR worker uploads the extracted audio (48 kbps mono MP3 ≈ 6,000 B/s of
 // source) to api.groq.com — service-initiated egress on Render. The
-// worker's fallback chain can re-upload per attempt (up to ~4x), so this
-// single-upload figure is a documented lower-bound estimate.
-async function noteAsrEgress(file) {
+// worker's fallback chain re-POSTs the whole file per attempt (English
+// ≤3, other modes ≤2), so accounting goes through the bandwidth meter's
+// conservative per-attempt estimator (server/bandwidth.js recordAsrUpload)
+// instead of the old single-upload lower bound.
+async function noteAsrEgress(file, captionMode = null) {
   if (!process.env.GROQ_API_KEY || process.env.CLIPSTREAM_ASR_BACKEND === 'local') return;
   try {
     const durationSec = await new Promise((resolve) => {
@@ -2140,7 +2142,7 @@ async function noteAsrEgress(file) {
         { timeout: 15000, windowsHide: true }, (err, stdout) => resolve(err ? NaN : Number.parseFloat(stdout)));
     });
     if (Number.isFinite(durationSec) && durationSec > 0) {
-      recordEgress({ cls: 'asr-upload', bytes: Math.round(durationSec * 6000), estimated: true });
+      bandwidth.recordAsrUpload({ durationSec, captionMode });
     }
   } catch { /* estimate is best-effort */ }
 }
@@ -2155,7 +2157,7 @@ async function transcribeCachedSource(file, language) {
   const key = file + '|' + identity;
   if (pendingTranscripts.has(key)) return pendingTranscripts.get(key);
   const job = runPythonJson(path.join(__dirname, 'asr_worker.py'), [file, language], 3600000).then(async result => {
-    await noteAsrEgress(file);
+    await noteAsrEgress(file, language);
     if (result.segments?.length) {
       const tmp = sidecar + '.' + randomBytes(8).toString('hex') + '.tmp';
       try {
@@ -3101,7 +3103,7 @@ const server = http.createServer((req, res) => {
   // Bandwidth protection: starting a live session is an expensive
   // operation. This single check covers every live mode (local, control,
   // worker) because all of them enter through POST /api/live/start.
-  if (url.pathname === '/api/live/start' && req.method === 'POST' && !bandwidth.guard('expensive').allowed) {
+  if (url.pathname === '/api/live/start' && req.method === 'POST' && !bandwidth.guardForUser(auth.getSessionUser(req)?.id || null, 'expensive').allowed) {
     return sendJson(res, 503, { error: 'Live clipping is temporarily paused to protect the service. The site, your account and your saved projects are unaffected — please try again after the monthly bandwidth allowance renews.', code: 'BANDWIDTH_PAUSED' });
   }
   // Per-IP API rate limiting (server/rate-limit.js). Skipped on the
@@ -4502,7 +4504,7 @@ function appendWatermarkToAss(assText, durationSec) {
         if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
         await acquireHeavySlot(); uploadSlotHeld = true;
         const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
-        await noteAsrEgress(savedPath);
+        await noteAsrEgress(savedPath, captionLang);
         const rawCues = asr.segments || [];
         if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
         // Uploaded files are the user's private content: register the
@@ -4674,7 +4676,7 @@ function appendWatermarkToAss(assText, durationSec) {
         // Bandwidth protection (P0c): a remote-render submission uploads
         // the full source to the worker — an expensive operation that
         // pauses at the ladder's 85% level, before any credit is held.
-        if (!previewOnly && remoteRenderEnabled() && !bandwidth.guard('expensive').allowed) {
+        if (!previewOnly && remoteRenderEnabled() && !bandwidth.guardForUser(sessUser2?.id || null, 'expensive').allowed) {
           return sendJson(res, 503, { error: 'HD exports are temporarily paused to protect the service. Your credits are untouched — please try again after the monthly bandwidth allowance renews.', code: 'BANDWIDTH_PAUSED' });
         }
         if (hdExportActive) {
