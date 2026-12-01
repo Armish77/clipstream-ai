@@ -1756,7 +1756,7 @@ async function buildVerticalFilter(videoPath, start, duration, framingStyle = 'a
   // Center Lock never needs face analysis: probe the dimensions directly, so
   // this framing still works when the face worker is unavailable (screen
   // recordings and gameplay have no faces to track anyway).
-  if (framingStyle === 'center') {
+  if (framingStyle === 'center' || framingStyle === 'stream_only') {
     const dims = await new Promise((resolve) => {
       execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', videoPath], { timeout: 30000, windowsHide: true }, (e, o) => {
         const [w, hh] = String(o || '').trim().split(',').map(Number);
@@ -5084,7 +5084,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (safePath === '/' || safePath === '\\') safePath = '/index.html';
-  const captionFont = /^\/caption-fonts\/(Poppins-ExtraBold|Poppins-Black|Anton-Regular|TitanOne-Regular|LuckiestGuy-Regular)\.ttf$/.exec(url.pathname);
+  const captionFont = /^\/caption-fonts\/(Poppins-ExtraBold|Poppins-Black|Anton-Regular|TitanOne-Regular|LuckiestGuy-Regular|ArchivoBlack-Regular|BebasNeue-Regular)\.ttf$/.exec(url.pathname);
   let filePath = captionFont
     ? path.join(__dirname, 'fonts', captionFont[1] + '.ttf')
     : path.join(PUBLIC_DIR, safePath);

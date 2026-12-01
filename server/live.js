@@ -589,7 +589,7 @@ export function createLiveManager(deps) {
           cues = [...credit, ...cues];
         }
         let framing;
-        const requestedFrameLayout = s.frameLayout || 'split';
+        const requestedFrameLayout = s.frameLayout || 'stream_only';
         try { framing = await buildVerticalFilter(trimmed, 0, durationSec, requestedFrameLayout); }
         catch { framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false }; }
         signal?.throwIfAborted();
@@ -1312,7 +1312,7 @@ export function createLiveManager(deps) {
     const s = {
       id, url, owner: bounds ? opts.owner : null, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,
       creatorId: opts.creatorId || null, creatorName: opts.creatorName || null, autoMode: !!opts.autoMode,
-      frameLayout: String(opts.frameLayout || 'split'),
+      frameLayout: String(opts.frameLayout || 'stream_only'),
       captionLayout: String(opts.captionLayout || 'middle'),
       captionLang: (opts.captionLang === 'english' || opts.captionLang === 'hinglish' || /^[a-z]{2,3}$/.test(String(opts.captionLang || ''))) ? String(opts.captionLang).toLowerCase() : 'hinglish',
       captionStyle: String(opts.captionStyle || 'hormozi').slice(0, 40),

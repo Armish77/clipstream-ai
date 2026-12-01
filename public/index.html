@@ -67,6 +67,8 @@
     @font-face { font-family: 'Anton'; src: url('/caption-fonts/Anton-Regular.ttf') format('truetype'); font-display: swap; }
     @font-face { font-family: 'Titan One'; src: url('/caption-fonts/TitanOne-Regular.ttf') format('truetype'); font-display: swap; }
     @font-face { font-family: 'Luckiest Guy'; src: url('/caption-fonts/LuckiestGuy-Regular.ttf') format('truetype'); font-display: swap; }
+    @font-face { font-family: 'Archivo Black'; src: url('/caption-fonts/ArchivoBlack-Regular.ttf') format('truetype'); font-display: swap; }
+    @font-face { font-family: 'Bebas Neue'; src: url('/caption-fonts/BebasNeue-Regular.ttf') format('truetype'); font-display: swap; }
     .caption-overlay {
       position: absolute; top: var(--caption-y, 78.646%); left: 0; right: 0;
       transform: translateY(-50%); text-align: center; pointer-events: none;
@@ -940,11 +942,11 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <span>Frame Layout</span>
         </label>
         <select id="live-frame-layout" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
-          <option value="split" selected>Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option>
-          <option value="stream_only">Only Actual Stream (Full-Frame 9:16)</option>
+          <option value="stream_only" selected>Natural Full-Frame — the whole stream, cropped to 9:16 (default)</option>
+          <option value="split">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option>
           <option value="face_only">Only Facecam (Speaker-Locked 9:16)</option>
         </select>
-        <p class="text-[11px] text-zinc-500">Speed layout: 40% top streamer webcam with 60% bottom gameplay, and captions in between.</p>
+        <p class="text-[11px] text-zinc-500">Full-frame keeps the stream natural in one 9:16 frame. Speed layout: 40% top streamer webcam with 60% bottom gameplay, and captions in between.</p>
       </div>
 
       <!-- 2. Captions Layout (Positioning / Placement) -->
@@ -3042,7 +3044,7 @@ function renderCaptionCue(cue) {
       return separator + `<span class="caption-word${i === p.active ? ' active' : ''}"${i >= p.visible ? ' style="visibility:hidden" aria-hidden="true"' : ''}>${escapeHtml(word)}</span>`;
     }).join('');
     const color = /^#[0-9a-f]{6}$/i.test(p.highlight) ? p.highlight : '#ffffff';
-    const font = ['Poppins ExtraBold', 'DejaVu Sans', 'Anton', 'Noto Sans Devanagari'].includes(p.font) ? p.font : 'sans-serif';
+    const font = ['Poppins ExtraBold', 'Archivo Black', 'Bebas Neue', 'Anton', 'Noto Sans Devanagari'].includes(p.font) ? p.font : 'sans-serif';
     return `<span class="caption-presentation" style="font-size:${Number(p.size) / 10.8}cqw;font-family:'${font}','Nirmala UI',sans-serif;--caption-highlight:${color}">${body}</span>`;
   }
   const words = String(cue?.text || '').split(/\s+/).filter(Boolean);
@@ -3742,7 +3744,7 @@ async function startLive() {
       body: JSON.stringify({
         url,
         autoMode: true,
-        frameLayout: document.getElementById('live-frame-layout')?.value || 'split',
+        frameLayout: document.getElementById('live-frame-layout')?.value || 'stream_only',
         captionLayout: document.getElementById('live-caption-layout')?.value || 'middle',
         captionLang: document.getElementById('live-lang')?.value || 'hinglish',
         captionStyle: document.getElementById('live-style')?.value || 'hormozi',
@@ -4890,7 +4892,7 @@ function openPolicyModal(kind) {
   const body = document.getElementById('policy-modal-body');
   if (!modal || !title || !body) return;
   const content = {
-    pricing: ['Pricing & Credits', '<p><b>Starter Pack:</b> ₹99 for 25 HD vertical clip exports.</p><p><b>Creator Pack:</b> ₹299 for 100 HD exports.</p><p><b>Studio Pro:</b> ₹699 for 300 HD exports.</p><p>New accounts receive 3 free starter credits to test VOD, Podcast, and Live Clipping.</p>'],
+    pricing: ['Pricing & Credits', '<p><b>Starter Pack:</b> ₹99 for 25 HD vertical clip exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Creator Pack:</b> ₹299 for 100 HD exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Studio Pro:</b> ₹699 for 300 HD exports, plus Live Studio 120 live minutes/month (30 min per session).</p><p>New accounts receive 3 free starter credits to test VOD, Podcast, and Live Clipping.</p>'],
     terms: ['Terms of Service', '<p>By using Clipvoro, you confirm you own or have permission to clip and repurpose the videos or streams you submit. Credits are consumed per clip generation / live session and never expire.</p>'],
     privacy: ['Privacy Policy', '<p>We process submitted video URLs, audio transcripts, and optional Google Drive OAuth tokens solely to generate and export your clips. We do not sell user data or share uploaded media with third parties.</p>'],
     refund: ['Refund & Cancellation Policy', '<p>Unused credit packs purchased within 7 days are eligible for a full refund if no credits from the pack were consumed, or if a verified technical failure prevented clip generation. Contact support with your Razorpay Payment ID.</p>'],

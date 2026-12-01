@@ -92,8 +92,37 @@ test('LuckiestGuy-Regular.ttf really is Luckiest Guy (weight 400)', () => {
   assert.equal(f.weight, 400);
 });
 
-test('all five bundled caption fonts are distinct files, none is DejaVu', () => {
-  const files = ['Anton-Regular.ttf', 'Poppins-ExtraBold.ttf', 'Poppins-Black.ttf', 'TitanOne-Regular.ttf', 'LuckiestGuy-Regular.ttf'];
+// P2: the premiumStyles 'premium' and 'modern' entries named the
+// placeholder 'DejaVu Sans'. They now name genuine bundled families from
+// the official google/fonts repo (both OFL 1.1, licence files shipped):
+// 'Archivo Black' (premium) and 'Bebas Neue' (modern).
+test('ArchivoBlack-Regular.ttf really is Archivo Black (weight 400)', () => {
+  const f = readFont('ArchivoBlack-Regular.ttf');
+  assert.equal(f.names[1], 'Archivo Black');
+  assert.equal(f.names[4], 'Archivo Black Regular');
+  assert.equal(f.weight, 400);
+});
+
+test('BebasNeue-Regular.ttf really is Bebas Neue (weight 400)', () => {
+  const f = readFont('BebasNeue-Regular.ttf');
+  assert.equal(f.names[1], 'Bebas Neue');
+  assert.equal(f.names[4], 'Bebas Neue Regular');
+  assert.equal(f.weight, 400);
+});
+
+test('premiumStyles names only bundled genuine fonts — no DejaVu placeholder', async () => {
+  const src = fs.readFileSync(path.join(FONTS_DIR, '..', 'captions.js'), 'utf8');
+  assert.ok(!src.includes("font: 'DejaVu Sans'"), 'premiumStyles must not name DejaVu Sans');
+  assert.ok(src.includes("premium: { font: 'Archivo Black'"), 'premium style uses Archivo Black');
+  assert.ok(src.includes("modern: { font: 'Bebas Neue'"), 'modern style uses Bebas Neue');
+  for (const lic of ['OFL-ArchivoBlack.txt', 'OFL-BebasNeue.txt']) {
+    const text = fs.readFileSync(path.join(FONTS_DIR, lic), 'utf8');
+    assert.ok(text.includes('SIL Open Font License'), `${lic} is the OFL licence`);
+  }
+});
+
+test('all seven bundled caption fonts are distinct files, none is DejaVu', () => {
+  const files = ['Anton-Regular.ttf', 'Poppins-ExtraBold.ttf', 'Poppins-Black.ttf', 'TitanOne-Regular.ttf', 'LuckiestGuy-Regular.ttf', 'ArchivoBlack-Regular.ttf', 'BebasNeue-Regular.ttf'];
   const fonts = files.map(f => readFont(f));
   for (let i = 0; i < fonts.length; i++) {
     assert.ok(!/DejaVu/i.test(fonts[i].names[4] || ''), `${files[i]} must not be DejaVu`);

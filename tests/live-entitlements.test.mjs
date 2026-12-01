@@ -13,12 +13,20 @@ function make(nowRef) {
 test('tier mapping follows the existing packs; free gets no live tier', () => {
   assert.equal(liveTierFor({}), null);
   assert.equal(liveTierFor({ isPaid: false, planName: null }), null);
-  assert.equal(liveTierFor({ isPaid: true, planName: 'Starter' }).name, 'STARTER');
-  assert.equal(liveTierFor({ isPaid: true, planName: 'Creator' }).name, 'STARTER');
+  assert.equal(liveTierFor({ isPaid: true, planName: 'Starter Pack' }).name, 'STARTER');
+  assert.equal(liveTierFor({ isPaid: true, planName: 'Starter Pack' }).monthlySec, 1800);
+  assert.equal(liveTierFor({ isPaid: true, planName: 'Starter Pack' }).sessionSec, 900);
+  // P2 naming: a Creator buyer sees CREATOR, with exactly the same minutes.
+  const creator = liveTierFor({ isPaid: true, planName: 'Creator Pack' });
+  assert.equal(creator.name, 'CREATOR');
+  assert.equal(creator.monthlySec, 1800);
+  assert.equal(creator.sessionSec, 900);
   const pro = liveTierFor({ isPaid: true, planName: 'Studio Pro' });
-  assert.equal(pro.name, 'PRO');
+  assert.equal(pro.name, 'STUDIO PRO');
   assert.equal(pro.monthlySec, 7200);
   assert.equal(pro.sessionSec, 1800);
+  assert.equal(liveTierFor({ isPaid: true, planName: 'Legacy Pack' }).name, 'PAID');
+  assert.equal(liveTierFor({ isPaid: true, planName: 'Legacy Pack' }).monthlySec, 1800);
   assert.equal(liveTierFor({ isAdmin: true }).name, 'FOUNDER');
 });
 

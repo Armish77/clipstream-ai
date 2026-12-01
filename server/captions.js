@@ -48,6 +48,8 @@ function fontWidthScale(fontName) {
   if (fontName === 'Luckiest Guy') return 1.10;
   if (fontName === 'Titan One') return 1.04;
   if (fontName === 'Poppins Black') return 1.02;
+  if (fontName === 'Archivo Black') return 1.10;
+  if (fontName === 'Bebas Neue') return 0.80;
   return 0.96;
 }
 
@@ -271,9 +273,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 const premiumStyles = {
   viral: { font: 'Poppins ExtraBold', size: 87, active: '64DDFF', upper: true, outline: 5 },
-  premium: { font: 'DejaVu Sans', size: 64, active: 'FFFFFF', upper: false, outline: 3 },
+  premium: { font: 'Archivo Black', size: 64, active: 'FFFFFF', upper: false, outline: 3 },
   dynamic: { font: 'Poppins ExtraBold', size: 80, active: 'ECD49E', upper: false, outline: 5 },
-  modern: { font: 'DejaVu Sans', size: 68, active: 'C8F4FF', upper: false, outline: 4 },
+  modern: { font: 'Bebas Neue', size: 68, active: 'C8F4FF', upper: false, outline: 4 },
   gaming: { font: 'Anton', size: 96, active: '8EFF70', upper: true, outline: 6 },
   hinglish: { font: 'Poppins ExtraBold', size: 78, active: '8BD8FF', upper: false, outline: 5 },
 };

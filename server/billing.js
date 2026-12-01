@@ -3,9 +3,9 @@ import path from 'path';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
 export const CREDIT_PACKS = [
-  { id: 'starter', name: 'Starter Pack', credits: 25, amountPaise: 9900, priceInr: 99, badge: null, desc: '25 HD vertical clip exports' },
-  { id: 'creator', name: 'Creator Pack', credits: 100, amountPaise: 29900, priceInr: 299, badge: 'Most Popular', desc: '100 HD exports · ₹2.99/clip' },
-  { id: 'pro', name: 'Studio Pro', credits: 300, amountPaise: 69900, priceInr: 699, badge: 'Best Value', desc: '300 HD exports · ₹2.33/clip' },
+  { id: 'starter', name: 'Starter Pack', credits: 25, amountPaise: 9900, priceInr: 99, badge: null, desc: '25 HD vertical clip exports · Live Studio 30 min/mo' },
+  { id: 'creator', name: 'Creator Pack', credits: 100, amountPaise: 29900, priceInr: 299, badge: 'Most Popular', desc: '100 HD exports · ₹2.99/clip · Live Studio 30 min/mo' },
+  { id: 'pro', name: 'Studio Pro', credits: 300, amountPaise: 69900, priceInr: 699, badge: 'Best Value', desc: '300 HD exports · ₹2.33/clip · Live Studio 120 min/mo' },
 ];
 
 const FREE_STARTER_CREDITS = Math.max(1, Number(process.env.FREE_STARTER_CREDITS) || 3);

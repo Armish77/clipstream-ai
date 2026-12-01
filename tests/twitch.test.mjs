@@ -152,6 +152,6 @@ test('download with a pre-fix token: Helix 403 is tagged TWITCH_DOWNLOAD_SCOPE f
 test('paid-plan gate: free denied, paid and founder allowed', () => {
   assert.equal(twitchClipGate({ isPaid: false }).allowed, false);
   assert.equal(twitchClipGate({ isPaid: true, planName: 'Creator' }).allowed, true);
-  assert.equal(twitchClipGate({ isPaid: true, planName: 'Studio Pro' }).tier.name, 'PRO');
+  assert.equal(twitchClipGate({ isPaid: true, planName: 'Studio Pro' }).tier.name, 'STUDIO PRO');
   assert.equal(twitchClipGate({ isAdmin: true }).tier.name, 'FOUNDER');
 });

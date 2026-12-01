@@ -5,18 +5,31 @@ import { randomBytes } from 'crypto';
 // Paid-live entitlements: per-account monthly live-minute allowances with a
 // per-session cap, layered ON TOP of the worker's global infrastructure
 // bounds (which stay the hard safety limit). Plan mapping follows the
-// existing credit packs — prices and pack contents are untouched:
-//   founder/admin        -> FOUNDER  (no account cap; infra bounds govern)
-//   Studio Pro pack      -> PRO      120 live minutes/month, 30 min/session
-//   any other paid pack  -> STARTER   30 live minutes/month, 15 min/session
-//   no purchase          -> null      (free: interactive demo only)
+// existing credit packs — prices and pack contents are untouched. Tier
+// NAMES match the pack the user actually bought (P2 naming pass: a Creator
+// buyer no longer sees a tier called "STARTER", and Studio Pro is no
+// longer shortened to "PRO"); the minute/session amounts are exactly what
+// they have always been — no purchased entitlement changed:
+//   founder/admin        -> FOUNDER     (no account cap; infra bounds govern)
+//   Studio Pro pack      -> STUDIO PRO  120 live minutes/month, 30 min/session
+//   Creator Pack         -> CREATOR      30 live minutes/month, 15 min/session
+//   Starter Pack         -> STARTER      30 live minutes/month, 15 min/session
+//   any other paid pack  -> PAID         30 live minutes/month, 15 min/session
+//   no purchase          -> null         (free: interactive demo only)
 export function liveTierFor({ isAdmin = false, isPaid = false, planName = null } = {}) {
   if (isAdmin) return { name: 'FOUNDER', monthlySec: Number.POSITIVE_INFINITY, sessionSec: 1800 };
   if (!isPaid) return null;
-  if (String(planName || '').toLowerCase().includes('studio')) {
-    return { name: 'PRO', monthlySec: 120 * 60, sessionSec: 1800 };
+  const plan = String(planName || '').toLowerCase();
+  if (plan.includes('studio')) {
+    return { name: 'STUDIO PRO', monthlySec: 120 * 60, sessionSec: 1800 };
   }
-  return { name: 'STARTER', monthlySec: 30 * 60, sessionSec: 900 };
+  if (plan.includes('creator')) {
+    return { name: 'CREATOR', monthlySec: 30 * 60, sessionSec: 900 };
+  }
+  if (plan.includes('starter')) {
+    return { name: 'STARTER', monthlySec: 30 * 60, sessionSec: 900 };
+  }
+  return { name: 'PAID', monthlySec: 30 * 60, sessionSec: 900 };
 }
 
 // Persistent per-account usage ledger. A session RESERVES its full cap at
