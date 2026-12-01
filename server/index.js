@@ -3634,6 +3634,10 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // ── Scheduler ──────────────────────────────────────────────────────────────
   if (url.pathname === '/api/schedule' && req.method === 'GET') {
+    // The schedule is owner tooling (its POST routes are already
+    // founder-gated); the read side leaked posting plans + export
+    // filenames to anonymous callers, so it takes the same gate.
+    if (!requireOwnerAccess(req, res)) return;
     sendJson(res, 200, { items: readJsonFile(SCHEDULE_FILE, []) });
     return;
   }
@@ -3693,10 +3697,16 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // ── Workspaces (organisation; member accounts arrive with publishing) ──────
   if (url.pathname === '/api/workspaces' && req.method === 'GET') {
+    // Owner tooling like the schedule routes: previously both workspace
+    // routes were unauthenticated — anyone could read and even rewrite
+    // the workspace list/tags. Same founder/loopback gate as the rest of
+    // the studio surface.
+    if (!requireOwnerAccess(req, res)) return;
     sendJson(res, 200, readJsonFile(WORKSPACES_FILE, { active: 'default', list: [{ id: 'default', name: 'Default' }] }));
     return;
   }
   if (url.pathname === '/api/workspaces' && req.method === 'POST') {
+    if (!requireOwnerAccess(req, res)) return;
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
