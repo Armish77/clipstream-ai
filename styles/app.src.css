@@ -300,3 +300,24 @@ html[data-theme="dark"] .cv4-layoutthumb .spk{color:var(--accent)}
 #clip-editor-modal select,#clip-editor-modal input[type="number"],#clip-editor-modal input[type="text"]{background:var(--surface-2);border:1px solid var(--border-strong);color:var(--ink)}
 #clip-editor-modal .ce-cue input{background:var(--surface-2);border:1px solid var(--border-strong);color:var(--ink);min-height:44px}
 #clip-editor-modal .ce-seek,#clip-editor-modal .ce-cue button{min-height:44px;min-width:44px}
+
+/* IMP-5: global reduced-motion guard (design system §8: nothing animates
+   on prefers-reduced-motion). Tailwind animate-* utilities and inline
+   keyframes are covered by this single rule. */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+
+/* IMP-5 (width sweep): at tablet widths the sidebar leaves ~470px for the
+   Live connect card — stack the URL row and move the header note to its
+   own line instead of overflowing the viewport (found at 768px). */
+@media (max-width:1100px){
+  #page-live .live-connect-row{flex-direction:column}
+  #page-live .live-connect-note{flex-basis:100%}
+}
+
+/* IMP-5 a11y: primary mobile controls meet the 44px touch target. */
+@media (max-width:767px){
+  #mobile-account-btn{width:44px;height:44px}
+  #vod-quick-lang,#vod-quick-style,#vod-quick-layout{min-height:44px}
+}
