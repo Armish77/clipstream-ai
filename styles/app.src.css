@@ -278,6 +278,10 @@ html[data-theme="dark"] .cv4-layoutthumb .spk{color:var(--accent)}
 .cv4-myclip .acts{display:flex;gap:8px;margin-top:auto}
 .cv4-myclip .acts .cv-btn{flex:1;min-height:44px;justify-content:center}
 
+/* — My Clips exports tab headings on tokens — */
+#tab-exports-view h3,#tab-exports-view h4{color:var(--ink)}
+#tab-exports-view p{color:var(--ink-2)}
+
 /* — Studio page: legacy dark-only colours re-pointed at tokens — */
 #page-studio h2,#page-studio h3{color:var(--ink)}
 #page-studio .text-zinc-400,#page-studio .text-zinc-500{color:var(--ink-2)}
