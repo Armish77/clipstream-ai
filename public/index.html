@@ -5676,8 +5676,13 @@ function saveClipEdits() {
     const row = rows[r];
     const text = row.querySelector('[data-cue-text]')?.value.trim() || '';
     if (!text) continue; // cleared text = the line is removed
-    const start = Number(row.querySelector('[data-cue-start]')?.value);
-    const end = Number(row.querySelector('[data-cue-end]')?.value);
+    let start = Number(row.querySelector('[data-cue-start]')?.value);
+    let end = Number(row.querySelector('[data-cue-end]')?.value);
+    // A transcript cue can cross the clip boundary (the picker keeps the
+    // whole line): clamp it into the window instead of refusing the save —
+    // captions outside the window never render in the export anyway.
+    if (Number.isFinite(start)) start = Math.max(0, Math.min(start, duration));
+    if (Number.isFinite(end)) end = Math.min(end, duration);
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > duration + 0.05) {
       alert(`Caption line ${r + 1} has invalid timings. Each line needs a start and end inside the clip (0–${duration}s), with the end after the start.`);
       return;
