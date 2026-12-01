@@ -65,3 +65,40 @@ test('the two caption fonts are not the same file and neither is DejaVu', () => 
   assert.ok(!/DejaVu/i.test(a.names[4] || ''), 'Anton file must not be DejaVu');
   assert.ok(!/DejaVu/i.test(p.names[4] || ''), 'Poppins file must not be DejaVu');
 });
+
+// The remaining three caption-style families were never bundled at all:
+// 'Poppins Black' (box, whitecard), 'Titan One' (fill, neon) and
+// 'Luckiest Guy' (twowords, word) silently fell back to a system font in
+// libass AND in the browser preview. They are now bundled from the
+// official google/fonts repo (Poppins Black + Titan One: OFL 1.1;
+// Luckiest Guy: Apache 2.0 — it lives under apache/ in that repo).
+test('Poppins-Black.ttf really is Poppins Black (weight 900)', () => {
+  const f = readFont('Poppins-Black.ttf');
+  assert.equal(f.names[1], 'Poppins Black');
+  assert.equal(f.names[4], 'Poppins Black');
+  assert.equal(f.weight, 900);
+});
+
+test('TitanOne-Regular.ttf really is Titan One (weight 400)', () => {
+  const f = readFont('TitanOne-Regular.ttf');
+  assert.equal(f.names[1], 'Titan One');
+  assert.equal(f.names[4], 'Titan One');
+  assert.equal(f.weight, 400);
+});
+
+test('LuckiestGuy-Regular.ttf really is Luckiest Guy (weight 400)', () => {
+  const f = readFont('LuckiestGuy-Regular.ttf');
+  assert.equal(f.names[1], 'Luckiest Guy');
+  assert.equal(f.weight, 400);
+});
+
+test('all five bundled caption fonts are distinct files, none is DejaVu', () => {
+  const files = ['Anton-Regular.ttf', 'Poppins-ExtraBold.ttf', 'Poppins-Black.ttf', 'TitanOne-Regular.ttf', 'LuckiestGuy-Regular.ttf'];
+  const fonts = files.map(f => readFont(f));
+  for (let i = 0; i < fonts.length; i++) {
+    assert.ok(!/DejaVu/i.test(fonts[i].names[4] || ''), `${files[i]} must not be DejaVu`);
+    for (let j = i + 1; j < fonts.length; j++) {
+      assert.ok(!fonts[i].bytes.equals(fonts[j].bytes), `${files[i]} and ${files[j]} must differ`);
+    }
+  }
+});

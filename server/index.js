@@ -2430,13 +2430,21 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
     sourceHeight = await probeVideoHeight(finalVideo);
     try { sourceSizeBytes = fs.statSync(finalVideo).size; } catch { /* informational only */ }
   }
-  // Register the acquired source with the media registry. Kind 'source'
-  // is the deliberately shared public-URL cache (see media-ownership.js);
-  // the acquiring user is recorded for attribution, first owner wins.
+  // Register the acquired source with the media registry (see
+  // media-ownership.js). The bytes are cached by video ID and shared
+  // internally — the pipeline reads them server-side for any user's job —
+  // but DELIVERY is per-user (owner ruling, 2026-12-01): the first
+  // acquirer is the owner, and every later user whose own job resolves
+  // this same source (fresh download or cache hit — both pass through
+  // here) is recorded as holding an access grant, so their previews and
+  // exports work while the file stays closed to everyone else.
   mediaOwnership.register(`/downloads/${actualId}.mp4`, {
     ownerId: options.userId && options.userId !== 'anon' ? options.userId : null,
     kind: 'source',
   });
+  if (options.userId && options.userId !== 'anon') {
+    try { mediaOwnership.grantAccess(`/downloads/${actualId}.mp4`, options.userId); } catch {}
+  }
   return { id: actualId, title, duration, videoUrl: `/downloads/${actualId}.mp4`, rawCues, localPath: finalVideo, transcriptSource, sourceUrl: inputUrl, driveSource: null, driveSourceError: null, sourceHeight, sourceSizeBytes, ownerId: options.userId && options.userId !== 'anon' ? options.userId : null };
 }
 
@@ -4487,6 +4495,18 @@ function appendWatermarkToAss(assText, durationSec) {
         }
 
         const sessUser2 = auth.getSessionUser(req);
+        // Media privacy (owner ruling, 2026-12-01): the export reads the
+        // source server-side, bypassing the static delivery gate, so a
+        // signed-in user must be authorized for the source itself —
+        // owner, founder, or a grant from their own processing job —
+        // before any window of it can be rendered into their export.
+        // (Anonymous guest-wallet exports keep the pre-registry product
+        // behaviour; see the P1 media report's residual risks.)
+        if (sessUser2 && !isLoopbackRequest(req) && !mediaOwnership.canAccess(`/${relPath}`, sessUser2)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'This video belongs to another account.' }));
+          return;
+        }
         const effectiveWalletId = sessUser2?.walletId || p.walletId;
         // An anonymous request may only spend a GUEST wallet (unguessable
         // id). Account wallet ids are derivable from the owner's email —
@@ -4847,7 +4867,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   if (safePath === '/' || safePath === '\\') safePath = '/index.html';
-  const captionFont = /^\/caption-fonts\/(Poppins-ExtraBold|Anton-Regular)\.ttf$/.exec(url.pathname);
+  const captionFont = /^\/caption-fonts\/(Poppins-ExtraBold|Poppins-Black|Anton-Regular|TitanOne-Regular|LuckiestGuy-Regular)\.ttf$/.exec(url.pathname);
   let filePath = captionFont
     ? path.join(__dirname, 'fonts', captionFont[1] + '.ttf')
     : path.join(PUBLIC_DIR, safePath);
