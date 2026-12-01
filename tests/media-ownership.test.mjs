@@ -456,6 +456,59 @@ describe('media isolation over HTTP (real server, RENDER=true)', () => {
     await expired.arrayBuffer();
   });
 
+  it('revoke-links: owner revocation kills outstanding links; non-owner 403, anonymous 401, unknown file 404', async () => {
+    const post = (p, cookie, body) => fetch(`http://127.0.0.1:${port}${p}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    const target = '/exports/podcast-preview-a.mp4';
+    // Owner mints a link; it works anonymously.
+    const mint = await get('/api/media/sign?path=' + encodeURIComponent(target), cookies.a);
+    assert.equal(mint.status, 200);
+    const { url } = await mint.json();
+    const before = await get(url, null);
+    assert.equal(before.status, 200);
+    await before.arrayBuffer();
+    // Anonymous and non-owner revocation attempts are refused.
+    const anonRevoke = await post('/api/media/revoke-links', null, { path: target });
+    assert.equal(anonRevoke.status, 401);
+    await anonRevoke.arrayBuffer();
+    const otherRevoke = await post('/api/media/revoke-links', cookies.b, { path: target });
+    assert.equal(otherRevoke.status, 403);
+    await otherRevoke.arrayBuffer();
+    // The refused attempts did NOT revoke: the link still works.
+    const stillOk = await get(url, null);
+    assert.equal(stillOk.status, 200);
+    await stillOk.arrayBuffer();
+    // Owner revokes: the outstanding link dies immediately.
+    const revoke = await post('/api/media/revoke-links', cookies.a, { path: target });
+    assert.equal(revoke.status, 200);
+    await revoke.arrayBuffer();
+    const after = await get(url, null);
+    assert.equal(after.status, 401);
+    await after.arrayBuffer();
+    // A fresh link minted after revocation works (new generation).
+    const mint2 = await get('/api/media/sign?path=' + encodeURIComponent(target), cookies.a);
+    assert.equal(mint2.status, 200);
+    const { url: url2 } = await mint2.json();
+    const fresh = await get(url2, null);
+    assert.equal(fresh.status, 200);
+    await fresh.arrayBuffer();
+    // Unknown file: a regular user is refused 403 before existence is
+    // revealed (canMint fails closed on unknown records); the founder,
+    // who may mint for anything, reaches the registry and gets 404.
+    const unknownAsUser = await post('/api/media/revoke-links', cookies.a, { path: '/exports/never-existed.mp4' });
+    assert.equal(unknownAsUser.status, 403);
+    await unknownAsUser.arrayBuffer();
+    const unknown = await post('/api/media/revoke-links', cookies.founder, { path: '/exports/never-existed.mp4' });
+    assert.equal(unknown.status, 404);
+    await unknown.arrayBuffer();
+    const traversal = await post('/api/media/revoke-links', cookies.a, { path: '/exports/../data/users.json' });
+    assert.equal(traversal.status, 400);
+    await traversal.arrayBuffer();
+  });
+
   it('a signature minted for one file does not open another file', async () => {
     const mint = await get('/api/media/sign?path=' + encodeURIComponent('/exports/clipvoro-a-export.mp4'), cookies.a);
     const { url } = await mint.json();

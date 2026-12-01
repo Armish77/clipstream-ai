@@ -3979,6 +3979,25 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
 
+  // Revoke every outstanding signed link for one file (bumps the file's
+  // link generation, which is bound into every link's HMAC — see
+  // media-ownership.js). Authorization mirrors minting exactly: only the
+  // file's owner or the founder may revoke (a source access grant confers
+  // delivery only, never link control). The registry's revokeLinks()
+  // existed since P1 but was never wired to a route until now.
+  if (url.pathname === '/api/media/revoke-links' && req.method === 'POST') {
+    const user = auth.getSessionUser(req);
+    if (!user && !isLoopbackRequest(req)) { sendJson(res, 401, { error: 'Sign in required.' }); return; }
+    readJsonBody(req).then(payload => {
+      const p = String(payload?.path || '');
+      if (!/^\/(downloads|exports)\/[\w.@-]+$/.test(p) || p.includes('..')) { sendJson(res, 400, { error: 'Invalid media path.' }); return; }
+      if (user && !mediaOwnership.canMint(p, user)) { sendJson(res, 403, { error: 'You can only revoke links for your own files.' }); return; }
+      if (!mediaOwnership.revokeLinks(p)) { sendJson(res, 404, { error: 'Unknown media file.' }); return; }
+      sendJson(res, 200, { ok: true, path: p });
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+
   // ── Share links (through the user's Drive) ─────────────────────────────────
   // This route previously had no authorization at all: anyone who knew a
   // filename could push that export to the connected Drive and receive a
