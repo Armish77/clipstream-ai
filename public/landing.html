@@ -99,7 +99,19 @@ footer{border-top:1px solid var(--border);padding:30px 0 44px;color:var(--faint)
 
   <div class="window">
     <div class="window-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:6px">clipvoro.net — Live Studio demo</span><span class="sp"></span><span class="tag">DEMO</span></div>
-    <video src="/demo/demo-stream.mp4" poster="/img-poster-stream.jpg" autoplay muted loop playsinline></video>
+    <video id="hero-video" poster="/img-poster-stream.jpg" autoplay muted loop playsinline></video>
+    <script>
+      // Hero demo renditions: the original file is 2.4 MB (60 fps + an audio
+      // track the muted autoplay never plays). Phones and Save-Data clients
+      // get the 640x360 rendition (0.85 MB); everyone else gets the 854x480
+      // rendition (1.6 MB). Both are 30 fps, audio-free, faststart. The full
+      // original stays in the app demo dialog, where it has controls.
+      (function () {
+        var v = document.getElementById('hero-video');
+        var small = window.matchMedia('(max-width: 640px)').matches || (navigator.connection && navigator.connection.saveData);
+        v.src = small ? '/demo/demo-stream-mobile.mp4' : '/demo/demo-stream-desktop.mp4';
+      })();
+    </script>
     <div class="window-cap"><span>Simulated stream (public-domain film) with real loudness analysis and AI moment detection.</span><span><a href="/" style="color:var(--accent2)">Try the interactive demo →</a></span></div>
   </div>
 </div>
@@ -108,7 +120,7 @@ footer{border-top:1px solid var(--border);padding:30px 0 44px;color:var(--faint)
   <h2>Same moment. New format.</h2>
   <p class="lede">The frame follows the speaker, captions are timed word-by-word, and the clip opens on the hook — not on dead air.</p>
   <div class="ba">
-    <figure class="wide"><video src="/demo/demo-stream.mp4" poster="/img-poster-stream.jpg" preload="none" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><figcaption><span>Source — 16:9 stream</span><span>1920×1080</span></figcaption></figure>
+    <figure class="wide"><video src="/demo/demo-stream-desktop.mp4" poster="/img-poster-stream.jpg" preload="none" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><figcaption><span>Source — 16:9 stream</span><span>1920×1080</span></figcaption></figure>
     <div class="ba-arrow">→</div>
     <figure class="vert"><video src="/demo/demo-sample.mp4" poster="/img-poster-sample.jpg" preload="none" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><figcaption><span>Clipvoro clip — 9:16</span><span>1080×1920</span></figcaption></figure>
   </div>
