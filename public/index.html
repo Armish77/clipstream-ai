@@ -271,6 +271,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 .vc-campaign-dialog [role=status]{color:var(--ok)}
 /* Live Studio is a dark console in both themes (media surface convention) */
 #page-live .cv-card,#page-live .cv-card2{background:#211B16;color:#F5EEDF;border-color:#3A3026}
+#live-demo-card.is-collapsed>*:not(.demo-head){display:none}
 /* legacy-element overrides: kill gradient progress theatrics */
 #prog-bar{background:var(--accent)!important;background-image:none!important;box-shadow:none!important}
 #prog-pct{background:none!important;-webkit-background-clip:initial!important;-webkit-text-fill-color:var(--accent-text)!important;color:var(--accent-text)!important}
@@ -856,13 +857,18 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 
 <!-- PAGE 2: LIVE STREAM CLIPPER (CONSOLIDATED ALL-IN-ONE STREAM SECTION)        -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<main id="page-live" class="hidden flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 space-y-6">
+<main id="page-live" class="hidden flex-1 max-w-[1440px] w-full mx-auto p-4 md:p-8 flex flex-col gap-6">
+  <div class="order-0">
+    <h1 class="text-xl font-bold text-white tracking-tight">Live Studio</h1>
+    <p class="text-xs text-zinc-400 mt-1">Connect a stream that is live now. Clipvoro records it, watches for the moments worth clipping, and cuts captioned 9:16 clips while the stream runs.</p>
+  </div>
   <!-- ── Interactive Live Demo (simulated; zero processing, zero credits) ── -->
-  <div class="cv-card2 p-4 sm:p-5 space-y-3" style="border-style:dashed;border-color:var(--accent)">
-    <div class="flex flex-wrap items-center gap-2">
+  <div id="live-demo-card" class="cv-card2 p-4 sm:p-5 space-y-3 order-7 w-full" style="border-style:dashed;border-color:var(--accent)">
+    <div class="demo-head flex flex-wrap items-center gap-2">
       <h2 class="text-base font-bold text-white tracking-tight">Try Live Clipping — Interactive Demo</h2>
       <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-black tracking-wide">DEMO MODE</span>
-      <span class="text-xs text-zinc-400">A recorded stream, simulated detection. No credits used, nothing is processed on our servers.</span>
+      <span class="text-xs text-zinc-400">Simulated — a recorded stream with precomputed detection. No credits used, nothing is processed on our servers.</span>
+      <button type="button" id="demo-toggle-btn" onclick="toggleLiveDemo()" class="ml-auto px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Hide demo</button>
     </div>
     <div class="relative rounded-xl overflow-hidden bg-black">
       <video id="demo-video" class="w-full aspect-video" src="/demo/demo-stream.mp4" preload="metadata" playsinline controls></video>
@@ -903,7 +909,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <p class="text-[11px] text-zinc-500">How it works with a real stream: Clipvoro records the broadcast, watches the audio for engagement peaks like the ones marked above, transcribes speech, and cuts captioned 9:16 clips while you are still live. This demo replays precomputed results from the recording above — the waveform and peaks are measured from its real audio.</p>
   </div>
 
-  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
+  <div class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3 order-5 w-full">
     <div class="flex flex-wrap items-center gap-2">
       <h3 class="text-base font-extrabold text-white">Twitch — official API</h3>
       <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-violet-500/15 text-violet-300 border border-violet-500/30 tracking-wide">CREATOR CONNECT</span>
@@ -941,14 +947,14 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 </script>
 
 
-  <!-- TOP BAR: Link Input + Start Live Button (Step 1 & 2 of user framework) -->
-  <div class="cv-card p-4 sm:p-5 space-y-3">
+  <!-- CONNECTION CARD: stream link + platform + session controls -->
+  <div class="cv-card p-4 sm:p-5 space-y-3 order-1 w-full">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2.5">
-        <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></span>
-        <h2 id="live-title" class="text-base font-bold text-white tracking-tight">Live Stream Clipper</h2>
+        <i data-lucide="radio" class="w-5 h-5 text-red-400"></i>
+        <h2 id="live-title" class="text-base font-bold text-white tracking-tight">Connect a stream</h2>
         <span class="cv-badge-beta">BETA</span>
-        <span class="text-xs text-zinc-500 hidden sm:inline">· AI speaker tracking, dual-judge scoring, and live karaoke clips</span>
+        <span class="text-xs text-zinc-500 hidden sm:inline">· Monitoring starts only when you press Start — nothing runs in the background</span>
       </div>
       <div class="flex items-center gap-2">
 
@@ -966,12 +972,14 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         <i data-lucide="square" class="w-4 h-4 text-red-400"></i>
         <span>Stop Session</span>
       </button>
-      <button id="live-start-btn" onclick="startLive()" class="bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-sm px-6 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-red-950/40 shrink-0">
+      <button id="live-start-btn" onclick="startLive()" class="text-white font-bold text-sm px-6 py-2.5 rounded-xl transition flex items-center justify-center gap-2 shrink-0" style="background:var(--live)">
         <i data-lucide="play" class="w-4 h-4 fill-white"></i>
-        <span>Start Live Clipping</span>
+        <span>Start monitoring</span>
       </button>
     </div>
-    <p class="text-[11px] leading-relaxed text-zinc-500">Live clipping is in <span class="text-sky-300 font-semibold">Beta</span>. If a platform refuses or throttles the connection, the session will not start — and a session that fails to start never uses your live minutes. Sessions are charged only for the time they actually run.</p>
+    <p class="text-[11px] leading-relaxed text-zinc-500">Works with a public stream that is <span class="text-zinc-300 font-semibold">live right now</span> on YouTube, Twitch or Kick — paste its link and press Start. Clipvoro records the broadcast while it runs, detects engagement peaks and chat spikes (Twitch), transcribes speech, and cuts captioned 9:16 clips during the session. Live clipping is in <span class="text-sky-300 font-semibold">Beta</span>: if a platform refuses or throttles the connection, the session will not start — and a session that fails to start never uses your live minutes. Sessions are charged only for the time they actually run.</p>
+    <p id="live-usage" class="text-[11px] leading-relaxed text-zinc-400">Checking your live minutes…</p>
+    <span id="auto-status" class="hidden"></span>
 
     <!-- Live resolution error banner (dismissable with tips) -->
     <div id="live-error" class="hidden bg-[#241315] border border-red-500/40 rounded-xl p-3.5 text-xs text-red-200 font-medium shadow-lg space-y-2">
@@ -990,28 +998,30 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     </div>
   </div>
 
-  <!-- MIDDLE SECTION: Preview on Left, Controls on Right (Step 3 & 4 of user framework) -->
-  <div class="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-6 items-start">
-    
-    <!-- LEFT: Streaming Preview Box + Metrics + Quick-Clip (Step 3) -->
+  <!-- STUDIO GRID: monitor stage + caption & layout settings -->
+  <div class="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-6 items-start order-2 w-full">
+
+    <!-- LEFT: monitor stage + session stats + quick-clip -->
     <div id="live-preview-container" class="space-y-4">
-      <div class="relative w-full aspect-video bg-[#0E0C13] border border-white/10 rounded-2xl overflow-hidden shadow-2xl flex items-center justify-center">
-        <div id="live-preview" class="absolute inset-0 flex items-center justify-center">
+      <div class="relative w-full aspect-video bg-black border border-white/10 rounded-2xl overflow-hidden flex items-center justify-center">
+        <div id="live-preview" class="absolute inset-0"></div>
+        <div id="live-preview-empty" class="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div class="text-center text-zinc-500 space-y-2 p-6">
             <div class="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mx-auto text-zinc-400">
               <i data-lucide="radio" class="w-6 h-6"></i>
             </div>
-            <div class="text-sm font-semibold text-zinc-300">Stream Preview Standby</div>
-            <p class="text-xs text-zinc-500 max-w-sm">The live stream and speaker tracking will display here when clipping begins.</p>
+            <div class="text-sm font-semibold text-zinc-300">No stream connected</div>
+            <p class="text-xs text-zinc-500 max-w-sm">The live source appears here while you monitor. Nothing is being recorded right now.</p>
           </div>
         </div>
-        <div class="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[10px] font-bold uppercase tracking-wider text-zinc-300 pointer-events-none">
+        <div id="live-feed-badge" class="hidden absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[10px] font-bold uppercase tracking-wider text-zinc-300 pointer-events-none">
           <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
           <span>Live Feed</span>
         </div>
       </div>
 
-      <!-- Live Stream Stats Bar -->
+      <!-- Session stats — every value is rendered from real session state;
+           idle values are placeholders that cannot read as measurements. -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 bg-[#14121A] border border-white/10 rounded-xl text-xs">
         <div>
           <span class="text-[10px] uppercase font-bold text-zinc-500 block">Session Time</span>
@@ -1019,15 +1029,15 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         </div>
         <div>
           <span class="text-[10px] uppercase font-bold text-zinc-500 block">Loudness (RMS)</span>
-          <span id="live-loudness" class="text-sm font-extrabold text-amber-400 font-mono">-18 dB</span>
+          <span id="live-loudness" class="text-sm font-extrabold text-amber-400 font-mono">—</span>
         </div>
         <div>
-          <span class="text-[10px] uppercase font-bold text-zinc-500 block">Transcribed</span>
-          <span id="live-transcribed" class="text-sm font-extrabold text-emerald-400 font-mono">0 words</span>
+          <span class="text-[10px] uppercase font-bold text-zinc-500 block">Transcribed up to</span>
+          <span id="live-transcribed" class="text-sm font-extrabold text-emerald-400 font-mono">—</span>
         </div>
         <div>
           <span class="text-[10px] uppercase font-bold text-zinc-500 block">Live Chat</span>
-          <span id="live-chat-stat" class="text-sm font-extrabold text-purple-400">Active</span>
+          <span id="live-chat-chip" class="text-sm font-extrabold text-purple-400">Standby</span>
         </div>
       </div>
 
@@ -1059,25 +1069,28 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <i data-lucide="layout" class="w-3.5 h-3.5 text-violet-400"></i>
           <span>Frame Layout</span>
         </label>
-        <select id="live-frame-layout" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
+        <select id="live-frame-layout" onchange="syncLiveCaptionOptions()" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
           <option value="stream_only" selected>Natural Full-Frame — the whole stream, cropped to 9:16 (default)</option>
           <option value="split">Speed 40/60 — Streamer Webcam top (40%), Gameplay bottom (60%)</option>
           <option value="face_only">Only Facecam (Speaker-Locked 9:16)</option>
         </select>
-        <p class="text-[11px] text-zinc-500">Full-frame keeps the stream natural in one 9:16 frame. Speed layout: 40% top streamer webcam with 60% bottom gameplay, and captions in between.</p>
+        <p class="text-[11px] text-zinc-500">Full-frame keeps the stream natural in one 9:16 frame. Speed layout: 40% top streamer webcam with 60% bottom gameplay, and captions can sit at the seam between them.</p>
       </div>
 
-      <!-- 2. Captions Layout (Positioning / Placement) -->
+      <!-- 2. Caption position — the option set is a function of the frame
+           layout above (syncLiveCaptionOptions): full-frame and facecam
+           offer Bottom / Lower-third / Top; only split offers the seam. -->
       <div class="space-y-1.5">
         <label for="live-caption-layout" class="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
           <i data-lucide="align-vertical-space-around" class="w-3.5 h-3.5 text-amber-400"></i>
-          <span>Captions Layout</span>
+          <span>Caption Position</span>
         </label>
         <select id="live-caption-layout" class="w-full bg-[#1F1C27] border border-white/15 focus:border-red-500 rounded-xl px-3 py-2.5 text-xs text-white font-medium focus:outline-none transition cursor-pointer">
-          <option value="middle" selected>Middle Heading Area (Between Facecam &amp; Gameplay)</option>
-          <option value="bottom">Bottom Lower-Third (Optimal for Shorts &amp; Reels)</option>
-          <option value="top">Top Third</option>
+          <option value="bottom" selected>Bottom — lower third (best for Shorts &amp; Reels)</option>
+          <option value="lower-third">Lower-third — just above the bottom edge</option>
+          <option value="top">Top third</option>
         </select>
+        <p id="live-caption-help" class="text-[11px] text-zinc-500">Full-frame: captions sit at the bottom, lower-third or top of the 9:16 frame. The seam position exists only on the split layout.</p>
       </div>
 
       <!-- 3. Caption Style -->
@@ -1107,13 +1120,16 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         <p class="text-[11px] text-zinc-500">Transcribes speech and renders strictly in Roman alphabet. Never outputs Devanagari Hindi.</p>
       </div>
 
-      <!-- Dual-Judge & Peak Tuning (PeakCut Engine) -->
-      <div class="border-t border-white/10 pt-3 space-y-3">
+      <!-- Advanced settings: peak sensitivity, judges, clip length -->
+      <details id="live-advanced" class="border-t border-white/10 pt-3">
+        <summary class="text-xs font-bold text-zinc-300 uppercase tracking-wider cursor-pointer select-none">Advanced settings</summary>
+        <div class="space-y-3 pt-3">
         <div class="flex items-center justify-between text-xs">
           <span class="font-bold text-zinc-300 uppercase tracking-wider">Peak Sensitivity</span>
           <span id="live-sens-val" class="font-mono text-red-400 font-bold">60</span>
         </div>
         <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="document.getElementById('live-sens-val').textContent=this.value" class="w-full accent-red-500">
+        <p class="text-[11px] text-zinc-500">60 is right for most streams · 70–80 for quiet streams · 40–50 for very loud, hype-heavy streams. Higher sensitivity makes more clips, with more false alarms.</p>
 
         <div class="grid grid-cols-2 gap-2 text-xs">
           <div>
@@ -1132,24 +1148,63 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
             </select>
           </div>
         </div>
+        <p class="text-[11px] text-zinc-500">Judges: a second check double-checks each detected moment before a clip is cut. “Both agree” is stricter; “Either judge” clips more moments.</p>
 
         <input id="live-per-hour" type="hidden" value="3">
         <input id="live-min-gap" type="hidden" value="0">
         <input id="live-buffer" type="hidden" value="20">
         <input id="live-mustclip" type="hidden" value="0">
         <input id="live-triggers" type="hidden" value="clip it, clip that">
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- ACTIVE SESSION CONSOLE (borrowing: B's equal-weight console grid) —
+       monitor / chat / clips / captions at equal weight. Hidden while idle;
+       every value inside is rendered from the live session object only. -->
+  <div id="live-panel" class="hidden order-3 w-full">
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+      <div class="bg-[#14121A] border border-white/10 rounded-2xl p-4 space-y-3">
+        <h3 class="text-sm font-extrabold text-white flex items-center gap-2"><i data-lucide="activity" class="w-4 h-4 text-red-400"></i>Monitor</h3>
+        <div id="live-loudness-bars" class="flex items-end gap-[2px] h-12 rounded-lg bg-black/40 border border-white/5 p-1.5 overflow-hidden"></div>
+        <div id="live-feed" class="space-y-2 max-h-56 overflow-y-auto">
+          <p class="text-xs text-zinc-500 text-center pt-4">Peaks will appear here when a segment is much louder than the recent baseline.</p>
+        </div>
+        <div class="border-t border-white/5 pt-2 space-y-1.5">
+          <div class="text-[10px] uppercase font-bold text-zinc-500">Live transcript</div>
+          <div id="live-transcript" class="space-y-1 max-h-32 overflow-y-auto"></div>
+        </div>
+        <div class="border-t border-white/5 pt-2 space-y-1.5">
+          <div class="text-[10px] uppercase font-bold text-zinc-500">Clip checks</div>
+          <div id="live-verdicts" class="space-y-1 max-h-32 overflow-y-auto"></div>
+        </div>
+      </div>
+      <div class="bg-[#14121A] border border-white/10 rounded-2xl p-4 space-y-3">
+        <h3 class="text-sm font-extrabold text-white flex items-center gap-2"><i data-lucide="messages-square" class="w-4 h-4 text-purple-400"></i>Live chat</h3>
+        <p class="text-sm font-extrabold text-white"><span id="live-chat-detail">Standby</span></p>
+        <p class="text-xs text-zinc-500 leading-relaxed">Chat spike detection runs on Twitch streams: a burst of chat activity marks a moment worth clipping. On YouTube and Kick, peaks come from loudness and speech instead.</p>
+      </div>
+      <div class="bg-[#14121A] border border-white/10 rounded-2xl p-4 space-y-3">
+        <h3 class="text-sm font-extrabold text-white flex items-center gap-2"><i data-lucide="scissors" class="w-4 h-4 text-red-400"></i>Clips this session</h3>
+        <p class="text-sm font-extrabold text-white"><span id="live-console-clips-count">0 ready</span></p>
+        <p id="live-console-latest" class="text-xs text-zinc-500 leading-relaxed">No clips yet — detected peaks and manual “Clip Last” cuts appear in the clips list below.</p>
+      </div>
+      <div class="bg-[#14121A] border border-white/10 rounded-2xl p-4 space-y-3">
+        <h3 class="text-sm font-extrabold text-white flex items-center gap-2"><i data-lucide="captions" class="w-4 h-4 text-amber-400"></i>Captions this session</h3>
+        <p id="live-session-settings" class="text-xs text-zinc-400 leading-relaxed">Caption settings for this session appear here once monitoring starts.</p>
       </div>
     </div>
   </div>
 
-  <!-- BOTTOM SECTION: Automatic Live Clipping & Ready to Export (Step 5 of user framework) -->
-  <div class="space-y-4 pt-2">
+  <!-- GENERATED CLIPS -->
+  <div class="space-y-4 pt-2 order-4 w-full">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 class="text-base font-extrabold text-white flex items-center gap-2">
           <i data-lucide="film" class="w-4 h-4 text-red-400"></i>
           <span id="live-clip-heading">Automatic Live Clips (Ready to Export)</span>
-          <span id="live-clips-count-badge" class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">5 Ready</span>
+          <span id="live-clips-count-badge" class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">0 Ready</span>
         </h3>
         <p id="live-clip-description" class="text-xs text-zinc-400 mt-0.5">Moments detected and clipped live with word-by-word karaoke captions, styled in 9:16 vertical.</p>
       </div>
@@ -1170,16 +1225,16 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     </div>
   </div>
 
-  <!-- SAVED STREAMERS & 24/7 AUTO-WATCH (Integrated inside this page) -->
-  <div id="legacy-live-creators" class="bg-[#14121A] border border-white/10 rounded-2xl p-5 shadow-xl space-y-4 mt-6">
+  <!-- SAVED AUTHORIZED CHANNELS -->
+  <div id="legacy-live-creators" class="bg-[#14121A] border border-white/10 rounded-2xl p-5 shadow-xl space-y-4 order-6 w-full">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <div class="w-9 h-9 rounded-xl bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center shrink-0">
           <i data-lucide="users" class="w-5 h-5"></i>
         </div>
         <div>
-          <h3 class="text-sm font-extrabold text-white">Saved Streamers (24/7 Auto-Clipping)</h3>
-          <p class="text-xs text-zinc-400">Save your favorite streamers once. When they go live, Clipvoro records and creates clips automatically without pasting links.</p>
+          <h3 class="text-sm font-extrabold text-white">Saved channels</h3>
+          <p class="text-xs text-zinc-400">Save channels you are authorized to clip. With “Record automatically” on for a channel, Clipvoro checks it about once a minute while this app is running and starts recording when it goes live — no link pasting needed.</p>
         </div>
       </div>
       <button onclick="loadCreators()" class="text-xs text-red-400 hover:underline font-bold flex items-center gap-1">
@@ -1195,6 +1250,18 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 
     <div id="creator-list" class="space-y-3 pt-2">
       <!-- Creators render here -->
+    </div>
+
+    <div class="border-t border-white/10 pt-4 space-y-3">
+      <h4 class="text-xs font-extrabold text-white uppercase tracking-wider">Watch a channel link</h4>
+      <p class="text-xs text-zinc-500">Watching checks the channel about once a minute while this app is running; recording starts by itself when it goes live.</p>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input id="watch-url" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+        <button onclick="addWatchChannel()" class="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-5 py-2 rounded-xl transition shrink-0">+ Watch channel</button>
+      </div>
+      <div id="watch-list" class="space-y-2">
+        <p class="text-xs text-zinc-500">No channels being watched yet.</p>
+      </div>
     </div>
   </div>
 
@@ -1930,7 +1997,84 @@ async function twitchToggleAuto(btn) {
   finally { loadTwitchPanel(); }
 }
 
+// ── Live truth: every live-state value on this page is rendered from the
+// real session object (or the capabilities/entitlements response). Static
+// HTML ships only idle placeholders; this renderer is the single place the
+// idle state is written, and pollLive overwrites it from session data. ──
+function renderLiveIdleState() {
+  if (liveSession && liveSession.status === 'recording') return;
+  setLivePill(false);
+  if (!liveSession) {
+    const t = document.getElementById('live-time'); if (t) t.textContent = '0:00:00';
+    const panel = document.getElementById('live-panel'); if (panel) panel.classList.add('hidden');
+  }
+  const loud = document.getElementById('live-loudness'); if (loud) loud.textContent = '—';
+  const chip = document.getElementById('live-chat-chip'); if (chip) chip.textContent = 'Standby';
+  const detail = document.getElementById('live-chat-detail'); if (detail) detail.textContent = 'Standby — chat appears here once monitoring starts.';
+  const badge = document.getElementById('live-feed-badge'); if (badge) badge.classList.add('hidden');
+}
+
+// Caption position is a function of the SELECTED frame layout: full-frame
+// and facecam layouts offer Bottom / Lower-third / Top; only the split
+// layout offers the seam ('middle') position. Switching layouts rebuilds
+// the option set and keeps the user's choice whenever it still exists.
+const LIVE_CAPTION_OPTIONS = {
+  stream_only: [['bottom', 'Bottom — lower third (best for Shorts & Reels)'], ['lower-third', 'Lower-third — just above the bottom edge'], ['top', 'Top third']],
+  face_only: [['bottom', 'Bottom — lower third (best for Shorts & Reels)'], ['lower-third', 'Lower-third — just above the bottom edge'], ['top', 'Top third']],
+  split: [['middle', 'Middle — at the seam between facecam & gameplay'], ['bottom', 'Bottom — lower third'], ['lower-third', 'Lower-third — just above the bottom edge'], ['top', 'Top third']],
+};
+function syncLiveCaptionOptions() {
+  const fl = document.getElementById('live-frame-layout');
+  const sel = document.getElementById('live-caption-layout');
+  if (!fl || !sel) return;
+  const opts = LIVE_CAPTION_OPTIONS[fl.value] || LIVE_CAPTION_OPTIONS.stream_only;
+  const prev = sel.value;
+  sel.innerHTML = opts.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join('');
+  sel.value = opts.some(([v]) => v === prev) ? prev : (fl.value === 'split' ? 'middle' : 'bottom');
+  const help = document.getElementById('live-caption-help');
+  if (help) help.textContent = fl.value === 'split'
+    ? 'Split layout: captions can sit at the seam between facecam and gameplay, or at the bottom, lower-third or top.'
+    : 'Full-frame: captions sit at the bottom, lower-third or top of the 9:16 frame. The seam position exists only on the split layout.';
+}
+
+// Live-minute usage, rendered verbatim from the capabilities response
+// (which reads the entitlements ledger server-side). Never hard-coded.
+function renderLiveUsage() {
+  const el = document.getElementById('live-usage');
+  if (!el) return;
+  if (liveCapabilities.mode === 'local') {
+    el.textContent = 'Local mode: sessions run on this device, so live minutes are not metered here.';
+    return;
+  }
+  if (liveCapabilities.mode !== 'control') { el.textContent = ''; return; }
+  const u = liveCapabilities.liveUsage;
+  if (!u) {
+    el.textContent = 'Real live clipping uses live minutes from a paid plan. The interactive demo below is free and uses none.';
+    return;
+  }
+  const usedMin = Math.floor((u.usedSec || 0) / 60);
+  if (u.monthlySec === null || u.monthlySec === undefined) {
+    el.textContent = `${usedMin} min used this month · ${u.tier} plan: no cap on session length or monthly live minutes — fair use applies.`;
+  } else {
+    el.textContent = `${usedMin} of ${Math.round(u.monthlySec / 60)} live minutes used this month · up to ${Math.round((u.sessionSec || 0) / 60)} min per session · unused minutes reset on the 1st.`;
+  }
+}
+
+// The demo is a compact collapsible card below the production controls.
+// Entitled users (paid/founder) start with it collapsed — production
+// controls come first; everyone else starts with it open.
+function toggleLiveDemo(force) {
+  const card = document.getElementById('live-demo-card');
+  const btn = document.getElementById('demo-toggle-btn');
+  if (!card) return;
+  const collapsed = typeof force === 'boolean' ? force : !card.classList.contains('is-collapsed');
+  card.classList.toggle('is-collapsed', collapsed);
+  if (btn) btn.textContent = collapsed ? 'Show demo' : 'Hide demo';
+}
+
 async function initLiveDashboard() {
+  renderLiveIdleState();
+  syncLiveCaptionOptions();
   loadTwitchPanel();
   await refreshLiveCapabilities();
   if (liveCapabilities.mode === 'local') {
@@ -1961,6 +2105,9 @@ async function refreshLiveCapabilities() {
     document.getElementById('live-clip-description').textContent = 'Export a detected peak or a recent recording window.';
   }
   if (off && currentPage === 'live') showLiveError('Live clipping is currently unavailable.');
+  renderLiveUsage();
+  if (liveCapabilities.liveUsage || liveCapabilities.mode === 'local') toggleLiveDemo(true);
+  if (!liveSession) renderLiveIdleState();
 }
 
 function resumeRemoteLive() {
@@ -3930,11 +4077,11 @@ function showLiveError(msg) {
       txt.innerHTML = `
         <div class="flex items-center gap-2 font-bold text-sm text-amber-300">
           <span>⏳</span>
-          <span>Upcoming Live Stream — 24/7 Auto-Watch Engaged</span>
+          <span>Upcoming Live Stream</span>
         </div>
         <p class="text-xs text-amber-200/90 leading-relaxed mt-1">
           ${escapeHtml(cleanMsg)}.
-          <br><span class="font-semibold text-emerald-300">Clipvoro is monitoring this channel.</span> Recording and 9:16 vertical clipping will begin automatically the exact second the stream goes live!
+          <br>To catch it automatically, add this channel under <span class="font-semibold text-emerald-300">Saved channels</span> below with auto-record on — recording then starts when the channel goes live, while this app is running.
         </p>
       `;
     }
@@ -4027,7 +4174,7 @@ async function startLive() {
         url,
         autoMode: true,
         frameLayout: document.getElementById('live-frame-layout')?.value || 'stream_only',
-        captionLayout: document.getElementById('live-caption-layout')?.value || 'middle',
+        captionLayout: document.getElementById('live-caption-layout')?.value || 'bottom',
         captionLang: document.getElementById('live-lang')?.value || 'hinglish',
         captionStyle: document.getElementById('live-style')?.value || 'hormozi',
         sensitivity: Number(document.getElementById('live-sensitivity')?.value || 60),
@@ -4057,7 +4204,7 @@ async function startLive() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = '<i data-lucide="play" class="w-4 h-4 fill-white"></i><span>Start Live Clipping</span>';
+      btn.innerHTML = '<i data-lucide="play" class="w-4 h-4 fill-white"></i><span>Start monitoring</span>';
       window.lucide?.createIcons();
     }
   }
@@ -4074,6 +4221,11 @@ async function stopLive() {
   setAutoStatus('', '');
   clearInterval(livePollTimer);
   document.getElementById('live-stop-btn').classList.add('hidden');
+  // Session over: the stats bar returns to idle truth as one transition —
+  // no frozen loudness/chat values from the finished session.
+  const loud = document.getElementById('live-loudness'); if (loud) loud.textContent = '—';
+  const chip = document.getElementById('live-chat-chip'); if (chip) chip.textContent = 'Standby';
+  const badge = document.getElementById('live-feed-badge'); if (badge) badge.classList.add('hidden');
 }
 
 function setLivePill(recording) {
@@ -4149,8 +4301,13 @@ async function pollLive() {
     }
     // Also load all clips across active & recent sessions
     loadAllLiveClips();
-    if (!liveSession) return;
+    if (!liveSession) { renderLiveIdleState(); return; }
     syncAutoStatus();
+    // Active session: show the console grid + feed badge from real state.
+    document.getElementById('live-panel')?.classList.remove('hidden');
+    document.getElementById('live-feed-badge')?.classList.toggle('hidden', liveSession.status !== 'recording');
+    const settingsEl = document.getElementById('live-session-settings');
+    if (settingsEl) settingsEl.textContent = `Language: ${liveSession.captionLang || '—'} · Style: ${liveSession.captionStyle || '—'} · Frame layout: ${liveSession.frameLayout || '—'} · Caption position: ${liveSession.captionLayout || '—'}`;
     const titleEl = document.getElementById('live-title');
     if (titleEl && liveSession.title) titleEl.textContent = liveSession.title;
     updateLivePreview(liveSession);
@@ -4159,8 +4316,10 @@ async function pollLive() {
     if (timeEl) timeEl.textContent = fmtClock(liveSession.elapsedSeconds);
 
     const loudEl = document.getElementById('live-loudness');
-    if (loudEl && liveSession.lastLoudness) {
-      loudEl.textContent = `${liveSession.lastLoudness.rmsDb} dB RMS`;
+    if (loudEl) {
+      // A number only when the session actually measured one — never a
+      // placeholder that could be mistaken for a measurement.
+      loudEl.textContent = liveSession.lastLoudness ? `${liveSession.lastLoudness.rmsDb} dB RMS` : '—';
     }
 
     const transEl = document.getElementById('live-transcribed');
@@ -4176,6 +4335,11 @@ async function pollLive() {
     if (liveSession.status !== 'recording') {
       setLivePill(false);
       clearInterval(livePollTimer);
+      // Ended session: stats return to idle truth instead of freezing the
+      // last measured frame (the clips list below keeps the results).
+      const loudEl2 = document.getElementById('live-loudness'); if (loudEl2) loudEl2.textContent = '—';
+      const chip2 = document.getElementById('live-chat-chip'); if (chip2) chip2.textContent = 'Standby';
+      document.getElementById('live-feed-badge')?.classList.add('hidden');
       if (liveSession.error) showLiveError(liveSession.error);
     }
   } catch { /* transient; next poll retries */ }
@@ -4195,6 +4359,19 @@ function renderLoudness(history, appendOne) {
 }
 
 function renderLiveInsight(s) {
+  // Chat state first: the stats-bar chip (#live-chat-chip) and the console
+  // detail are written from the session's real chatOn/chatTotal fields —
+  // this is the ONLY writer of chat state on the page.
+  const chip = document.getElementById('live-chat-chip');
+  if (chip) {
+    chip.textContent = s.chatOn ? `${s.chatTotal || 0} msgs · live` : (s.chatTotal ? `${s.chatTotal} msgs` : 'Standby');
+  }
+  const detail = document.getElementById('live-chat-detail');
+  if (detail) {
+    detail.textContent = s.chatOn
+      ? `${s.chatTotal || 0} messages so far · live`
+      : (s.chatTotal ? `${s.chatTotal} messages this session` : 'Chat is not connected for this stream — spike detection uses loudness and speech.');
+  }
   const tBox = document.getElementById('live-transcript');
   if (!tBox) return;
   if (tBox) {
@@ -4209,10 +4386,6 @@ function renderLiveInsight(s) {
     vBox.innerHTML = verdicts.length
       ? verdicts.map(v => `<p class="text-[11px] text-zinc-400"><span class="font-mono text-zinc-500">@ ${fmtClock(v.t)}</span> ${escapeHtml(v.result)}</p>`).join('')
       : '<p class="text-xs text-zinc-500">Every AI check — clipped or skipped, and why — shows up here.</p>';
-  }
-  const chip = document.getElementById('live-chat-chip');
-  if (chip) {
-    chip.textContent = s.chatOn ? `${s.chatTotal || 0} msgs · live` : (s.chatTotal ? `${s.chatTotal} msgs` : 'Twitch only');
   }
   const tr = document.getElementById('live-transcribed');
   if (tr) tr.textContent = s.transcribedUpTo ? fmtClock(s.transcribedUpTo) : '—';
@@ -4349,13 +4522,21 @@ function renderLiveClips(sessionClips) {
   const list = document.getElementById('live-clips-list');
   if (!list) return;
 
-  // Show clips cut from THIS active live stream ONLY. Never display random clips from past/other streamers!
+  // Clips come from real data only: the active session's own clip array,
+  // or — with no session — the owner-authorized list fetched from
+  // /api/live/clips (allLiveClipsCache). The badge is always derived from
+  // that same array, so it can never disagree with the list under it.
   const clipsToShow = (liveSession && Array.isArray(liveSession.clips))
     ? liveSession.clips
-    : (Array.isArray(sessionClips) && sessionClips.length > 0 ? sessionClips : []);
+    : (Array.isArray(sessionClips) && sessionClips.length > 0 ? sessionClips : allLiveClipsCache);
 
+  const readyCount = clipsToShow.filter(c => c.status === 'ready').length;
   const badge = document.getElementById('live-clips-count-badge');
-  if (badge) badge.textContent = `${clipsToShow.filter(c => c.status === 'ready').length} Ready`;
+  if (badge) badge.textContent = `${readyCount} Ready`;
+  const consoleCount = document.getElementById('live-console-clips-count');
+  if (consoleCount) consoleCount.textContent = `${readyCount} ready · ${clipsToShow.length} total this session`;
+  const latest = document.getElementById('live-console-latest');
+  if (latest && clipsToShow.length) latest.textContent = `Latest: ${clipsToShow[0].reason || 'Stream highlight'} · @ ${fmtClock(clipsToShow[0].startSec)} · ${clipsToShow[0].status}`;
 
   const newSig = clipsToShow.map(c => `${c.id}:${c.status}:${c.downloadUrl || ''}`).join('|');
   // Avoid re-rendering DOM every 3s if nothing changed, which stops video playback/preview from reloading!
@@ -4366,7 +4547,7 @@ function renderLiveClips(sessionClips) {
 
   if (clipsToShow.length) {
     list.innerHTML = clipsToShow.map(clipCardHtml).join('');
-  } else {
+  } else if (liveSession && liveSession.status === 'recording') {
     list.innerHTML = `
       <div class="col-span-full p-8 text-center bg-[#14121A] border border-white/10 rounded-2xl text-zinc-500 space-y-3">
         <div class="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center mx-auto animate-pulse">
@@ -4374,6 +4555,14 @@ function renderLiveClips(sessionClips) {
         </div>
         <p class="text-sm font-semibold text-zinc-200">Recording Live Stream Buffer</p>
         <p class="text-xs text-zinc-400 max-w-md mx-auto">The stream is actively recording into the buffer. Clips will appear here automatically when exciting moments happen, or you can click <strong>"Clip Last 30s / 45s / 60s"</strong> above to cut a moment right now.</p>
+      </div>
+    `;
+  } else {
+    list.innerHTML = `
+      <div class="col-span-full p-8 text-center bg-[#14121A] border border-white/10 rounded-2xl text-zinc-500 space-y-2">
+        <i data-lucide="scissors" class="w-8 h-8 mx-auto text-zinc-600"></i>
+        <p class="text-sm font-semibold text-zinc-300">No clips cut yet in this live session</p>
+        <p class="text-xs text-zinc-500 max-w-md mx-auto">Start monitoring above and clips will appear here as moments are detected, or use the manual "Clip Last" buttons during a session to cut a moment right away.</p>
       </div>
     `;
   }
