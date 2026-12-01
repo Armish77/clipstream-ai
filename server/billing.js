@@ -43,11 +43,14 @@ export function createBillingManager(dataDir, persister = null) {
             adminLedger: Array.isArray(parsed.adminLedger) ? parsed.adminLedger : [],
             adminTx: (parsed.adminTx && typeof parsed.adminTx === 'object') ? parsed.adminTx : {},
             burnedRecoveryNonces: (parsed.burnedRecoveryNonces && typeof parsed.burnedRecoveryNonces === 'object') ? parsed.burnedRecoveryNonces : {},
+            webhookEvents: (parsed.webhookEvents && typeof parsed.webhookEvents === 'object') ? parsed.webhookEvents : {},
+            refunds: Array.isArray(parsed.refunds) ? parsed.refunds : [],
+            refundTx: (parsed.refundTx && typeof parsed.refundTx === 'object') ? parsed.refundTx : {},
           };
         }
       }
     } catch {}
-    return { wallets: {}, usedPayments: {}, adminLedger: [], adminTx: {}, burnedRecoveryNonces: {} };
+    return { wallets: {}, usedPayments: {}, adminLedger: [], adminTx: {}, burnedRecoveryNonces: {}, webhookEvents: {}, refunds: [], refundTx: {} };
   }
 
   function saveStore(store) {
@@ -262,6 +265,197 @@ export function createBillingManager(dataDir, persister = null) {
     };
   }
 
+  // ── Shared exactly-once crediting core ─────────────────────────────────
+  // Both the browser verify path and the Razorpay webhook credit through
+  // this ONE function. The pack, amount and currency are taken from the
+  // ORDER's server-side notes (never from the caller), and the payment id
+  // is recorded in usedPayments in the same atomic store write as the
+  // credit itself — so any number of deliveries/retries of the same
+  // payment credit exactly once.
+  function applyOrderCredit({ order, paymentId, source }) {
+    const notes = order?.notes || {};
+    const pack = CREDIT_PACKS.find(p => p.id === notes.packId);
+    if (!pack) throw new Error('This order does not record a valid credit pack.');
+    if (Number(order.amount) !== pack.amountPaise) throw new Error('Order amount does not match the credit pack.');
+    if (order.currency != null && String(order.currency).toUpperCase() !== 'INR') {
+      throw new Error('Order currency does not match the credit pack.');
+    }
+    const walletId = sanitizeWalletId(notes.walletId);
+    if (!notes.walletId) throw new Error('This order does not record a wallet.');
+    const store = loadStore();
+    if (store.usedPayments[paymentId]) {
+      return { ...getOrCreateWallet(walletId), duplicate: true };
+    }
+    if (!store.wallets[walletId]) {
+      store.wallets[walletId] = { credits: FREE_STARTER_CREDITS, nonce: randomBytes(4).toString('hex'), history: [] };
+    }
+    const w = store.wallets[walletId];
+    w.credits += pack.credits;
+    w.isPaid = true;
+    w.planName = pack.name;
+    w.nonce = randomBytes(4).toString('hex');
+    w.updatedAt = new Date().toISOString();
+    w.history = [
+      { type: 'purchase', credits: pack.credits, amountInr: pack.priceInr, paymentId, note: pack.name, via: source, at: new Date().toISOString() },
+      ...(w.history || []).slice(0, 19),
+    ];
+    store.usedPayments[paymentId] = { walletId, packId: pack.id, at: new Date().toISOString(), via: source };
+    saveStore(store);
+    return {
+      walletId, credits: w.credits, isPaid: true, planName: w.planName,
+      history: w.history.slice(0, 10),
+      recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
+      duplicate: false,
+    };
+  }
+
+  async function fetchGatewayOrder(orderId) {
+    const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+    try {
+      const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      const order = await res.json();
+      if (!res.ok) throw new Error('order lookup failed');
+      return order;
+    } catch {
+      throw new Error('Could not verify this order with Razorpay. Please try again.');
+    }
+  }
+
+  // ── Razorpay webhook (P2/MM-1002) ───────────────────────────────────────
+  // A payment whose browser dies before /api/billing/verify still credits:
+  // Razorpay delivers payment.captured to /api/billing/webhook, signed with
+  // the webhook secret (HMAC-SHA256 over the RAW body). Crediting goes
+  // through applyOrderCredit, so a webhook that arrives after a successful
+  // browser verify (or a duplicate webhook delivery) is a no-op. Deliveries
+  // are also deduplicated by their x-razorpay-event-id when present.
+  function getWebhookSecret() {
+    return process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET || '';
+  }
+
+  function verifyWebhookSignature(rawBody, signature) {
+    const secret = getWebhookSecret();
+    if (!secret) throw new Error('Razorpay webhook secret is not configured.');
+    const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
+    const a = Buffer.from(String(signature || ''));
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  async function handleWebhook({ rawBody, signature, eventId = null }) {
+    if (!verifyWebhookSignature(rawBody, signature)) {
+      throw new Error('Webhook signature verification failed.');
+    }
+    let payload;
+    try { payload = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody)); }
+    catch { throw new Error('Webhook payload is not valid JSON.'); }
+    const store = loadStore();
+    const dedupeKey = eventId ? String(eventId).slice(0, 128) : null;
+    if (dedupeKey && store.webhookEvents[dedupeKey]) {
+      return { ok: true, duplicate: true, credited: false };
+    }
+    const record = (entry) => {
+      if (!dedupeKey) return;
+      const fresh = loadStore();
+      fresh.webhookEvents[dedupeKey] = { at: new Date().toISOString(), ...entry };
+      const keys = Object.keys(fresh.webhookEvents);
+      if (keys.length > 2000) {
+        const pruned = {};
+        for (const k of keys.slice(keys.length - 2000)) pruned[k] = fresh.webhookEvents[k];
+        fresh.webhookEvents = pruned;
+      }
+      saveStore(fresh);
+    };
+    const event = String(payload?.event || '');
+    if (event !== 'payment.captured') {
+      record({ event, result: 'ignored' });
+      return { ok: true, ignored: true, credited: false, event };
+    }
+    const entity = payload?.payload?.payment?.entity || {};
+    const paymentId = String(entity.id || '');
+    const orderId = String(entity.order_id || '');
+    if (!paymentId || !orderId || entity.status !== 'captured') {
+      record({ event, paymentId: paymentId || null, result: 'unresolved' });
+      return { ok: true, unresolved: true, credited: false };
+    }
+    let order;
+    try { order = await fetchGatewayOrder(orderId); }
+    catch {
+      // Unknown/unfetchable order: never credit, never throw at the
+      // webhook — record it so the founder can reconcile manually.
+      record({ event, paymentId, result: 'unresolved' });
+      return { ok: true, unresolved: true, credited: false };
+    }
+    try {
+      const result = applyOrderCredit({ order, paymentId, source: 'webhook' });
+      record({ event, paymentId, result: result.duplicate ? 'duplicate' : 'credited' });
+      return { ok: true, credited: !result.duplicate, duplicate: Boolean(result.duplicate), walletId: result.walletId, credits: result.credits };
+    } catch (err) {
+      record({ event, paymentId, result: 'rejected', error: err.message });
+      return { ok: true, unresolved: true, credited: false, error: err.message };
+    }
+  }
+
+  // ── Refund records (P2/MM-1002) ─────────────────────────────────────────
+  // Record-keeping ONLY: creating a refund record never moves credits and
+  // never calls Razorpay — the founder executes the actual refund in the
+  // Razorpay dashboard (manual initiation) and records it here. Every
+  // record and every status change lands in the append-only refunds audit
+  // trail, keyed by an idempotency tx id like founder credit operations.
+  const REFUND_STATUSES = ['recorded', 'processed', 'rejected'];
+  function recordRefund({ txId, paymentId, amountInr, reason = '', adminEmail = '' } = {}) {
+    const cleanTxId = String(txId || '').trim();
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(cleanTxId)) throw new Error('A valid transaction id is required.');
+    const store = loadStore();
+    const prior = store.refundTx[cleanTxId];
+    if (prior) {
+      if (prior.paymentId !== String(paymentId || '') || prior.amountInr !== Number(amountInr)) {
+        throw new Error('This transaction id was already used for a different refund record.');
+      }
+      return { ...prior, duplicate: true };
+    }
+    const used = store.usedPayments[String(paymentId || '')];
+    if (!used) throw new Error('Unknown payment id: refunds can only be recorded against a credited Razorpay payment.');
+    const pack = CREDIT_PACKS.find(p => p.id === used.packId);
+    const amount = Number(amountInr);
+    if (!Number.isFinite(amount) || amount <= 0 || (pack && amount > pack.priceInr)) {
+      throw new Error(`Refund amount must be between ₹1 and the pack price (₹${pack ? pack.priceInr : '?'}).`);
+    }
+    const at = new Date().toISOString();
+    const entry = {
+      txId: cleanTxId, at, adminEmail: String(adminEmail || ''),
+      paymentId: String(paymentId), walletId: used.walletId, packId: used.packId,
+      amountInr: amount, reason: String(reason || '').trim().slice(0, 200),
+      status: 'recorded', history: [{ status: 'recorded', at, adminEmail: String(adminEmail || '') }],
+    };
+    store.refunds = [...(store.refunds || []), entry];
+    store.refundTx = { ...(store.refundTx || {}), [cleanTxId]: entry };
+    saveStore(store);
+    return { ...entry, duplicate: false };
+  }
+
+  function updateRefundStatus({ txId, status, adminEmail = '' } = {}) {
+    if (!REFUND_STATUSES.includes(status)) throw new Error(`Refund status must be one of: ${REFUND_STATUSES.join(', ')}.`);
+    const store = loadStore();
+    const entry = (store.refunds || []).find(r => r.txId === String(txId || ''));
+    if (!entry) throw new Error('Refund record not found.');
+    const at = new Date().toISOString();
+    entry.status = status;
+    entry.history = [...(entry.history || []), { status, at, adminEmail: String(adminEmail || '') }];
+    if (store.refundTx[entry.txId]) store.refundTx[entry.txId] = entry;
+    saveStore(store);
+    return { ...entry };
+  }
+
+  function listRefunds({ limit = 50, offset = 0 } = {}) {
+    const store = loadStore();
+    const all = [...(store.refunds || [])].reverse();
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
+    const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+    return { total: all.length, entries: all.slice(safeOffset, safeOffset + safeLimit) };
+  }
+
   async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
     if (!isGatewayConfigured()) throw new Error('Razorpay keys are not configured.');
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
@@ -279,58 +473,15 @@ export function createBillingManager(dataDir, persister = null) {
     // The signature proves the payment happened; it does NOT prove which
     // pack was paid for. Fetch the order and credit the pack recorded in
     // its notes at creation time — never a packId chosen by the client.
-    const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
-    let order;
-    try {
-      const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpay_order_id)}`, {
-        headers: { Authorization: `Basic ${auth}` },
-      });
-      order = await res.json();
-      if (!res.ok) throw new Error('order lookup failed');
-    } catch {
-      throw new Error('Could not verify this order with Razorpay. Please try again.');
-    }
+    // Crediting itself is the shared exactly-once core (applyOrderCredit),
+    // also used by the Razorpay webhook.
+    const order = await fetchGatewayOrder(razorpay_order_id);
     const notes = order?.notes || {};
     const pack = CREDIT_PACKS.find(p => p.id === notes.packId);
     if (!pack) throw new Error('This order does not record a valid credit pack.');
     if (packId && packId !== pack.id) throw new Error('Credit pack does not match the paid order.');
-    if (Number(order.amount) !== pack.amountPaise) throw new Error('Order amount does not match the credit pack.');
-    // Currency is verified explicitly, not inferred from the amount: an
-    // order for the same numeric amount in another currency must never
-    // credit an INR pack.
-    if (order.currency != null && String(order.currency).toUpperCase() !== 'INR') {
-      throw new Error('Order currency does not match the credit pack.');
-    }
-
-    const walletId = sanitizeWalletId(notes.walletId || rawWalletId);
-    const store = loadStore();
-    if (store.usedPayments[razorpay_payment_id]) {
-      return getOrCreateWallet(walletId);
-    }
-    if (!store.wallets[walletId]) {
-      store.wallets[walletId] = { credits: FREE_STARTER_CREDITS, nonce: randomBytes(4).toString('hex'), history: [] };
-    }
-    const w = store.wallets[walletId];
-    w.credits += pack.credits;
-    w.isPaid = true;
-    w.planName = pack.name;
-    w.nonce = randomBytes(4).toString('hex');
-    w.updatedAt = new Date().toISOString();
-    w.history = [
-      { type: 'purchase', credits: pack.credits, amountInr: pack.priceInr, paymentId: razorpay_payment_id, note: pack.name, at: new Date().toISOString() },
-      ...(w.history || []).slice(0, 19),
-    ];
-    store.usedPayments[razorpay_payment_id] = { walletId, packId: pack.id, at: new Date().toISOString() };
-    saveStore(store);
-
-    return {
-      walletId,
-      credits: w.credits,
-      isPaid: true,
-      planName: w.planName,
-      history: w.history.slice(0, 10),
-      recoveryCode: signRecoveryCode(walletId, w.credits, w.nonce),
-    };
+    const effectiveOrder = notes.walletId ? order : { ...order, notes: { ...notes, walletId: rawWalletId } };
+    return applyOrderCredit({ order: effectiveOrder, paymentId: razorpay_payment_id, source: 'verify' });
   }
 
   // Holds exist only while this server process is rendering. A restart drops
@@ -561,6 +712,11 @@ export function createBillingManager(dataDir, persister = null) {
     grantCredits,
     applyAdminCredits,
     listAdminCreditLedger,
+    handleWebhook,
+    verifyWebhookSignature,
+    recordRefund,
+    updateRefundStatus,
+    listRefunds,
     grantAdCredit,
     claimReferral,
   };

@@ -3525,6 +3525,31 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // ── Founder-only refund records (P2) ──────────────────────────────────
+  // Record-keeping skeleton: the founder executes refunds manually in the
+  // Razorpay dashboard; these routes only keep the secure record + audit
+  // trail. No live Razorpay refund API is ever called from here.
+  if (url.pathname === '/api/admin/refunds' && req.method === 'POST') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    readJsonBody(req).then(payload => {
+      try {
+        const result = payload?.status
+          ? billing.updateRefundStatus({ txId: payload.txId, status: payload.status, adminEmail: me.email })
+          : billing.recordRefund({ txId: payload?.txId, paymentId: payload?.paymentId, amountInr: payload?.amountInr, reason: payload?.reason || '', adminEmail: me.email });
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (err) { sendJson(res, 400, { error: err.message }); }
+    }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  if (url.pathname === '/api/admin/refunds' && req.method === 'GET') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    const { total, entries } = billing.listRefunds({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
+    sendJson(res, 200, { ok: true, total, entries });
+    return;
+  }
+
 const adChallenges = new Map();
 const usedAdTokens = new Set();
 const AD_WAIT_MS = 15000;
@@ -3686,6 +3711,29 @@ function appendWatermarkToAss(assText, durationSec) {
       try { sendJson(res, 200, { success: true, ...(await billing.createOrder(payload.packId, payload.walletId)) }); }
       catch (err) { sendJson(res, 400, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
+    return;
+  }
+  // Razorpay webhook: raw body required (HMAC over the exact bytes).
+  // Credits payments whose browser never reached /api/billing/verify;
+  // exactly-once is guaranteed by the shared crediting core + the
+  // x-razorpay-event-id dedupe inside billing.handleWebhook.
+  if (url.pathname === '/api/billing/webhook' && req.method === 'POST') {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => { size += c.length; if (size <= 1024 * 1024) chunks.push(c); });
+    req.on('end', async () => {
+      try {
+        const rawBody = Buffer.concat(chunks);
+        const result = await billing.handleWebhook({
+          rawBody,
+          signature: req.headers['x-razorpay-signature'],
+          eventId: req.headers['x-razorpay-event-id'] || null,
+        });
+        sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+    });
     return;
   }
   if (url.pathname === '/api/billing/verify' && req.method === 'POST') {
