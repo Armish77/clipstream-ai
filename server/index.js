@@ -32,6 +32,7 @@ import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSize
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
 import { planFraming, buildDirectorGraph } from './camera-director.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
+import { buildCleanupPlan, parseSilenceDetect, remapCueTimings, wordsFromKaraokeCues } from './speech-cleanup.js';
 
 // Process safety net (added 2026-11-27): jobs live in memory, so one stray
 // async error anywhere (a timer, a background sync, a fire-and-forget
@@ -845,6 +846,36 @@ function planSilenceRemoval(inputVideo, startTime, duration, captions) {
             // select/aselect over these intervals (drift-free joins).
             resolve({ keeps: clean, captions: remapped, removed: removed.filter(([s, e]) => e > s) });
           });
+      });
+  });
+}
+// Speech cleanup (D2): word-timestamp filler excision + pause compression
+// as a non-destructive edit plan (server/speech-cleanup.js). VAD evidence
+// comes from ffmpeg silencedetect over the clip window; when that pass is
+// unavailable the plan falls back to word gaps alone. Returns the same
+// {keeps, captions, removed} shape planSilenceRemoval produces, so the
+// export renders it through the identical single-pass select/aselect cut.
+// The full plan rides along as `cleanup` for stats/preview. Throws when a
+// plan is not usable — the export then falls back to the plain render.
+function planSpeechCleanup(inputVideo, startTime, duration, captions, cleanupConfig) {
+  const build = (vadSilences) => {
+    const plan = buildCleanupPlan({
+      words: wordsFromKaraokeCues(captions),
+      windowStart: 0, windowEnd: duration,
+      config: cleanupConfig || {}, vadSilences,
+    });
+    if (!plan.enabled || !plan.removals.length) throw new Error('speech cleanup found nothing to remove');
+    const keptTotal = plan.keeps.reduce((a, k) => a + (k.end - k.start), 0);
+    if (!plan.keeps.length || keptTotal < 8 || plan.keeps.length > 40) throw new Error('speech cleanup plan not usable');
+    const remapped = remapCueTimings(captions, plan);
+    if (!remapped.length) throw new Error('no captions survive speech cleanup');
+    return { keeps: plan.keeps, captions: remapped, removed: plan.removals.map(r => [r.start, r.end]), cleanup: plan };
+  };
+  return new Promise((resolve, reject) => {
+    execFile('ffmpeg', ['-ss', String(startTime), '-t', String(duration), '-i', inputVideo, '-vn', '-af', 'silencedetect=noise=-38dB:d=0.5', '-f', 'null', '-'],
+      { timeout: 120000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err) { try { resolve(build(null)); } catch (e) { reject(e); } return; }
+        try { resolve(build(parseSilenceDetect(stderr, duration))); } catch (e) { reject(e); }
       });
   });
 }
@@ -4701,6 +4732,34 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
 
+  // Speech cleanup PREVIEW (D2): build the edit plan from a transcript
+  // without rendering anything — no media access, no credit, no files.
+  // The client shows removals/stats/cleaned captions; undo is simply
+  // exporting without the speechCleanup option. Transcript-only input
+  // (segments, karaoke cues or a flat word list), size-capped.
+  if (url.pathname === '/api/speech-cleanup/plan' && req.method === 'POST') {
+    let body = '';
+    let tooBig = false;
+    req.on('data', c => { body += c; if (body.length > 4 * 1024 * 1024) { tooBig = true; req.destroy(); } });
+    req.on('end', () => {
+      if (tooBig) return sendJson(res, 413, { error: 'Transcript too large for a cleanup preview.' });
+      try {
+        const p = JSON.parse(body || '{}');
+        const plan = buildCleanupPlan({
+          segments: Array.isArray(p.segments) ? p.segments : undefined,
+          cues: Array.isArray(p.cues || p.timedCaptions) ? (p.cues || p.timedCaptions) : undefined,
+          words: Array.isArray(p.words) ? p.words : undefined,
+          windowStart: Number(p.windowStart) || 0,
+          windowEnd: Number(p.windowEnd ?? p.duration),
+          config: (p.config && typeof p.config === 'object') ? p.config : (p.speechCleanup && typeof p.speechCleanup === 'object' ? p.speechCleanup : {}),
+          enabled: p.enabled !== false,
+          vadSilences: Array.isArray(p.vadSilences) ? p.vadSilences : undefined,
+        });
+        sendJson(res, 200, { ok: true, plan });
+      } catch (err) { sendJson(res, 400, { error: 'Invalid cleanup preview request.' }); }
+    });
+    return;
+  }
   const exportPoll = /^\/api\/export-high-res\/([a-f0-9]{32})$/.exec(url.pathname);
   if (exportPoll && req.method === 'GET') {
     const job = hdExports.get(exportPoll[1]);
@@ -4897,7 +4956,27 @@ function appendWatermarkToAss(assText, durationSec) {
         // expression scale) was tried and the user asked for it removed
         // outright on 2026-11-17 — exports keep the plain framed picture.
         let silencePlan = null;
-        if (p.removeSilence && template === 'full' && !framing.complex) {
+        let speechCleanupSummary = null;
+        // Speech cleanup (D2) is an explicit opt-in: `speechCleanup: true`
+        // or a config object. Absent/false = the export is byte-for-byte
+        // the old behaviour (undo = export without the option). When it
+        // runs it supersedes the older removeSilence cutter, whose shape
+        // it shares; the original media/transcript are never modified.
+        const speechCleanupOpt = p.speechCleanup === true ? {}
+          : (p.speechCleanup && typeof p.speechCleanup === 'object' ? p.speechCleanup : null);
+        if (speechCleanupOpt && template === 'full' && !framing.complex) {
+          try {
+            silencePlan = await planSpeechCleanup(inputVideo, startTime, duration, timedCaptions, speechCleanupOpt);
+            const cp = silencePlan.cleanup;
+            speechCleanupSummary = {
+              savedSec: cp.savedSec, cleanedDuration: cp.cleanedDuration,
+              fillersRemoved: cp.stats.fillersRemoved, silenceCompressed: cp.stats.silenceCompressed,
+              keptAmbiguous: cp.stats.keptAmbiguous,
+            };
+            console.log(`[speech-cleanup] saved ${cp.savedSec}s (${cp.stats.fillersRemoved.length} fillers, ${cp.stats.silenceCompressed.length} pauses)`);
+          } catch (e) { console.warn('Speech cleanup skipped:', e.message); }
+        }
+        if (!silencePlan && p.removeSilence && template === 'full' && !framing.complex) {
           try { silencePlan = await planSilenceRemoval(inputVideo, startTime, duration, timedCaptions); }
           catch (e) { console.warn('Silence removal skipped:', e.message); }
         }
@@ -5057,7 +5136,7 @@ function appendWatermarkToAss(assText, durationSec) {
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); }
           catch (error) { driveError = error.message; console.warn('Drive clip sync:', driveError); }
-          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode };
+          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits, recoveryCode: creditCheck.recoveryCode };
         }
       } catch (cause) {
         if (job) console.error(previewOnly ? 'Podcast preview failed:' : 'HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
@@ -5292,6 +5371,7 @@ export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, 
 export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
 export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAGE };
 export { analyzeLocalNarrativeMoments };
+export { buildCleanupPlan, planSpeechCleanup };
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

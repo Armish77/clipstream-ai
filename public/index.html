@@ -1599,6 +1599,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
       <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Export options</p>
       <div class="space-y-2 text-sm text-zinc-200">
         <label class="flex items-center gap-2 cursor-pointer"><input id="opt-silence" type="checkbox" class="accent-violet-600" onchange="clearTemplateSelection()"> Remove silences — tighten dead air, captions re-timed</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input id="opt-speech-cleanup" type="checkbox" class="accent-violet-600" onchange="clearTemplateSelection()"> Speech cleanup — remove filler words (um, uh, matlab…) + compress pauses, keeping natural rhythm</label>
         <label class="flex items-center gap-2 cursor-pointer">Layout
           <select id="opt-template" onchange="clearTemplateSelection()" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-1.5 text-xs"><option value="full" selected>Full frame 9:16 (speaker)</option><option value="gameplay">Split screen — gameplay below</option><option value="speed">Speed 40/60 (Facecam top 40%, Gameplay 60%)</option></select>
         </label>
@@ -2968,6 +2969,7 @@ async function exportClip(idx) {
       captionStyle: clip.captionStyle || chosenStyle,
       hookTitle: chosenTemplate === 'minimal' ? '' : (clip.title || ''),
       removeSilence: !!document.getElementById('opt-silence')?.checked,
+      speechCleanup: !!document.getElementById('opt-speech-cleanup')?.checked,
       template: document.getElementById('opt-template')?.value || 'full',
       timedCaptions: clip.timedCaptions || [],
       sticker: buildStickerPayload(idx),
