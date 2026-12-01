@@ -7,12 +7,12 @@ Genre profiles change weights AND window strategy. Deterministic: no RNG anywher
 """
 import math, re
 import numpy as np
-from features import sentences, tfidf_vectors, HOOK, TURN, PAYOFF, NUM
+from features import sentences, tfidf_vectors, HOOK, TURN, PAYOFF, NUM, is_question, answer_index
 
 GENRES = {
     # weights: sem, hook, qa, energy, silence, visual(B only), face(B only); window target seconds
     "explainer": {"w": dict(sem=0.30, hook=0.15, qa=0.25, energy=0.10, sil=0.05, vis=0.08, face=0.07), "win": 30},
-    "vlog":      {"w": dict(sem=0.20, hook=0.20, qa=0.05, energy=0.25, sil=0.05, vis=0.15, face=0.10), "win": 24},
+    "vlog":      {"w": dict(sem=0.20, hook=0.20, qa=0.12, energy=0.20, sil=0.05, vis=0.13, face=0.10), "win": 24},
     "podcast":   {"w": dict(sem=0.30, hook=0.15, qa=0.30, energy=0.05, sil=0.10, vis=0.02, face=0.08), "win": 40},
 }
 
@@ -71,9 +71,18 @@ def _win_feats(c, sents, V, centroid, loud, vis, genre_w):
     first = ss[0]["text"]
     hook = (1.0 if HOOK.search(first) else 0.0) * 0.6 + (1.0 if "?" in first else 0.0) * 0.4
     if HOOK.search(text[:200]): hook = max(hook, 0.7)
-    qs = sum(1 for s in ss if "?" in s["text"])
-    qa = min(1.0, qs / 2.0) * (1.0 if any(len(s["words"]) <= 6 for s in ss[1:]) else 0.6)
+    # QA feature (D1 fix): reward ANSWERED questions, not merely contained
+    # ones. A question counts only when its answer sentence (dialogue-
+    # adjacent, semantically detected — punctuation not required) is also
+    # inside the window. `dangle` flags a window ending on an unanswered
+    # question; run() applies a multiplicative penalty for it.
+    q_idx = [c["i"] + k for k, s in enumerate(ss) if is_question(s)]
+    answered = sum(1 for qi in q_idx if answer_index(sents, qi) is not None and answer_index(sents, qi) <= c["j"])
+    qa = min(1.0, answered / 2.0)
     if TURN.search(text): qa = min(1.0, qa + 0.2)
+    # The window's last sentence being a question means its answer (the next
+    # turn, by dialogue adjacency) is necessarily outside the window.
+    dangle = 1.0 if (ss and is_question(ss[-1])) else 0.0
     if PAYOFF.search(text) or NUM.search(text): sem = min(1.0, sem + 0.1)
     # audio energy: mean normalised loudness in window + onset bonus
     seg = [db for t, db in loud if c["start"] <= t < c["end"]]
@@ -91,19 +100,51 @@ def _win_feats(c, sents, V, centroid, loud, vis, genre_w):
             vis_s = min(1.0, sum(1 for v in w if v["cut"] > 0.35) / 4.0)
             face_s = sum(1 for v in w if v["faces"] > 0) / len(w)
     return dict(sem=round(sem, 4), hook=round(hook, 4), qa=round(qa, 4), energy=round(energy, 4),
-                sil=round(sil, 4), vis=round(vis_s, 4), face=round(face_s, 4))
+                sil=round(sil, 4), vis=round(vis_s, 4), face=round(face_s, 4),
+                dangle=dangle, answered=answered, questions=len(q_idx))
 
-def refine(c, sents, duration):
-    """Boundary refinement: already sentence-aligned; trim trailing incomplete sentence,
-    extend end to include a short payoff sentence if within max length. Never mid-word:
-    start/end are exactly word start/end timestamps of boundary sentences."""
-    j = c["j"]
-    while j > c["i"] and not sents[j]["complete_end"] and (sents[j]["end"] - sents[c["i"]]["start"]) > 20:
+def refine(c, sents, duration, max_s=48):
+    """Contextual boundary refinement (D1). Boundaries stay on exact word
+    timestamps of sentence units — never mid-word. Rules, in order:
+      1. Trim a trailing sentence fragment while the window stays long.
+      2. QUESTION->ANSWER COMPLETION: if the window now ends on a question
+         whose answer is the next sentence, extend the end to include the
+         answer — punctuation on the answer is NOT required (that was the
+         original defect: Hinglish answers carry no terminal punctuation).
+         One short follow-on turn may ride along with the answer.
+      3. Generic payoff extension: a short, punctuation-complete next
+         sentence may still be included (pre-D1 behaviour).
+      4. DANGLING-QUESTION TRIM: if the end is still an unanswered question
+         (no answer exists, or the cap blocks it) and dropping the question
+         keeps >=15 s, drop it rather than ship a clip that ends mid-exchange.
+      5. START CONTEXT: if the window opens on a short answer fragment whose
+         question is the immediately preceding sentence, pull the start back
+         to include the question when the cap allows."""
+    i, j = c["i"], c["j"]
+    while j > i and not sents[j]["complete_end"] and (sents[j]["end"] - sents[i]["start"]) > 20:
         j -= 1
-    end = sents[j]["end"]
-    if j + 1 < len(sents) and sents[j + 1]["end"] - sents[c["i"]]["start"] <= 48 and len(sents[j + 1]["words"]) <= 8 and sents[j + 1]["complete_end"]:
-        end = sents[j + 1]["end"]; j += 1
-    return {"start": sents[c["i"]]["start"], "end": min(end, duration), "i": c["i"], "j": j}
+    # (2) answer completion
+    if j + 1 < len(sents) and is_question(sents[j]) and answer_index(sents, j) == j + 1 \
+            and sents[j + 1]["end"] - sents[i]["start"] <= max_s:
+        j += 1
+        if j + 1 < len(sents) and len(sents[j + 1]["words"]) <= 8 \
+                and sents[j + 1]["end"] - sents[i]["start"] <= max_s:
+            j += 1
+    # (3) generic payoff extension
+    elif j + 1 < len(sents) and sents[j + 1]["end"] - sents[i]["start"] <= max_s \
+            and len(sents[j + 1]["words"]) <= 8 and sents[j + 1]["complete_end"]:
+        j += 1
+    # (4) dangling-question trim: the end sentence is a question, so its
+    # answer (the next turn) is outside the window by construction; drop the
+    # question if what remains is still a viable clip.
+    if is_question(sents[j]) and j > i and sents[j - 1]["end"] - sents[i]["start"] >= 15:
+        j -= 1
+    # (5) start context: pull the question in front of an opening answer fragment
+    if i > 0 and len(sents[i]["words"]) <= 6 and not is_question(sents[i]) \
+            and is_question(sents[i - 1]) and answer_index(sents, i - 1) == i \
+            and sents[j]["end"] - sents[i - 1]["start"] <= max_s:
+        i -= 1
+    return {"start": sents[i]["start"], "end": min(sents[j]["end"], duration), "i": i, "j": j}
 
 def run(cues, duration, loud, vis, arch="A", genre=None, topk=None):
     sents = sentences(cues)
@@ -122,7 +163,7 @@ def run(cues, duration, loud, vis, arch="A", genre=None, topk=None):
         f = _win_feats(c, sents, V, centroid, loud, vis if arch == "B" else None, w)
         d = c["end"] - c["start"]
         fit = math.exp(-0.5 * ((d - prof["win"]) / (prof["win"] * 0.55)) ** 2)
-        score = sum(w[k] * f[k] for k in w) * (0.55 + 0.45 * fit)
+        score = sum(w[k] * f[k] for k in w) * (0.55 + 0.45 * fit) * (1.0 - 0.35 * f["dangle"])
         scored.append({**c, "feats": f, "score": round(score, 5)})
     scored.sort(key=lambda x: (-x["score"], x["start"], x["end"]))
     if topk is None:

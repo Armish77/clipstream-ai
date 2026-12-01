@@ -10,7 +10,7 @@ Human annotation (relevance/publishable judgement) is recorded separately in the
 """
 import json, re, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from features import load_cues, sentences, HOOK, TURN, PAYOFF, NUM
+from features import load_cues, sentences, HOOK, TURN, PAYOFF, NUM, is_question, answer_index
 
 def score_set(cues, picks):
     sents = sentences(cues)
@@ -32,18 +32,31 @@ def score_set(cues, picks):
         rel = (4 if (HOOK.search(first) or "?" in first) else 0) + (3 if (PAYOFF.search(text) or TURN.search(text) or NUM.search(text)) else 0) + (3 if len(text.split()) >= 12 else 0)
         dur = e - s
         pub = bool(b == 10 and starts_sent and 15 <= dur <= 60 and len(text.split()) >= 8)
+        # Supplementary D1 metric (added 2026-12-01, does not alter the
+        # pre-registered criteria above): of the questions whose text falls
+        # inside the pick, what fraction have their answer sentence inside
+        # the pick too? ends_on_question flags the original D1 defect.
+        inside = [k for k, st in enumerate(sents) if st["start"] >= s - 0.05 and st["end"] <= e + 0.05]
+        qs_in = [k for k in inside if is_question(sents[k])]
+        qa_done = sum(1 for k in qs_in if answer_index(sents, k) is not None and answer_index(sents, k) in inside)
+        qa_completion = round(qa_done / len(qs_in), 2) if qs_in else None
+        ends_q = bool(inside) and is_question(sents[inside[-1]])
         rows.append({"start": s, "end": e, "dur": round(dur, 1), "boundary": b, "context": round(ctx, 1),
-                     "relevance": rel, "publishable_mech": pub, "text": text[:110]})
+                     "relevance": rel, "publishable_mech": pub, "text": text[:110],
+                     "qa_completion": qa_completion, "ends_on_question": ends_q})
     for i in range(len(rows)):
         for j in range(i + 1, len(rows)):
             if min(rows[i]["end"], rows[j]["end"]) - max(rows[i]["start"], rows[j]["start"]) > 0:
                 rows[i]["publishable_mech"] = rows[j]["publishable_mech"] = False
     n = max(1, len(rows))
+    qac = [r["qa_completion"] for r in rows if r["qa_completion"] is not None]
     return {"clips": rows,
             "mean_boundary": round(sum(r["boundary"] for r in rows) / n, 1),
             "mean_context": round(sum(r["context"] for r in rows) / n, 1),
             "mean_relevance": round(sum(r["relevance"] for r in rows) / n, 1),
-            "publishable_rate": round(sum(1 for r in rows if r["publishable_mech"]) / n, 2)}
+            "publishable_rate": round(sum(1 for r in rows if r["publishable_mech"]) / n, 2),
+            "mean_qa_completion": round(sum(qac) / len(qac), 2) if qac else None,
+            "any_ends_on_question": any(r["ends_on_question"] for r in rows)}
 
 if __name__ == "__main__":
     work = os.path.expanduser("~/workspace/intelligence-v3/work")
@@ -52,7 +65,7 @@ if __name__ == "__main__":
     for fx in ("mall", "nasa"):
         cues = load_cues(os.path.join(work, f"{fx}-transcript.json"))
         out[fx] = {"baseline": score_set(cues, baseline[fx])}
-        for arch in ("A", "B"):
+        for arch in ("A", "B", "A2", "B2"):
             p = os.path.join(work, f"{fx}-{arch}.json")
             if os.path.exists(p):
                 d = json.load(open(p))

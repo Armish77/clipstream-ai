@@ -36,6 +36,46 @@ def sentences(cues):
         if cur: out.append(_mk(cur))
     return [s for s in out if s["end"] > s["start"]]
 
+QUESTION_START = re.compile(r"^(what|why|how|which|who|whom|whose|when|where|can|could|do|does|did|is|are|was|were|will|would|should|have|has|am|kya|kyun|kyu|kaise|kahan|kab|kaun|kitna|kitne|kitni|konsa|kaunsa|konsi|konsa|batao|bata)\b", re.I)
+AUX_INVERSION = re.compile(r"\b(am|is|are|was|were|do|does|did|can|could|will|would|should|have|has)\s+(you|we|he|she|it|they|i)\b", re.I)
+HINGLISH_Q = re.compile(r"\b(kya|kyun|kaise|kahan|kaun|kitna|kitne|kitni|konsa|kaunsa|konsi)\b", re.I)
+ANSWER_START = re.compile(r"^(yes|yeah|yep|no|nope|nahi|nahin|haan|han|bilkul|definitely|probably|sure|okay|ok|fine|matlab|actually)\b", re.I)
+
+def is_question(sent):
+    """Semantic question detection that does NOT rely on terminal punctuation:
+    Whisper Hinglish fragments routinely drop '?', so interrogative word order
+    (wh-words, auxiliary inversion, Hinglish interrogatives kya/kyun/kaise/
+    kahan/kaun/kitna/konsa) is the signal."""
+    t = sent["text"].strip()
+    if "?" in t: return True
+    if QUESTION_START.search(t): return True
+    if AUX_INVERSION.search(t): return True
+    if HINGLISH_Q.search(t): return True
+    return False
+
+def is_answer(sent, qsent=None):
+    """Is `sent` a plausible answer to the preceding question `qsent`?
+    Dialogue turn-taking is the base signal (the turn right after a question
+    is its answer by default); affirmation/negation openers, content-word
+    echo with the question, payoff/number content, or short-fragment length
+    each raise confidence. A sentence that is itself a question is not an
+    answer (it opens a new exchange)."""
+    if is_question(sent): return False
+    t = sent["text"].strip()
+    if ANSWER_START.search(t): return True
+    toks = set(_toks(t))
+    if qsent is not None and toks & set(_toks(qsent["text"])): return True
+    if PAYOFF.search(t) or NUM.search(t): return True
+    if len(sent["words"]) <= 8: return True
+    return False
+
+def answer_index(sents, qi):
+    """Index of the sentence answering the question at sents[qi], or None.
+    Only the immediately following turn can answer (dialogue adjacency)."""
+    if qi + 1 < len(sents) and is_answer(sents[qi + 1], sents[qi]):
+        return qi + 1
+    return None
+
 def _mk(words):
     return {"start": words[0]["start"], "end": words[-1]["end"],
             "text": " ".join(w["text"] for w in words), "words": words,

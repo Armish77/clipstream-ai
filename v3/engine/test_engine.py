@@ -1,7 +1,7 @@
 import os, sys, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine
-from features import sentences
+from features import sentences, is_question, is_answer, answer_index
 
 def mkcues(spec):
     cues = []
@@ -23,6 +23,82 @@ VLOG = [(0.0, "Take this one."), (2.0, "No wait that colour."), (4.0, "Look at t
         (20.0, "This is a gym shirt."), (22.0, "Fine take the bright one."), (24.5, "Look how nice it looks now."),
         (27.0, "Try the blue one also."), (29.5, "This fits much better here."), (32.0, "Okay pack this one up."),
         (34.5, "And that red one too."), (37.0, "Done lets go home now.")]
+
+# Punctuation-less Hinglish dialogue: Whisper fragments with NO terminal
+# punctuation at all — the exact shape that defeated the pre-D1 payoff rule.
+HINGLISH = [(0.0, "Ye wala top dikhao zara"), (3.0, "Ye lo ye pink wala hai"),
+            (6.0, "Iska price kitna hai"), (8.5, "Ye sirf saat sau ka hai"),
+            (11.0, "Tumhe konsa colour chahiye"), (13.5, "Mujhe pink wala chahiye"),
+            (16.0, "Pakka yehi final hai"), (18.0, "Haan bilkul yehi final hai"),
+            (20.5, "Chalo phir bill bana do iska"), (23.0, "Do minute rukho main lati hu"),
+            (26.0, "Aur kuch chahiye tumhe"), (28.0, "Nahi bas yehi kaafi hai"),
+            (30.5, "Theek hai phir chalte hai"), (32.5, "Aaj maza aa gaya shopping me")]
+
+class TestQuestionAnswer(unittest.TestCase):
+    def test_question_detection_without_punctuation(self):
+        sents = sentences(mkcues(HINGLISH))
+        self.assertTrue(is_question(sents[2]))   # "Iska price kitna hai"
+        self.assertTrue(is_question(sents[4]))   # "Tumhe konsa colour chahiye"
+        # Known miss, documented: "Aur kuch chahiye tumhe" (idx 10) IS a spoken
+        # question but carries no interrogative marker word, so it is not detected.
+        self.assertFalse(is_question(sents[10]))
+        self.assertFalse(is_question(sents[1]))  # plain statement
+        self.assertFalse(is_question(sents[13]))
+
+    def test_answer_detection(self):
+        sents = sentences(mkcues(HINGLISH))
+        self.assertEqual(answer_index(sents, 2), 3)   # price question -> price answer (number)
+        self.assertEqual(answer_index(sents, 4), 5)   # konsa colour -> pink wala (echo 'pink'/'wala')
+        self.assertEqual(answer_index(sents, 6), 7)   # pakka final -> haan bilkul
+        self.assertIsNone(answer_index(sents, 13))    # last sentence: no following turn
+
+    def test_question_is_not_its_own_answer(self):
+        sents = sentences(mkcues(HINGLISH))
+        self.assertFalse(is_answer(sents[4], sents[2]))
+
+    def test_refine_extends_end_to_unpunctuated_answer(self):
+        sents = sentences(mkcues(HINGLISH))
+        # candidate window ending exactly on the colour question (idx 4)
+        c = {"i": 0, "j": 4, "start": sents[0]["start"], "end": sents[4]["end"]}
+        r = engine.refine(c, sents, 40.0)
+        self.assertGreaterEqual(r["j"], 5)  # answer sentence included
+        self.assertEqual(r["end"], sents[r["j"]]["end"])
+
+    def test_refine_trims_dangling_question_with_no_answer(self):
+        sents = sentences(mkcues(HINGLISH))
+        # window ending on the LAST exchange's question is impossible (idx 10
+        # has an answer); use a transcript cut right after a question instead
+        cues = mkcues(HINGLISH[:10] + [(26.0, "Tumhe konsa colour chahiye")])  # ends on a question, no answer follows
+        s2 = sentences(cues)
+        c = {"i": 0, "j": len(s2) - 1, "start": s2[0]["start"], "end": s2[-1]["end"]}
+        r = engine.refine(c, s2, 40.0)
+        self.assertFalse(is_question(s2[r["j"]]))
+
+    def test_engine_top_pick_never_ends_on_unanswered_question(self):
+        cues = mkcues(HINGLISH)
+        res = engine.run(cues, 40.0, [], None, arch="A")
+        sents = sentences(cues)
+        self.assertTrue(res["clips"])
+        for cl in res["clips"]:
+            last = sents[cl["j"]]
+            if is_question(last):
+                ai = answer_index(sents, cl["j"])
+                self.assertIsNotNone(ai)
+                self.assertLessEqual(ai, cl["j"])
+
+    def test_answered_window_scores_higher_qa(self):
+        sents = sentences(mkcues(HINGLISH))
+        import numpy as np
+        from features import tfidf_vectors
+        V = tfidf_vectors([s["text"] for s in sents]); cen = V.mean(axis=0)
+        import engine as E
+        full = {"i": 2, "j": 5, "start": sents[2]["start"], "end": sents[5]["end"]}
+        cut = {"i": 2, "j": 4, "start": sents[2]["start"], "end": sents[4]["end"]}
+        f_full = E._win_feats(full, sents, V, cen, [], None, {})
+        f_cut = E._win_feats(cut, sents, V, cen, [], None, {})
+        self.assertGreater(f_full["qa"], f_cut["qa"])
+        self.assertEqual(f_cut["dangle"], 1.0)
+        self.assertEqual(f_full["dangle"], 0.0)
 
 class TestCandidates(unittest.TestCase):
     def test_candidates_sentence_aligned(self):
