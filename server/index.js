@@ -24,6 +24,7 @@ import { createBandwidthMeter, setDefaultBandwidthMeter, recordEgress } from './
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider, getAcquisitionWorkerStatus } from './acquisition.js';
 import { createResourceAccounting, DECEMBER_CAPS } from './resource-accounting.js';
+import { planExportsRetention } from './retention.js';
 import { clampCapBytes } from './usage-ledger.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
@@ -654,7 +655,7 @@ async function processSchedule() {
 // folders are ever cleaned — settings, brand kit and tokens are off-limits.
 const CLEANUP_FILE = path.join(DATA_DIR, 'cleanup.json');
 const REACTIONS_DIR = path.join(DATA_DIR, 'reactions');
-const CLEANUP_DEFAULTS = { enabled: true, sourceHours: 48, exportDays: 30, exportMaxMB: 2048, liveHours: 12, lastRun: null };
+const CLEANUP_DEFAULTS = { enabled: true, sourceHours: 48, exportDays: 30, exportMaxMB: 2048, liveHours: 12, previewDays: 7, lastRun: null };
 function loadCleanupSettings() { return { ...CLEANUP_DEFAULTS, ...readJsonFile(CLEANUP_FILE, {}) }; }
 function dirStats(dir) {
   let files = 0, bytes = 0;
@@ -731,30 +732,28 @@ function runCleanup() {
         }
       }
     }
-    // 3) Exports: subtitle sidecars after a day, age retention for clips and
-    //    thumbnails, then a size cap oldest-first — never a clip a queued
-    //    scheduled post still needs.
+    // 3) Exports: the retention planner (server/retention.js) decides —
+    //    sidecars after a day, preview renditions after previewDays,
+    //    exports after exportDays, then a size cap oldest-first — never
+    //    a clip a queued scheduled post still needs, never anything
+    //    younger than the grace window.
     if (fs.existsSync(EXPORTS_DIR)) {
       const protectedNames = new Set(readJsonFile(SCHEDULE_FILE, []).filter(i => i.status === 'queued').map(i => path.basename(i.filename || '')));
       const entries = fs.readdirSync(EXPORTS_DIR).map(name => {
         const p = path.join(EXPORTS_DIR, name);
         try { const st = fs.statSync(p); return st.isFile() ? { name, p, size: st.size, mtimeMs: st.mtimeMs } : null; } catch { return null; }
       }).filter(Boolean);
-      const alive = new Set(entries.map(e => e.name));
-      const dropFile = (e) => { if (!alive.has(e.name)) return; alive.delete(e.name); drop(e.p, false); };
-      for (const e of entries) if (e.name.endsWith('.ass') && now - e.mtimeMs > 24 * 3600 * 1000) dropFile(e);
-      if (settings.exportDays > 0) {
-        const cutoff = now - settings.exportDays * 86400 * 1000;
-        for (const e of entries) {
-          if (protectedNames.has(e.name)) continue;
-          if (e.mtimeMs < cutoff && now - e.mtimeMs > GRACE_MS && (e.name.endsWith('.mp4') || e.name.startsWith('thumb-'))) dropFile(e);
-        }
-      }
-      if (settings.exportMaxMB > 0) {
-        let total = entries.filter(e => alive.has(e.name)).reduce((a, e) => a + e.size, 0);
-        const cap = settings.exportMaxMB * 1024 * 1024;
-        const mp4s = entries.filter(e => e.name.endsWith('.mp4') && alive.has(e.name) && !protectedNames.has(e.name) && now - e.mtimeMs > GRACE_MS).sort((a, b) => a.mtimeMs - b.mtimeMs);
-        for (const e of mp4s) { if (total <= cap) break; total -= e.size; dropFile(e); }
+      const plan = planExportsRetention({
+        entries,
+        kindOf: (name) => { try { return mediaOwnership.record(`/exports/${name}`)?.kind || null; } catch { return null; } },
+        protectedNames,
+        now,
+        settings: { ...settings, graceMs: GRACE_MS },
+      });
+      const byName = new Map(entries.map(e => [e.name, e]));
+      for (const item of plan.delete) {
+        const e = byName.get(item.name);
+        if (e) drop(e.p, false);
       }
     }
     const result = { at: new Date().toISOString(), removed, freedBytes };
