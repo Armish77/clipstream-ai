@@ -1,5 +1,28 @@
 # Frontend asset builds (CSS + icons)
 
+## Reproducible build (deployment)
+
+`package-lock.json` is committed. From a fresh checkout:
+
+```sh
+npm ci                 # exact install from the lockfile (never `npm install` for deploys)
+npm run build:css      # -> public/app.css
+npm run build:icons    # -> public/vendor/lucide.min.js
+```
+
+Verified 2026-12-01 in a clean directory (only `package.json`,
+`package-lock.json`, `tailwind.config.cjs`, `styles/`, `scripts/` and
+the two pages copied in): `npm ci` installed 263 packages and both
+builds reproduced the committed artifacts **byte-for-byte**
+(`public/app.css` md5 `e8d1b675cd95aeb05de7fada18db343a`,
+`public/vendor/lucide.min.js` md5 `e96056c6829d2643881a8b7f01e6a2cc`,
+41 icons / 13,317 bytes). To re-verify after any dependency change,
+repeat the clean-room build and compare `md5sum` of the two outputs
+against the committed files before committing the regenerated assets.
+If a hash differs without an intentional input change (page classes,
+icon usage, theme config, dependency bump), stop and find out why —
+the builds are deterministic, so a diff always has a cause.
+
 Clipvoro's pages no longer load the Tailwind Play CDN or the unpinned
 Lucide CDN script at runtime. Both are compiled ahead of time into
 same-origin static files. This removed ~242 KB (gz) of third-party,
