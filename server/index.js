@@ -1913,7 +1913,15 @@ function analyzeLocalNarrativeMoments(duration, rawCues, limit = 3) {
       if (w.start - prev.start <= 8) w.start = prev.start;
     }
   }
-  return chosen.sort((a, b) => a.start - b.start);
+  // MM-603: the extension above runs AFTER the clash check and can push a
+  // window's start into the previous pick's tail (measured: 2.0 s overlap
+  // on the ISS fixture). Re-clamp in start order: an extended start never
+  // crosses the previous chosen window's end.
+  const ordered = chosen.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < ordered.length; i++) {
+    if (ordered[i].start < ordered[i - 1].end) ordered[i].start = ordered[i - 1].end;
+  }
+  return ordered;
 }
 
 // Duration of a local media file in seconds, via ffprobe when present and
@@ -5193,6 +5201,7 @@ if (BOOT_SERVICES) server.listen(PORT, () => console.log(`🚀 ClipStream AI Eng
 export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, devanagariToHinglish, convertSubtitle, makeKaraokeCues };
 export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
 export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAGE };
+export { analyzeLocalNarrativeMoments };
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
