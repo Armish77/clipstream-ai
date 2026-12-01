@@ -17,6 +17,15 @@ import path from 'path';
 import { liveTierFor } from './live-entitlements.js';
 
 export const TWITCH_SCOPES = ['clips:edit', 'channel:manage:clips'];
+export const TWITCH_DOWNLOAD_SCOPE = 'channel:manage:clips';
+
+// True when a stored token record was granted the scope clip downloads
+// need. Records connected before the P8 fix carry only clips:edit: clip
+// creation keeps working for them, downloads fail with 403 until they
+// reconnect (re-consent) — see hasDownloadScope callers for the UX path.
+export function hasDownloadScope(rec) {
+  return Array.isArray(rec?.scope) && rec.scope.includes(TWITCH_DOWNLOAD_SCOPE);
+}
 const ID_BASE = 'https://id.twitch.tv/oauth2';
 const HELIX_BASE = 'https://api.twitch.tv/helix';
 
@@ -156,7 +165,17 @@ export function createTwitchClient({ clientId, clientSecret, redirectUri, fetche
     // requires the channel:manage:clips scope (see header note).
     async getClipDownload(accessToken, broadcasterId, clipId) {
       const q = new URLSearchParams({ broadcaster_id: broadcasterId, editor_id: broadcasterId, clip_id: clipId });
-      const data = await helix(accessToken, 'GET', `/clips/downloads?${q}`);
+      let data;
+      try {
+        data = await helix(accessToken, 'GET', `/clips/downloads?${q}`);
+      } catch (err) {
+        // A token granted before channel:manage:clips existed in our OAuth
+        // request gets a 401/403 here while every other call still works.
+        // Tag it so callers can offer the re-consent path (disconnect →
+        // connect) instead of treating it as a generic failure.
+        if (err.status === 401 || err.status === 403) err.code = 'TWITCH_DOWNLOAD_SCOPE';
+        throw err;
+      }
       const d = data?.data?.[0];
       return d?.portrait_download_url || d?.landscape_download_url || null;
     },

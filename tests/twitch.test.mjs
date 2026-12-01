@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, freshRecord, TWITCH_SCOPES } from '../server/twitch.js';
+import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, freshRecord, TWITCH_SCOPES, hasDownloadScope } from '../server/twitch.js';
 
 const CFG = { clientId: 'cid123', clientSecret: 'sekret', redirectUri: 'https://clipvoro.net/api/twitch/callback' };
 
@@ -131,6 +131,22 @@ test('freshRecord: live token untouched, expired token refreshed and persisted',
   const again = await freshRecord(client, store, 'u1');
   assert.equal(again.accessToken, 'new');
   assert.equal(fetcher.calls.length, 1); // no second refresh while fresh
+});
+
+test('pre-fix tokens: clips:edit-only record lacks the download scope; re-consented record has it', () => {
+  assert.equal(hasDownloadScope({ scope: ['clips:edit'] }), false);
+  assert.equal(hasDownloadScope({ scope: ['clips:edit', 'channel:manage:clips'] }), true);
+  assert.equal(hasDownloadScope({}), false);
+  assert.equal(hasDownloadScope(null), false);
+});
+
+test('download with a pre-fix token: Helix 403 is tagged TWITCH_DOWNLOAD_SCOPE for the re-consent path', async () => {
+  const fetcher = fakeFetcher([['/helix/clips/downloads', () => ({ ok: false, status: 403, body: { status: 403, message: 'Missing scope' } })]]);
+  const client = createTwitchClient({ ...CFG, fetcher });
+  await assert.rejects(
+    () => client.getClipDownload('old-token', 'broad42', 'clip1'),
+    (err) => { assert.equal(err.code, 'TWITCH_DOWNLOAD_SCOPE'); assert.equal(err.status, 403); return true; },
+  );
 });
 
 test('paid-plan gate: free denied, paid and founder allowed', () => {
