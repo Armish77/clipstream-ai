@@ -364,12 +364,45 @@ export function normalizeLiveUrl(rawUrl) {
   return m ? `${m[1]}/live` : rawUrl;
 }
 
+// Source-resolution circuit breaker. Resolving a live URL shells out to
+// yt-dlp; a platform that is refusing us (bot wall, throttling, outage)
+// must not be hammered by the 60 s watchlist/creator polls or by repeated
+// manual starts. After `threshold` consecutive resolution failures for the
+// same URL, resolution is refused locally for a cooldown that doubles per
+// further failure (baseMs → maxMs cap); any success resets the counter.
+// "Stream is simply offline" (is_live=false) is NOT a failure — the
+// platform answered fine — and callers must not record it as one.
+export function createResolveBreaker({ threshold = 5, baseMs = 60_000, maxMs = 30 * 60_000, now = Date.now } = {}) {
+  const state = new Map(); // url -> { failures, blockedUntil }
+  return {
+    // Milliseconds of cooldown remaining for this URL (0 = may attempt).
+    blockedFor(url) {
+      const s = state.get(url);
+      if (!s || s.failures < threshold) return 0;
+      return Math.max(0, s.blockedUntil - now());
+    },
+    recordFailure(url) {
+      const s = state.get(url) || { failures: 0, blockedUntil: 0 };
+      s.failures += 1;
+      if (s.failures >= threshold) {
+        const over = s.failures - threshold;
+        s.blockedUntil = now() + Math.min(maxMs, baseMs * 2 ** Math.min(over, 10));
+      }
+      state.set(url, s);
+      return s.failures;
+    },
+    recordSuccess(url) { state.delete(url); },
+    failures(url) { return state.get(url)?.failures || 0; },
+  };
+}
+
 export function createLiveManager(deps) {
   const { downloadsDir, exportsDir, dataDir, asrWorkerPath, runPythonJson,
           buildVerticalFilter, buildKaraokeAss, makeKaraokeCues, driveUpload, broadcast, judgeLiveWindow } = deps;
   const sessionsFile = path.join(dataDir, 'live-sessions.json');
   const sessions = new Map();
   const bounds = deps.liveBounds || null;
+  const resolveBreaker = deps.resolveBreaker || createResolveBreaker(deps.resolveBreakerOptions);
   let starting = false;
   if (bounds && (!Number.isSafeInteger(bounds.seconds) || bounds.seconds < 1 ||
       !Number.isSafeInteger(bounds.kbps) || bounds.kbps < 1 ||
@@ -1250,14 +1283,28 @@ export function createLiveManager(deps) {
     if (deps.resolveControlledFixture) {
       ({ title, streamId, media } = await deps.resolveControlledFixture(url));
     } else {
-      const info = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(title)s', '--print', '%(is_live)s', '--print', '%(id)s', url], 90000, Boolean(bounds));
+      // Circuit breaker: a source that keeps refusing resolution is not
+      // retried until its cooldown expires (see createResolveBreaker).
+      const blockedMs = resolveBreaker.blockedFor(url);
+      if (blockedMs > 0) {
+        throw new Error(`That source has failed to resolve repeatedly, so Clipvoro is pausing retries for about ${Math.max(1, Math.ceil(blockedMs / 60000))} more minute(s) instead of hammering it. Try again later.`);
+      }
+      let info;
+      try {
+        info = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(title)s', '--print', '%(is_live)s', '--print', '%(id)s', url], 90000, Boolean(bounds));
+      } catch (err) { resolveBreaker.recordFailure(url); throw err; }
       [title = 'Live stream', isLiveRaw = '', streamId = ''] = info.split(/\r?\n/);
       if (/^false$/i.test(isLiveRaw.trim())) {
+        // The platform answered — not a resolution failure, no backoff.
+        resolveBreaker.recordSuccess(url);
         throw new Error('That link is not a live stream right now (yt-dlp reports is_live=false). Paste a link to a stream that is currently live.');
       }
       try { media = await resolveMediaInputs(url); }
-      catch (err) { throw new Error(err.message.startsWith('yt-dlp') ? err.message : `Could not resolve a playable stream URL: ${err.message.slice(-400)}`); }
-
+      catch (err) {
+        resolveBreaker.recordFailure(url);
+        throw new Error(err.message.startsWith('yt-dlp') ? err.message : `Could not resolve a playable stream URL: ${err.message.slice(-400)}`);
+      }
+      resolveBreaker.recordSuccess(url);
     }
 
     if (onProbed) onProbed();
@@ -1405,13 +1452,20 @@ export function createLiveManager(deps) {
         const active = [...sessions.values()].find(x => x.url === w.url && x.status === 'recording');
         if (active) { w.lastState = 'recording'; continue; }
         if (w.lastState === 'recording') w.lastState = 'waiting';
+        // Circuit breaker: skip sources in resolution cooldown instead of
+        // probing a refusing platform every minute, forever.
+        if (resolveBreaker.blockedFor(w.url) > 0) continue;
+        let out;
         try {
-          const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', w.url], 45000);
-          if (/^true$/i.test(out.trim())) {
+          out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', w.url], 45000);
+          resolveBreaker.recordSuccess(w.url);
+        } catch { resolveBreaker.recordFailure(w.url); continue; }
+        if (/^true$/i.test(out.trim())) {
+          try {
             await start({ url: w.url, captionLang: 'hinglish', captionStyle: 'hormozi', sensitivity: 60, clipSeconds: 45, clipsPerHour: 4, minGapMin: 2, autoMode: true });
             w.lastState = 'recording';
-          }
-        } catch { /* not live yet, or yt-dlp could not tell — try again next minute */ }
+          } catch { /* could not start — start() applies its own backoff accounting */ }
+        }
       }
       if (watchlist.length) persistWatch();
       await pollCreators();
@@ -1569,12 +1623,17 @@ export function createLiveManager(deps) {
         } catch { /* fallback */ }
       }
 
-      // 2. yt-dlp fallback
+      // 2. yt-dlp fallback — skipped entirely while the breaker has this
+      // URL in cooldown; the last known state (or "not live") is returned.
+      if (resolveBreaker.blockedFor(url) > 0) {
+        return channelState.get(url)?.live || false;
+      }
       const out = await runYtDlp(['--no-playlist', '--no-warnings', '--print', '%(is_live)s', url], 30000);
+      resolveBreaker.recordSuccess(url);
       const live = /^true$/i.test(out.trim());
       channelState.set(url, { live, checkedAt: Date.now() });
       return live;
-    } catch { channelState.set(url, { live: false, checkedAt: Date.now() }); return false; }
+    } catch { resolveBreaker.recordFailure(url); channelState.set(url, { live: false, checkedAt: Date.now() }); return false; }
   }
   async function recordCreator(id) {
     const c = getCreator(id);
