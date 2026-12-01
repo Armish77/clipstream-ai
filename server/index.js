@@ -578,7 +578,16 @@ const BRAND_LOGO_PATH = path.join(DATA_DIR, 'brand-logo.png');
 const SCHEDULE_FILE = path.join(DATA_DIR, 'schedule.json');
 const WORKSPACES_FILE = path.join(DATA_DIR, 'workspaces.json');
 function readJsonFile(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
-function writeJsonFile(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 2)); }
+function writeJsonFile(file, value) {
+  // Atomic write-rename (durability audit MM-1202): a direct write can
+  // leave a torn file if the process dies mid-write, and every reader of
+  // these stores treats unparseable JSON as "empty", silently losing the
+  // record. Same pattern as billing/auth/bandwidth stores.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+  fs.renameSync(tmp, file);
+}
 function loadBrand() { return readJsonFile(BRAND_FILE, { name: '', color: '#7C3AED', logo: false }); }
 function hexToAssColor(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
@@ -3569,6 +3578,13 @@ function appendWatermarkToAss(assText, durationSec) {
     readJsonBody(req).then(payload => {
       const sessUser = auth.getSessionUser(req);
       const walletId = sessUser?.walletId || payload?.walletId;
+      // Account wallet ids are derivable from the owner's email: an
+      // anonymous claim must never write to one (it would, among other
+      // things, burn the account's one referral claim). Guest ids only.
+      // (Ported from production ff0677f.)
+      if (!sessUser && (billing.isAccountWalletId(walletId) || billing.isAccountWalletId(payload?.referrerId))) {
+        throw new Error('Sign in to use an account wallet in a referral claim.');
+      }
       const result = billing.claimReferral(walletId, payload?.referrerId);
       sendJson(res, 200, result);
     }).catch(err => sendJson(res, 400, { error: err.message }));
@@ -3607,7 +3623,23 @@ function appendWatermarkToAss(assText, durationSec) {
   }
   if (url.pathname === '/api/billing/restore' && req.method === 'POST') {
     readJsonBody(req).then(payload => {
-      try { sendJson(res, 200, { success: true, ...billing.restoreWallet(payload.recoveryCode) }); }
+      try {
+        // A recovery code for an ACCOUNT wallet may only be exercised by
+        // that account's own session: account holders recover by signing
+        // in, and before the wallet-read guard an anonymous caller could
+        // mint a fresh code for any account from its email-derived id.
+        // Guest-wallet codes (unguessable ids) remain the credential.
+        // (Ported from production ff0677f.)
+        const codeWalletId = billing.walletIdFromRecoveryCode(payload.recoveryCode);
+        if (billing.isAccountWalletId(codeWalletId)) {
+          const sessUser = auth.getSessionUser(req);
+          if (!sessUser || sessUser.walletId !== codeWalletId) {
+            sendJson(res, 403, { error: 'Sign in to restore an account wallet.' });
+            return;
+          }
+        }
+        sendJson(res, 200, { success: true, ...billing.restoreWallet(payload.recoveryCode) });
+      }
       catch (err) { sendJson(res, 400, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;

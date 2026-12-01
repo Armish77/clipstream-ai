@@ -167,6 +167,16 @@ export function createBillingManager(dataDir, persister = null) {
     return /^u_[0-9a-f]{16}$/.test(sanitizeWalletId(rawId));
   }
 
+  // Resolve the wallet a recovery code belongs to WITHOUT restoring it, so
+  // routes can apply the account-wallet session guard before any wallet
+  // state is returned. Throws on malformed/forged codes, exactly like
+  // restoreWallet does. (Ported from production ff0677f — the branch was
+  // missing this helper and the two route guards that use the same rule;
+  // without them a V2 deploy would regress below the production patch.)
+  function walletIdFromRecoveryCode(code) {
+    return verifyRecoveryCode(code).walletId;
+  }
+
   function isEnforced() {
     if (process.env.CREDIT_ENFORCEMENT === '0') return false;
     if (process.env.CREDIT_ENFORCEMENT === '1') return true;
@@ -239,6 +249,12 @@ export function createBillingManager(dataDir, persister = null) {
     if (!pack) throw new Error('This order does not record a valid credit pack.');
     if (packId && packId !== pack.id) throw new Error('Credit pack does not match the paid order.');
     if (Number(order.amount) !== pack.amountPaise) throw new Error('Order amount does not match the credit pack.');
+    // Currency is verified explicitly, not inferred from the amount: an
+    // order for the same numeric amount in another currency must never
+    // credit an INR pack.
+    if (order.currency != null && String(order.currency).toUpperCase() !== 'INR') {
+      throw new Error('Order currency does not match the credit pack.');
+    }
 
     const walletId = sanitizeWalletId(notes.walletId || rawWalletId);
     const store = loadStore();
@@ -489,6 +505,7 @@ export function createBillingManager(dataDir, persister = null) {
     isGatewayConfigured,
     isEnforced,
     isAccountWalletId,
+    walletIdFromRecoveryCode,
     getOrCreateWallet,
     isPaidWallet,
     restoreWallet,
