@@ -42,11 +42,12 @@ export function createBillingManager(dataDir, persister = null) {
             usedPayments: parsed.usedPayments || {},
             adminLedger: Array.isArray(parsed.adminLedger) ? parsed.adminLedger : [],
             adminTx: (parsed.adminTx && typeof parsed.adminTx === 'object') ? parsed.adminTx : {},
+            burnedRecoveryNonces: (parsed.burnedRecoveryNonces && typeof parsed.burnedRecoveryNonces === 'object') ? parsed.burnedRecoveryNonces : {},
           };
         }
       }
     } catch {}
-    return { wallets: {}, usedPayments: {}, adminLedger: [], adminTx: {} };
+    return { wallets: {}, usedPayments: {}, adminLedger: [], adminTx: {}, burnedRecoveryNonces: {} };
   }
 
   function saveStore(store) {
@@ -116,16 +117,60 @@ export function createBillingManager(dataDir, persister = null) {
     };
   }
 
+  // ── Recovery-code replay resistance (nonce burning) ─────────────────────
+  // Every balance change already rotates a wallet's nonce, so the only
+  // code carrying the CURRENT nonce is the live recovery code. Older
+  // codes were previously accepted forever: if a wallet record was ever
+  // lost after credits were spent, replaying a pre-spend code recreated
+  // the wallet at the old, higher balance. Nonces are now burned
+  // server-side (in the same store, so the record survives wallet loss):
+  //   - a code whose nonce was already burned is rejected outright;
+  //   - a STALE code (nonce != the live wallet's nonce) presented while
+  //     the wallet exists is accepted exactly once — the legacy behaviour
+  //     legitimate holders rely on — and then burned;
+  //   - a code that recreates a lost wallet is burned as part of the
+  //     restore, so it can never recreate the wallet a second time;
+  //   - the LIVE code (nonce == current nonce) is never burned by a
+  //     restore against an existing wallet: it stays the holder's one
+  //     recovery path until the next balance change rotates it, at which
+  //     point the fresh code issued with that change takes over.
+  // No existing code is invalidated up front: every legitimate code still
+  // works at least once.
+  const BURNED_NONCE_KEEP = 5000;
+  function burnKey(walletId, nonce) { return `${walletId}:${nonce || 'legacy'}`; }
+  function burnNonce(store, walletId, nonce) {
+    store.burnedRecoveryNonces = store.burnedRecoveryNonces || {};
+    store.burnedRecoveryNonces[burnKey(walletId, nonce)] = new Date().toISOString();
+    const keys = Object.keys(store.burnedRecoveryNonces);
+    if (keys.length > BURNED_NONCE_KEEP) {
+      const pruned = {};
+      for (const k of keys.slice(keys.length - BURNED_NONCE_KEEP)) pruned[k] = store.burnedRecoveryNonces[k];
+      store.burnedRecoveryNonces = pruned;
+    }
+  }
+  function isNonceBurned(store, walletId, nonce) {
+    return Boolean(store.burnedRecoveryNonces?.[burnKey(walletId, nonce)]);
+  }
+
   function restoreWallet(code) {
     const parsed = verifyRecoveryCode(code);
     const store = loadStore();
+    if (isNonceBurned(store, parsed.walletId, parsed.nonce)) {
+      throw new Error('This recovery code has already been used and can no longer be replayed. Use the latest recovery code for this wallet.');
+    }
     const existing = store.wallets[parsed.walletId];
     if (existing) {
       // Recovery is for a LOST wallet record only. If the wallet exists on
       // the server, its stored state is authoritative — a code must never
       // raise (or otherwise rewrite) the balance of an existing wallet,
       // otherwise any old code could be replayed after every spend to
-      // refund the credits forever.
+      // refund the credits forever. A stale (pre-rotation) code is
+      // accepted this once and then burned, so it cannot be replayed
+      // later against a lost-wallet recreation either.
+      if (String(parsed.nonce || '') !== String(existing.nonce || '')) {
+        burnNonce(store, parsed.walletId, parsed.nonce);
+        saveStore(store);
+      }
       return {
         walletId: parsed.walletId,
         credits: existing.credits,
@@ -140,6 +185,7 @@ export function createBillingManager(dataDir, persister = null) {
       updatedAt: new Date().toISOString(),
       history: [{ type: 'restore', credits: parsed.credits, note: 'Restored via backup key', at: new Date().toISOString() }],
     };
+    burnNonce(store, parsed.walletId, parsed.nonce);
     saveStore(store);
     return {
       walletId: parsed.walletId,

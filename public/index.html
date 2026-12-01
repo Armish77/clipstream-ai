@@ -2070,7 +2070,8 @@ async function startClipping() {
     const framingChoice = document.getElementById('opt-framing')?.value || document.getElementById('vod-quick-layout')?.value || chosenFraming || 'face';
     const res = await requestEpisodeClips(pendingUploadFile, urlInput, {
       captionLang: chosenLang, captionStyle: chosenStyle, framingStyle: framingChoice,
-      quality: document.getElementById('opt-quality')?.value || 'auto'
+      quality: document.getElementById('opt-quality')?.value || 'auto',
+      walletId: getWalletId()
     });
     pendingUploadFile = null;
     const data = await safeReadJson(res);
@@ -2270,7 +2271,8 @@ async function exportPodcastClip(clip, card, previewOnly = false) {
     const data = await requestClipExport({
       startTime: clip.startTime, duration: clip.duration, videoUrl: clip.videoUrl,
       timedCaptions: clip.timedCaptions, captionStyle: clip.captionStyle || 'podcast',
-      hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast', quality: 'high'
+      hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast', quality: 'high',
+      walletId: getWalletId(), guestCapability: clip.exportCapability || undefined
     }, undefined, previewOnly ? '/api/podcast/preview' : undefined);
     const preview = document.createElement('video');
     preview.className = 'max-h-80 max-w-full mx-auto rounded-lg';
@@ -2949,6 +2951,7 @@ async function exportClip(idx) {
       cleanFillers: true,
       music: (clipExtras[idx] && clipExtras[idx].music) || null,
       walletId: getWalletId(),
+      guestCapability: clip.exportCapability || undefined,
       quality: 'high',
       removeWatermark: wantsNoWatermark,
       adToken: adToken || undefined

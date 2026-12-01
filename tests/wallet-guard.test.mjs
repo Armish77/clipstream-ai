@@ -148,8 +148,16 @@ describe('account-wallet guard over HTTP (real server)', () => {
     assert.equal(wj.credits, 3);
   });
 
-  test('export spend: anonymous guest wallet passes the guard (job accepted)', async () => {
-    const res = await req('POST', '/api/export-high-res', { body: exportBody('vc_guesttest1') });
+  test('export spend: anonymous guest wallet passes the guard with its job capability (job accepted)', async () => {
+    // P1b: filename knowledge alone no longer authorizes a guest export;
+    // the guest presents the capability its processing job issued.
+    const { createGuestCapabilityManager } = await import('../server/guest-capability.js');
+    const guestCapability = createGuestCapabilityManager({ dataDir: path.join(scratch, 'data') })
+      .issue({ walletId: 'vc_guesttest1', source: '/downloads/seed.mp4', jobId: 'job_guard', start: 0, duration: 15 });
+    const noCap = await req('POST', '/api/export-high-res', { body: exportBody('vc_guesttest1') });
+    assert.equal(noCap.status, 403);
+    assert.equal((await noCap.json()).code, 'GUEST_CAPABILITY_REQUIRED');
+    const res = await req('POST', '/api/export-high-res', { body: { ...exportBody('vc_guesttest1'), guestCapability } });
     const j = await res.json().catch(() => ({}));
     assert.equal(res.status, 202, `expected 202, got ${res.status}: ${JSON.stringify(j).slice(0, 160)}`);
     assert.ok(j.jobId);

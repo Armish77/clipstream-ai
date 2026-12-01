@@ -21,6 +21,7 @@ import { createTwitchAutoClipper } from './twitch-auto.js';
 import { eventsubConfig, createEventSubHandler, createCreatorStateStore } from './eventsub.js';
 import { createPersister } from './persist.js';
 import { createMediaOwnership } from './media-ownership.js';
+import { createGuestCapabilityManager } from './guest-capability.js';
 import { createBandwidthMeter, setDefaultBandwidthMeter, recordEgress } from './bandwidth.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider, getAcquisitionWorkerStatus } from './acquisition.js';
@@ -98,6 +99,25 @@ const auth = createAuthManager(DATA_DIR, persister);
 // /downloads or /exports is recorded with its owner, and the media gate,
 // signed-URL minting and Drive sharing all authorize against it.
 const mediaOwnership = createMediaOwnership({ dataDir: DATA_DIR, persister, downloadsDir: DOWNLOADS_DIR, exportsDir: EXPORTS_DIR });
+// Guest export capabilities: an anonymous guest's processing result
+// carries one signed capability per clip, bound to that guest wallet +
+// source + job + clip window. The export handler verifies it; filename
+// knowledge alone authorizes nothing (P1b).
+const guestCapabilities = createGuestCapabilityManager({ dataDir: DATA_DIR, persister });
+function attachGuestCapabilities(result, { walletId, jobId } = {}) {
+  if (!result || !walletId || billing.isAccountWalletId(walletId)) return result;
+  const source = String(result.videoUrl || '').replace(/^\/+/, '');
+  if (!source) return result;
+  for (const clip of result.clips || []) {
+    try {
+      clip.exportCapability = guestCapabilities.issue({
+        walletId, source: `/${source}`, jobId,
+        start: clip.startTime, duration: clip.duration,
+      });
+    } catch { /* a clip without a usable window simply gets no capability */ }
+  }
+  return result;
+}
 // Bandwidth accounting + protection (infra mission P0c): Render's 5 GB
 // monthly outbound allowance is the budget this meter watches. It counts
 // every response byte plus service-initiated egress (worker uploads, ASR,
@@ -3915,6 +3935,10 @@ function appendWatermarkToAss(assText, durationSec) {
   }
 
   if (url.pathname === '/api/exports' && req.method === 'GET') {
+    // P1b route audit: this listed EVERY export filename to anonymous
+    // callers — filename knowledge was itself an authorization input
+    // for guest exports, so the listing must be owner-only.
+    if (!requireOwnerAccess(req, res)) return;
     const files = fs.readdirSync(EXPORTS_DIR).filter(f => f.endsWith('.mp4'))
       .map(name => { const st = fs.statSync(path.join(EXPORTS_DIR, name)); return { name, size: st.size, mtime: st.mtimeMs }; })
       .sort((a, b) => b.mtime - a.mtime);
@@ -3924,6 +3948,9 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // ── Storage / smart auto cleanup ───────────────────────────────────────────
   if (url.pathname === '/api/storage' && req.method === 'GET') {
+    // P1b route audit: storage stats/settings are owner tooling (both
+    // POST siblings were already owner-gated); the read side was not.
+    if (!requireOwnerAccess(req, res)) return;
     sendJson(res, 200, { stats: storageStats(), settings: loadCleanupSettings() });
     return;
   }
@@ -4379,6 +4406,7 @@ function appendWatermarkToAss(assText, durationSec) {
 
         const sessUser = auth.getSessionUser(req);
         const acqUserId = sessUser?.id || 'anon';
+        const guestWalletId = sessUser ? null : (payload.walletId || null);
         const jobId = `job_${randomBytes(6).toString('hex')}`;
         const runJob = async () => {
           const videoInfo = await fetchRealVideoAndCaptions(inputUrl, captionLang, { userId: acqUserId, jobId, quality: sourceQuality });
@@ -4386,7 +4414,7 @@ function appendWatermarkToAss(assText, durationSec) {
             throw new Error('Could not download video. Please check URL.');
           }
           const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
-          return {
+          return attachGuestCapabilities({
             success: true,
             videoTitle: videoInfo.title,
             videoUrl: videoInfo.videoUrl,
@@ -4400,7 +4428,7 @@ function appendWatermarkToAss(assText, durationSec) {
             driveSource: videoInfo.driveSource,
             driveSourceError: videoInfo.driveSourceError,
             clips
-          };
+          }, { walletId: guestWalletId, jobId });
         };
 
         if (payload.async) {
@@ -4564,7 +4592,7 @@ function appendWatermarkToAss(assText, durationSec) {
         }
         const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
+        res.end(JSON.stringify(attachGuestCapabilities({
           success: true,
           videoTitle: videoInfo.title,
           videoUrl: videoInfo.videoUrl,
@@ -4578,7 +4606,7 @@ function appendWatermarkToAss(assText, durationSec) {
           driveSource: null,
           driveSourceError: null,
           clips
-        }));
+        }, { walletId: uploadUser ? null : (url.searchParams.get('walletId') || null), jobId: uploadId })));
       } catch (err) {
         res.writeHead(422, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
@@ -4675,8 +4703,6 @@ function appendWatermarkToAss(assText, durationSec) {
         // signed-in user must be authorized for the source itself —
         // owner, founder, or a grant from their own processing job —
         // before any window of it can be rendered into their export.
-        // (Anonymous guest-wallet exports keep the pre-registry product
-        // behaviour; see the P1 media report's residual risks.)
         if (sessUser2 && !isLoopbackRequest(req) && !mediaOwnership.canAccess(`/${relPath}`, sessUser2)) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'This video belongs to another account.' }));
@@ -4690,6 +4716,22 @@ function appendWatermarkToAss(assText, durationSec) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Sign in to export with an account wallet.', code: 'WALLET_SIGNIN_REQUIRED' }));
           return;
+        }
+        // Guest source-window authorization (P1b): an anonymous export
+        // must present the capability its own processing job issued —
+        // signed, short-lived, bound to this guest wallet + source +
+        // job + clip window. Filename knowledge alone authorizes
+        // NOTHING. (Loopback keeps the owner's local-app allowance,
+        // mirroring every other media gate.)
+        if (!sessUser2 && !isLoopbackRequest(req)) {
+          const claims = guestCapabilities.verify(p.guestCapability, {
+            walletId: effectiveWalletId, source: `/${relPath}`, start: startTime, duration,
+          });
+          if (!claims) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'This export needs the capability issued with your processing result. Process the video first, then export from its clips.', code: 'GUEST_CAPABILITY_REQUIRED' }));
+            return;
+          }
         }
         const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
         const adTokenStr = String(p.adToken || '');
