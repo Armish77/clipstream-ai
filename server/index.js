@@ -3215,9 +3215,29 @@ const server = http.createServer((req, res) => {
         && (process.env.VIRACUT_LIVE_SOURCE_POLICY === 'platforms' || process.env.VIRACUT_LIVE_ALLOWED_SOURCES?.trim()),
       );
     }
+    // Live-minute usage for the signed-in user, from the same entitlements
+    // ledger that gates session starts — the client renders these numbers
+    // verbatim and never invents its own. monthlySec null = no monthly cap
+    // (founder). Absent entirely when signed out or on a free tier.
+    let liveUsage = null;
+    if (remoteLiveMode === 'control') {
+      const user = auth.getSessionUser(req);
+      if (user) {
+        let wallet = null;
+        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        const tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
+        if (tier) {
+          liveUsage = liveEntitlements
+            ? liveEntitlements.usage(user.id, tier)
+            : { tier: tier.name, usedSec: 0, reservedSec: 0, monthlySec: tier.monthlySec, sessionSec: tier.sessionSec, period: new Date().toISOString().slice(0, 7) };
+          if (!Number.isFinite(liveUsage.monthlySec)) liveUsage = { ...liveUsage, monthlySec: null };
+        }
+      }
+    }
     return sendJson(res, 200, {
       mode: remoteLiveMode || 'local',
       canStart: remoteLiveMode === 'control' ? controlCanStart : !remoteLiveMode,
+      liveUsage,
     });
   }
   if (remoteLive && (workerMode || url.pathname.startsWith('/api/live/'))) {
