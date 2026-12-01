@@ -173,15 +173,20 @@ describe('production-parity wallet guards (branch must never regress ff0677f)', 
     assert.equal(w.credits, 0);
   });
   test('account-wallet recovery code: anonymous 403, other user 403, owner 200; guest code anonymous 200', async () => {
-    const mine = await (await req('GET', `/api/billing/wallet?id=${walletOf(BOB)}`, { cookie: cookies.bob })).json();
+    // Defect 14: the wallet summary no longer carries the raw code — the
+    // code is obtained through the gated reveal route instead.
+    const summary = await (await req('GET', `/api/billing/wallet?id=${walletOf(BOB)}`, { cookie: cookies.bob })).json();
+    assert.equal(summary.recoveryCode, undefined);
+    assert.equal(summary.hasRecoveryCode, true);
+    const mine = await (await req('POST', '/api/billing/reveal-recovery', { cookie: cookies.bob, body: { walletId: walletOf(BOB) } })).json();
     assert.ok(mine.recoveryCode);
     assert.equal((await req('POST', '/api/billing/restore', { body: { recoveryCode: mine.recoveryCode } })).status, 403);
     assert.equal((await req('POST', '/api/billing/restore', { cookie: cookies.alice, body: { recoveryCode: mine.recoveryCode } })).status, 403);
     const owner = await req('POST', '/api/billing/restore', { cookie: cookies.bob, body: { recoveryCode: mine.recoveryCode } });
     assert.equal(owner.status, 200);
     assert.equal((await owner.json()).credits, 503);
-    const guestWallet = await (await req('GET', '/api/billing/wallet?id=vc_guestrestore1')).json();
-    const guestRestore = await req('POST', '/api/billing/restore', { body: { recoveryCode: guestWallet.recoveryCode } });
+    const guestReveal = await (await req('POST', '/api/billing/reveal-recovery', { body: { walletId: 'vc_guestrestore1' } })).json();
+    const guestRestore = await req('POST', '/api/billing/restore', { body: { recoveryCode: guestReveal.recoveryCode } });
     assert.equal(guestRestore.status, 200);
     assert.equal((await guestRestore.json()).credits, 3);
     assert.equal((await req('POST', '/api/billing/restore', { body: { recoveryCode: 'VC1.forged.nope' } })).status, 400);
