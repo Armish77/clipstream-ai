@@ -12,8 +12,13 @@ import { resolveExportProfile, defaultExportProfile } from '../server/export-pro
 const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 
 test('VOD export payload sends an explicit HD quality', () => {
-  assert.ok(html.includes("quality: 'high',\n      removeWatermark: wantsNoWatermark"),
-    'exportClip payload must include quality: high');
+  // IMP-3: the caption editor's Export quality selector stores the choice
+  // on the clip (c.exportQuality); the payload sends it, defaulting to the
+  // same explicit HD 'high' when the user never changed it.
+  assert.ok(html.includes("quality: clip.exportQuality || 'high',\n      removeWatermark: wantsNoWatermark"),
+    'exportClip payload must send the clip quality, defaulting to explicit high');
+  assert.ok(html.includes("c.exportQuality = document.getElementById('ce-quality')?.value || 'high'"),
+    'editor save must store the chosen export quality on the clip');
 });
 
 test('podcast export payload sends an explicit HD quality', () => {

@@ -1415,7 +1415,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
         <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Live Stream Clips</h4>
       </div>
-      <div id="my-live-clips" class="space-y-3"></div>
+      <div id="my-live-clips" class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"></div>
     </div>
 
     <!-- VOD clips list -->
@@ -1424,7 +1424,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         <i data-lucide="video" class="w-3.5 h-3.5 text-violet-400"></i>
         <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">VOD Highlights (This Session)</h4>
       </div>
-      <div id="my-vod-clips" class="space-y-3"></div>
+      <div id="my-vod-clips" class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"></div>
     </div>
   </div>
 
@@ -1663,6 +1663,26 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     </div>
     <label class="flex flex-col gap-1 text-xs font-semibold">Hook Title (on-screen top banner)
       <input id="ce-title" type="text" maxlength="60" class="rounded-lg px-3 py-2 text-sm">
+    </label>
+    <div class="grid grid-cols-2 gap-3 text-xs">
+      <label class="flex flex-col gap-1 font-semibold">Frame (aspect ratio)
+        <select id="ce-ratio" class="rounded-lg px-3 py-2 text-sm">
+          <option value="9:16">9:16 Vertical (Shorts/Reels)</option>
+          <option value="1:1">1:1 Square (Feed)</option>
+          <option value="16:9">16:9 Wide (YouTube)</option>
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 font-semibold">Export quality
+        <select id="ce-quality" class="rounded-lg px-3 py-2 text-sm">
+          <option value="high">HD — 1080 × 1920, best quality</option>
+          <option value="standard">Standard — 1080 × 1920, smaller file</option>
+          <option value="low">Fast — 720 × 1280, smallest file</option>
+        </select>
+      </label>
+    </div>
+    <label class="flex items-start gap-2 text-xs font-semibold cursor-pointer">
+      <input id="ce-speech-cleanup" type="checkbox" class="mt-0.5" style="width:18px;height:18px">
+      <span>Speech cleanup on export<br><span class="ce-field-note">Removes filler words (um, uh, matlab…) and tightens long pauses, keeping the natural rhythm. Applies when you export this clip.</span></span>
     </label>
     <label class="flex flex-col gap-1 text-xs font-semibold">Caption Style
       <select id="ce-style" class="rounded-lg px-3 py-2 text-sm" style="background:var(--surface2);border:1px solid var(--border2);color:var(--text)">
@@ -3024,7 +3044,7 @@ function renderClips(clips, title, heatMap) {
           </span>
           <span class="text-xs font-mono text-zinc-400">${clip.duration}s Short</span>
         </div>
-        <h3 class="text-sm font-bold text-zinc-50 line-clamp-1">${escapeHtml(clip.title)}</h3>
+        <h3 class="text-sm font-bold text-zinc-50 line-clamp-2">${escapeHtml(clip.title)}</h3>
         <p class="text-[11px] text-zinc-500 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
         ${(clip.description || (clip.hashtags && clip.hashtags.length)) ? `<div class="flex items-center justify-between gap-2 bg-black/30 border border-white/5 rounded-lg px-2.5 py-1.5 text-[11px]">
           <span class="text-zinc-300 truncate">${escapeHtml((clip.hashtags || []).join(' '))}</span>
@@ -3492,7 +3512,7 @@ async function exportClip(idx) {
       music: (clipExtras[idx] && clipExtras[idx].music) || null,
       walletId: getWalletId(),
       guestCapability: clip.exportCapability || undefined,
-      quality: 'high',
+      quality: clip.exportQuality || 'high',
       removeWatermark: wantsNoWatermark,
       adToken: adToken || undefined
     }, progress => {
@@ -4566,9 +4586,8 @@ function clipCardHtml(c) {
 
         <!-- Top Overlay Badges -->
         <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none z-10">
-          <span class="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-red-600 text-white shadow-md flex items-center gap-1">
-            <span>●</span>
-            <span>VIRAL SHORT</span>
+          <span class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full backdrop-blur-md border border-white/10 flex items-center gap-1" style="background:rgba(0,0,0,.7);color:var(--success)">
+            <span>${c.downloadUrl ? 'Ready' : escapeHtml(c.status || 'Clip')}</span>
           </span>
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-md text-zinc-200 border border-white/10">
             ${c.duration}s
@@ -4581,7 +4600,7 @@ function clipCardHtml(c) {
         <div class="space-y-1">
           <div class="flex items-center justify-between text-[11px]">
             <span class="font-mono text-zinc-400">@ ${fmtClock(c.startSec)}</span>
-            ${c.score ? `<span class="text-amber-400 font-extrabold">🔥 ${c.score}/100</span>` : '<span class="text-emerald-400 font-bold">⚡ Highlight</span>'}
+            ${c.score ? `<span class="font-extrabold" style="color:var(--accent)">Score ${c.score}/100</span>` : ''}
           </div>
           <h4 class="text-xs font-bold text-white leading-snug line-clamp-2" title="${escapeHtml(c.reason || 'Live Highlight Clip')}">
             ${escapeHtml(c.reason || 'Stream Highlight')}
@@ -4590,7 +4609,7 @@ function clipCardHtml(c) {
 
         <!-- Action Row -->
         <div class="space-y-2 pt-2 border-t border-white/5">
-          <a href="${escapeAttribute(videoUrl)}" download class="w-full bg-gradient-to-r from-[#D3B078] to-[#B98A56] hover:brightness-110 text-white font-extrabold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-violet-950/30 active:scale-[0.98]">
+          <a href="${escapeAttribute(videoUrl)}" download class="w-full font-extrabold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5 active:scale-[0.98]" style="background:var(--btn-primary);color:var(--btn-primary-text)">
             <i data-lucide="download" class="w-4 h-4 fill-white"></i>
             <span>Download 1080×1920 MP4</span>
           </a>
@@ -5169,16 +5188,21 @@ async function renderMyClips() {
   try {
     const res = await fetch('/api/live/clips');
     const data = await safeReadJson(res);
-    liveBox.innerHTML = (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs text-zinc-500">No live clips yet. Start a live session to create some.</p>';
-  } catch { liveBox.innerHTML = '<p class="text-xs text-zinc-500">Could not load live clips.</p>'; }
+    liveBox.innerHTML = (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs col-span-full" style="color:var(--ink-2)">No live clips yet. Start a live session to create some.</p>';
+  } catch { liveBox.innerHTML = '<p class="text-xs col-span-full" style="color:var(--ink-2)">Could not load live clips right now.</p>'; }
   vodBox.innerHTML = generatedClips.length ? generatedClips.map((clip, idx) => `
-    <div class="bg-brand-card border border-brand-border rounded-xl p-3 flex items-center justify-between gap-3">
-      <div class="min-w-0">
-        <div class="text-xs font-bold text-zinc-50 truncate">${escapeHtml(clip.title)}</div>
-        <div class="text-[11px] text-zinc-500">${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s · framing: ${escapeHtml(clip.previewMode || '—')}</div>
+    <article class="cv4-myclip">
+      <div class="thumb">${(clip.previewUrl || clip.videoUrl) ? `<video src="${escapeAttribute(clip.previewUrl || clip.videoUrl)}" preload="none" playsinline aria-label="Clip preview ${idx + 1}"></video>` : ''}
+        <span class="dur">${fmtClock(Math.max(0, Math.round((clip.endTime || 0) - (clip.startTime || 0))))}</span></div>
+      <div class="body">
+        <div class="ttl">${escapeHtml(clip.title)}</div>
+        <div class="meta">${fmtClock(clip.startTime)}–${fmtClock(clip.endTime)} · ${escapeHtml(clip.previewMode || '9:16')} · <span class="cv3-status ok">Ready</span></div>
+        <div class="acts">
+          <button type="button" onclick="openClipEditor(${idx})" class="cv-btn">Edit / Trim</button>
+          <button type="button" onclick="exportClip(${idx})" class="cv-btn cv-btn-accent">Export HD</button>
+        </div>
       </div>
-      <button onclick="exportClip(${idx})" class="shrink-0 bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold px-3 py-2 rounded-lg">Export 1080×1920</button>
-    </div>`).join('') : '<p class="text-xs text-zinc-500">No VOD highlights yet in this session. Clip a VOD first.</p>';
+    </article>`).join('') : '<p class="text-xs" style="color:var(--ink-2)">No VOD highlights yet in this session. Clip a VOD first.</p>';
   window.lucide?.createIcons();
 }
 </script>
@@ -5504,6 +5528,9 @@ function ceCollectState() {
     end: document.getElementById('ce-end')?.value ?? '',
     title: document.getElementById('ce-title')?.value ?? '',
     style: document.getElementById('ce-style')?.value ?? '',
+    ratio: document.getElementById('ce-ratio')?.value ?? '',
+    quality: document.getElementById('ce-quality')?.value ?? '',
+    speechCleanup: !!document.getElementById('ce-speech-cleanup')?.checked,
     cues: [...document.querySelectorAll('#ce-captions .ce-cue')].map(row => ({
       start: row.querySelector('[data-cue-start]')?.value ?? '',
       end: row.querySelector('[data-cue-end]')?.value ?? '',
@@ -5519,6 +5546,12 @@ function ceApplyState(st) {
   document.getElementById('ce-title').value = st.title;
   const styleEl = document.getElementById('ce-style');
   if (styleEl && [...styleEl.options].some(o => o.value === st.style)) styleEl.value = st.style;
+  const ratioEl = document.getElementById('ce-ratio');
+  if (ratioEl && st.ratio && [...ratioEl.options].some(o => o.value === st.ratio)) ratioEl.value = st.ratio;
+  const qualityEl = document.getElementById('ce-quality');
+  if (qualityEl && st.quality && [...qualityEl.options].some(o => o.value === st.quality)) qualityEl.value = st.quality;
+  const speechEl = document.getElementById('ce-speech-cleanup');
+  if (speechEl && typeof st.speechCleanup === 'boolean') speechEl.checked = st.speechCleanup;
   document.getElementById('ce-captions').innerHTML = (st.cues || []).map(cue => ceCueRow(
     { start: Number(cue.start) || 0, end: Number(cue.end) || 0, text: cue.text },
     cue.origIdx != null && cue.origIdx !== '' ? Number(cue.origIdx) : null,
@@ -5593,6 +5626,12 @@ function openClipEditor(idx) {
   document.getElementById('ce-title').value = c.title || '';
   const styleEl = document.getElementById('ce-style');
   if (styleEl) styleEl.value = [...styleEl.options].some(o => o.value === c.captionStyle) ? c.captionStyle : 'hormozi';
+  const ratioEl = document.getElementById('ce-ratio');
+  if (ratioEl) ratioEl.value = document.getElementById(`ratio-${idx}`)?.value || '9:16';
+  const qualityEl = document.getElementById('ce-quality');
+  if (qualityEl) qualityEl.value = c.exportQuality || 'high';
+  const speechEl = document.getElementById('ce-speech-cleanup');
+  if (speechEl) speechEl.checked = !!document.getElementById('opt-speech-cleanup')?.checked;
   document.getElementById('ce-captions').innerHTML = (c.timedCaptions || []).map((cue, i) => ceCueRow(cue, i)).join('');
   ceHistory = { undo: [], redo: [] };
   ceFocusSnapshot = null;
@@ -5659,6 +5698,13 @@ function saveClipEdits() {
   c.duration = duration;
   c.title = document.getElementById('ce-title').value.trim() || c.title;
   c.captionStyle = document.getElementById('ce-style')?.value || c.captionStyle;
+  const ratioSel = document.getElementById(`ratio-${editingClipIdx}`);
+  const ceRatio = document.getElementById('ce-ratio')?.value;
+  if (ratioSel && ceRatio) ratioSel.value = ceRatio;
+  c.exportQuality = document.getElementById('ce-quality')?.value || 'high';
+  const speechOpt = document.getElementById('opt-speech-cleanup');
+  const ceSpeech = document.getElementById('ce-speech-cleanup');
+  if (speechOpt && ceSpeech) speechOpt.checked = ceSpeech.checked;
   c.timedCaptions = next;
   document.getElementById('clip-editor-modal').classList.add('hidden');
   renderClips(generatedClips, document.getElementById('clips-title')?.textContent, currentHeatMap);
