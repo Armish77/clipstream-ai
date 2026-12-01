@@ -4458,7 +4458,12 @@ function appendWatermarkToAss(assText, durationSec) {
     const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
     const framingStyle = ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'podcast', 'director', 'auto'].includes(url.searchParams.get('framingStyle')) ? url.searchParams.get('framingStyle') : 'auto';
     const rawName = String(req.headers['x-file-name'] || 'upload.mp4').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'upload.mp4';
-    const uploadId = `upload-${Date.now()}`;
+    // Timestamp + random suffix, matching the export id scheme: a bare
+    // millisecond timestamp is guessable and two uploads landing in the
+    // same millisecond would collide on one path — the second write
+    // clobbering the first user's file while the ownership registry
+    // still names the first uploader.
+    const uploadId = `upload-${Date.now()}-${randomBytes(4).toString('hex')}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
     const out = fs.createWriteStream(savedPath);
     let received = 0;
