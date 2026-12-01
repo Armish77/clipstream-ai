@@ -85,6 +85,7 @@ html[data-theme="light"]{
    the hidden state (the bonus defect — specificity bug). */
 #nav-admin.hidden{display:none!important}
 #mobile-menu-admin.hidden{display:none!important}
+.cv3-acctmenu .hidden{display:none!important}
 /* Wallet card: label may shrink/truncate, Top Up never does */
 .cv3-wallet{background:var(--surface-2);border-radius:12px;padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
 .cv3-wallet .cv3-wallet-label{min-width:0}
@@ -94,7 +95,7 @@ html[data-theme="light"]{
 /* Account block: name truncates, badge never does */
 .cv3-acct{display:flex;align-items:center;gap:10px;min-width:0;padding:2px 4px}
 .cv3-avatar{width:38px;height:38px;border-radius:50%;background:var(--accent-fill);color:#2E2115;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none}
-.cv3-acct-name{display:flex;align-items:center;gap:6px;min-width:0}
+.cv3-acct-name{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
 .cv3-acct-name .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:13.5px;min-width:0}
 .cv3-badge{flex:none;white-space:nowrap;font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 6px;border-radius:999px;background:var(--surface-3);color:var(--accent-strong);border:1px solid var(--border-strong)}
 .cv3-acct-mail{font-size:11.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
