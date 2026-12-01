@@ -3206,6 +3206,9 @@ function appendWatermarkToAss(assText, durationSec) {
       }
       const sessUser = auth.getSessionUser(req);
       const effectiveWalletId = sessUser?.walletId || payload?.walletId;
+      if (!sessUser && billing.isAccountWalletId(effectiveWalletId)) {
+        throw new Error('Sign in to claim ad credits on an account wallet.');
+      }
       const updated = billing.grantAdCredit(effectiveWalletId);
       if (usedAdTokens.size > 5000) { let trim = 1000; for (const t of usedAdTokens) { usedAdTokens.delete(t); if (--trim <= 0) break; } }
       usedAdTokens.add(adToken);
@@ -3218,6 +3221,12 @@ function appendWatermarkToAss(assText, durationSec) {
     readJsonBody(req).then(payload => {
       const sessUser = auth.getSessionUser(req);
       const walletId = sessUser?.walletId || payload?.walletId;
+      // Account wallet ids are derivable from the owner's email: an
+      // anonymous claim must never write to one (it would, among other
+      // things, burn the account's one referral claim). Guest ids only.
+      if (!sessUser && (billing.isAccountWalletId(walletId) || billing.isAccountWalletId(payload?.referrerId))) {
+        throw new Error('Sign in to use an account wallet in a referral claim.');
+      }
       const result = billing.claimReferral(walletId, payload?.referrerId);
       sendJson(res, 200, result);
     }).catch(err => sendJson(res, 400, { error: err.message }));
@@ -3236,7 +3245,19 @@ function appendWatermarkToAss(assText, durationSec) {
   }
   if (url.pathname === '/api/billing/wallet' && req.method === 'GET') {
     try {
-      sendJson(res, 200, { success: true, ...billing.getOrCreateWallet(url.searchParams.get('id')) });
+      const walletId = url.searchParams.get('id');
+      // Account wallet ids are derivable from the owner's email, so the
+      // wallet summary (balance, history, recovery code) for one may only
+      // be read by that account's own session. Guest wallets (unguessable
+      // ids) keep the id-as-credential behaviour.
+      if (billing.isAccountWalletId(walletId)) {
+        const sessUser = auth.getSessionUser(req);
+        if (!sessUser || sessUser.walletId !== walletId) {
+          sendJson(res, 403, { error: 'Sign in to view this wallet.' });
+          return;
+        }
+      }
+      sendJson(res, 200, { success: true, ...billing.getOrCreateWallet(walletId) });
     } catch (err) {
       sendJson(res, 400, { error: err.message });
     }
@@ -3244,7 +3265,22 @@ function appendWatermarkToAss(assText, durationSec) {
   }
   if (url.pathname === '/api/billing/restore' && req.method === 'POST') {
     readJsonBody(req).then(payload => {
-      try { sendJson(res, 200, { success: true, ...billing.restoreWallet(payload.recoveryCode) }); }
+      try {
+        // A recovery code for an ACCOUNT wallet may only be exercised by
+        // that account's own session: account holders recover by signing
+        // in, and before the wallet-read guard an anonymous caller could
+        // mint a fresh code for any account from its email-derived id.
+        // Guest-wallet codes (unguessable ids) remain the credential.
+        const codeWalletId = billing.walletIdFromRecoveryCode(payload.recoveryCode);
+        if (billing.isAccountWalletId(codeWalletId)) {
+          const sessUser = auth.getSessionUser(req);
+          if (!sessUser || sessUser.walletId !== codeWalletId) {
+            sendJson(res, 403, { error: 'Sign in to restore an account wallet.' });
+            return;
+          }
+        }
+        sendJson(res, 200, { success: true, ...billing.restoreWallet(payload.recoveryCode) });
+      }
       catch (err) { sendJson(res, 400, { error: err.message }); }
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -3728,6 +3764,12 @@ function appendWatermarkToAss(assText, durationSec) {
   }
   async function serveLiveExport(res, walletId, reason, render) {
     const sessUser = auth.getSessionUser(req);
+    // Same account-wallet guard as the VOD export path: a body-supplied
+    // account wallet id without that account's session must never be
+    // charged (account ids are derivable from the owner's email).
+    if (!sessUser && billing.isAccountWalletId(walletId)) {
+      return sendJson(res, 403, { error: 'Sign in to export with an account wallet.', code: 'WALLET_SIGNIN_REQUIRED' });
+    }
     const hold = sessUser?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(sessUser?.walletId || walletId, reason);
     if (!hold) return sendJson(res, 402, { error: 'No export credit available.', code: 'INSUFFICIENT_CREDITS' });
     try {
@@ -4182,6 +4224,14 @@ function appendWatermarkToAss(assText, durationSec) {
 
         const sessUser2 = auth.getSessionUser(req);
         const effectiveWalletId = sessUser2?.walletId || p.walletId;
+        // An anonymous request may only spend a GUEST wallet (unguessable
+        // id). Account wallet ids are derivable from the owner's email —
+        // naming one without that account's session is credit theft.
+        if (!sessUser2 && billing.isAccountWalletId(effectiveWalletId)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Sign in to export with an account wallet.', code: 'WALLET_SIGNIN_REQUIRED' }));
+          return;
+        }
         const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
         const adTokenStr = String(p.adToken || '');
         let adUnlocked = Boolean(p.removeWatermark && adTokenStr && verifyAdToken(adTokenStr) && !usedAdTokens.has(adTokenStr));
