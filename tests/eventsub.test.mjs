@@ -187,3 +187,106 @@ test('revocation is acknowledged and reported, malformed JSON is a 400', () => {
   });
   assert.equal(out.status, 400);
 });
+
+// ---- P5(vi) harness completion: gap coverage added 2026-12-01 ----
+// The cases below were NOT covered by the original suite: header absence,
+// non-date timestamps, dedup poisoning by forged deliveries, challenge
+// re-delivery, revocation re-delivery, tolerance boundary, malformed
+// signature encodings, and notifications without a broadcaster id.
+
+test('gap: missing headers entirely is a 403, never a crash', () => {
+  const h = createEventSubHandler({ secret: SECRET, stateStore: createCreatorStateStore({}) });
+  assert.equal(h.handle({ headers: {}, rawBody: '{}' }).status, 403);
+  assert.equal(h.handle({}).status, 403);
+  assert.equal(h.handle().status, 403);
+});
+
+test('gap: non-date timestamp with a self-consistent signature is rejected as stale', () => {
+  const h = createEventSubHandler({ secret: SECRET, stateStore: createCreatorStateStore({}) });
+  const body = JSON.stringify({ subscription: { type: 'stream.online' }, event: { broadcaster_user_id: 'b1' } });
+  const ts = 'not-a-date';
+  const out = h.handle({
+    headers: {
+      'twitch-eventsub-message-id': 'g1', 'twitch-eventsub-message-timestamp': ts,
+      'twitch-eventsub-message-type': 'notification',
+      'twitch-eventsub-message-signature': sign(SECRET, 'g1', ts, body),
+    },
+    rawBody: body,
+  });
+  assert.equal(out.status, 403); // Date.parse -> NaN -> stale branch
+});
+
+test('gap: dedup cannot be poisoned — a forged delivery does not burn a message id', () => {
+  const events = [];
+  const store = createCreatorStateStore({});
+  const h = createEventSubHandler({ secret: SECRET, stateStore: store, onEvent: e => events.push(e) });
+  const forged = delivery({ id: 'victim-1', event: { broadcaster_user_id: 'b5' } });
+  forged.headers['twitch-eventsub-message-signature'] = 'sha256=' + 'f'.repeat(64);
+  assert.equal(h.handle(forged).status, 403);
+  // The genuine delivery with the SAME id must still be processed.
+  const genuine = delivery({ id: 'victim-1', event: { broadcaster_user_id: 'b5' } });
+  const out = h.handle(genuine);
+  assert.equal(out.status, 200);
+  assert.notEqual(out.duplicate, true);
+  assert.equal(store.get('b5').online, true);
+  assert.equal(events.filter(e => e.kind === 'online').length, 1);
+});
+
+test('gap: challenge re-delivery is answered every time (challenges bypass dedup)', () => {
+  const h = createEventSubHandler({ secret: SECRET, stateStore: createCreatorStateStore({}) });
+  const d = delivery({ id: 'chal-1', type: 'webhook_callback_verification' });
+  assert.equal(h.handle(d).body, 'challenge-abc');
+  const again = h.handle(d);
+  assert.equal(again.status, 200);
+  assert.equal(again.body, 'challenge-abc');
+});
+
+test('gap: revocation re-delivery is acked both times (revocations bypass dedup)', () => {
+  const events = [];
+  const h = createEventSubHandler({ secret: SECRET, stateStore: createCreatorStateStore({}), onEvent: e => events.push(e) });
+  const d = delivery({ id: 'rev-1', type: 'revocation', subType: 'stream.online' });
+  assert.equal(h.handle(d).status, 200);
+  assert.equal(h.handle(d).status, 200);
+  assert.equal(events.filter(e => e.kind === 'revocation').length, 2);
+});
+
+test('gap: timestamp exactly at the tolerance edge is accepted, 1s beyond is not', () => {
+  const h = createEventSubHandler({ secret: SECRET, stateStore: createCreatorStateStore({}), toleranceSec: 600 });
+  const edge = delivery({ id: 'edge-1', ts: new Date(Date.now() - 599_000).toISOString(), event: { broadcaster_user_id: 'b2' } });
+  assert.equal(h.handle(edge).status, 200);
+  const beyond = delivery({ id: 'edge-2', ts: new Date(Date.now() - 601_000).toISOString(), event: { broadcaster_user_id: 'b2' } });
+  assert.equal(h.handle(beyond).status, 403);
+});
+
+test('gap: malformed signature encodings fail closed without throwing', () => {
+  const ts = new Date().toISOString();
+  const body = '{"a":1}';
+  for (const sig of ['sha256=zz', 'sha256=', '', 'SHA256=' + 'a'.repeat(64), 'a'.repeat(64), 'sha256=' + 'A'.repeat(64)]) {
+    assert.equal(verifyEventSubSignature({ secret: SECRET, messageId: 'm', timestamp: ts, rawBody: body, signature: sig }), false, sig);
+  }
+  assert.equal(verifyEventSubSignature({ secret: SECRET, messageId: '', timestamp: ts, rawBody: body, signature: 'x' }), false);
+  assert.equal(verifyEventSubSignature({ secret: SECRET, messageId: 'm', timestamp: ts, rawBody: body, signature: undefined }), false);
+});
+
+test('gap: notification without broadcaster_user_id is acked and ignored safely', () => {
+  const events = [];
+  const h = createEventSubHandler({ secret: SECRET, stateStore: createCreatorStateStore({}), onEvent: e => events.push(e) });
+  const out = h.handle(delivery({ id: 'nb-1', subType: 'stream.online', event: {} }));
+  assert.equal(out.status, 200);
+  assert.equal(events.at(-1).kind, 'ignored');
+});
+
+test('gap: dedup store rejects empty ids and has() does not claim', () => {
+  const d = createDedupStore({});
+  assert.equal(d.claim(''), false);
+  assert.equal(d.has('never-seen'), false);
+  assert.equal(d.claim('never-seen'), true); // has() above must not have claimed it
+});
+
+test('gap: unknown message type with valid signature is acked 200 and touches no state', () => {
+  const store = createCreatorStateStore({});
+  const h = createEventSubHandler({ secret: SECRET, stateStore: store });
+  const out = h.handle(delivery({ id: 'u1', type: 'some_future_type', event: { broadcaster_user_id: 'b3' } }));
+  assert.equal(out.status, 200);
+  assert.equal(store.get('b3'), null);
+});
