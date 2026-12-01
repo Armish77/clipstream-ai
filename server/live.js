@@ -310,6 +310,33 @@ export function parseTriggerPhrases(raw) {
   return String(raw ?? 'clip it, clip that').split(',').map(p => p.trim().toLowerCase()).filter(Boolean).slice(0, 8);
 }
 
+// Caption placement for a live export, derived from BOTH the selected frame
+// layout and the user's caption-position choice (defect 11 fix — this used
+// to be an OR: any 'middle' choice OR any split framing forced the split
+// seam height, and 'top' was silently collapsed to 'bottom').
+//   - 'middle' (the 40/60 seam, y=812) exists ONLY on a split layout: the
+//     selected layout is 'split', or the framing the director actually
+//     produced for this window is a split.
+//   - 'top' and 'lower-third' are honoured on every layout.
+//   - Everything else (including 'middle' requested on a full-frame or
+//     facecam layout) resolves to 'bottom' — a full-frame export can never
+//     land on the seam height.
+export function resolveLiveCaptionPlacement({ frameLayout = 'stream_only', captionLayout = 'bottom', isSplit = false } = {}) {
+  const splitLike = frameLayout === 'split' || isSplit === true;
+  if (splitLike && captionLayout === 'middle') return 'middle';
+  if (captionLayout === 'top') return 'top';
+  if (captionLayout === 'lower-third') return 'lower-third';
+  return 'bottom';
+}
+
+// The caption-position choices a frame layout actually offers. The UI
+// renders exactly this set, so an impossible combination (full-frame +
+// seam 'middle') can never be selected in the first place.
+export function liveCaptionOptionsForLayout(frameLayout) {
+  if (frameLayout === 'split') return ['middle', 'bottom', 'lower-third', 'top'];
+  return ['bottom', 'lower-third', 'top'];
+}
+
 function normToken(w) { return String(w || '').toLowerCase().replace(/[^a-z0-9']/g, ''); }
 
 // Find trigger-phrase matches in new transcript cues. Word times are
@@ -596,8 +623,8 @@ export function createLiveManager(deps) {
         const args = ['-y', '-i', trimmed];
         if (cues.length > 0) {
           const assPath = path.join(workDir, 'captions.ass');
-          const isMiddleHeading = (s.captionLayout === 'middle' || requestedFrameLayout === 'split' || framing.isSplit);
-          fs.writeFileSync(assPath, buildKaraokeAss(cues, isMiddleHeading, s.captionStyle || 'hormozi', '', '&H00FFFFFF&', isMiddleHeading ? 'middle' : 'bottom'), 'utf8');
+          const captionPlacement = resolveLiveCaptionPlacement({ frameLayout: requestedFrameLayout, captionLayout: s.captionLayout, isSplit: framing.isSplit });
+          fs.writeFileSync(assPath, buildKaraokeAss(cues, captionPlacement === 'middle', s.captionStyle || 'hormozi', '', '&H00FFFFFF&', captionPlacement), 'utf8');
           const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
           const fontsDir = path.join(__dirname, 'fonts');
           const assFilter = fs.existsSync(fontsDir)
@@ -1313,7 +1340,7 @@ export function createLiveManager(deps) {
       id, url, owner: bounds ? opts.owner : null, title: title || 'Live stream', status: 'recording', startedAt: new Date().toISOString(), endedAt: null,
       creatorId: opts.creatorId || null, creatorName: opts.creatorName || null, autoMode: !!opts.autoMode,
       frameLayout: String(opts.frameLayout || 'stream_only'),
-      captionLayout: String(opts.captionLayout || 'middle'),
+      captionLayout: String(opts.captionLayout || (opts.frameLayout === 'split' ? 'middle' : 'bottom')),
       captionLang: (opts.captionLang === 'english' || opts.captionLang === 'hinglish' || /^[a-z]{2,3}$/.test(String(opts.captionLang || ''))) ? String(opts.captionLang).toLowerCase() : 'hinglish',
       captionStyle: String(opts.captionStyle || 'hormozi').slice(0, 40),
       sensitivity: clamp(opts.sensitivity, 0, 100, 60),

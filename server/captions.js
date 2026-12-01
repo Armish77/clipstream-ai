@@ -161,14 +161,17 @@ function groupWords(words, per) {
 
 export function buildLegacyCaptionAss(cues, contextFit = false, styleName = 'hormozi', _hookText = '', _hookColorAss = '&H00FFFFFF&', captionPlacement = 'bottom') {
   const st = CAPTION_STYLES[styleName] || CAPTION_STYLES.hormozi;
-  const isMiddleHeading = contextFit || captionPlacement === 'middle';
+  const isTop = captionPlacement === 'top';
+  const isMiddleHeading = !isTop && (contextFit || captionPlacement === 'middle');
   const isPodcastHeading = captionPlacement === 'podcast-heading';
 
   // Position Y on 1080x1920 canvas:
+  // - Top third (explicit user choice, honoured on any layout): y=260
   // - 40/60 live split: seam is at y=768 -> place captions at y=812 (just below the 8px divider)
   // - Podcast split: seam is at y=960 -> place captions at y=995
+  // - Lower-third: y=1400
   // - Standard VOD/bottom: safe lower third at y=1560
-  const capY = isPodcastHeading ? 995 : isMiddleHeading ? 812 : 1560;
+  const capY = isTop ? 260 : isPodcastHeading ? 995 : isMiddleHeading ? 812 : captionPlacement === 'lower-third' ? 1400 : 1560;
   const baseSize = isMiddleHeading ? Math.min(st.size, 88) : isPodcastHeading ? Math.min(st.size, 96) : st.size;
   const outlineThick = isMiddleHeading ? Math.max(st.outline, 7) : st.outline;
 
@@ -308,7 +311,7 @@ export function captionPresentation(cue, styleName, placement = 'bottom') {
   return {
     words, visible, split, size, font, outline: st.outline, color: '#ffffff',
     highlight: rgb(st.active), active: st.active === 'FFFFFF' ? -1 : Number(cue.activeIndex ?? -1),
-    y: placement === 'podcast-heading' ? 1040 : placement === 'middle' ? 850 : 1510,
+    y: placement === 'top' ? 280 : placement === 'podcast-heading' ? 1040 : placement === 'middle' ? 850 : placement === 'lower-third' ? 1380 : 1510,
   };
 }
 
