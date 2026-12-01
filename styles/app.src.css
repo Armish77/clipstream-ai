@@ -6,3 +6,201 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ═══ Clipvoro V2 design tokens — "Studio Split" (Direction C) ═══
+   Source of truth: ~/workspace/ui-overhaul/DESIGN-SYSTEM.md.
+   The app's default theme is dark ("Roast", warm charcoal — NOT the old
+   violet-tinted chrome); [data-theme="light"] is "Latte Foam" evolved,
+   with the corrected AA text accent #7C551F. Both naming families are
+   defined: the design-system names (--ink, --surface-2, …) and the legacy
+   aliases (--text, --surface2, …) the pre-V2 components consume. The same
+   values are mirrored in the inline token block in public/index.html
+   (which the contrast tests parse) — keep the two in sync. */
+:root{
+  /* Roast — warm charcoal dark theme */
+  --bg:#171310; --surface:#211B16; --surface-2:#2A231C; --surface-3:#362C22;
+  --ink:#F5EEDF; --ink-2:#C9BBA3; --ink-3:#A08D6F;
+  --accent:#D3B078; --accent-strong:#E3CFA3; --accent-fill:#D3B078;
+  --btn-primary:#D3B078; --btn-primary-text:#2E2115; --btn-primary-press:#C4A468;
+  --success:#6FCF97; --success-fill:#2A3A28;
+  --warning:#E3B959; --warning-fill:#3D3220;
+  --danger:#E8836F; --danger-fill-btn:#B3352B;
+  --live:#C03A30; --info:#8FB4D9; --ai:#B79AC9;
+  --border:#3A3026; --border-strong:#57493A; --focus:#E3CFA3;
+  --scrim:rgba(10,7,5,.62); --shadow:0 8px 28px rgba(0,0,0,.5);
+  /* legacy aliases (same values) */
+  --surface2:var(--surface-2); --surface3:var(--surface-3);
+  --text:var(--ink); --dim:var(--ink-2); --faint:var(--ink-3);
+  --accent2:var(--accent-strong); --accent-press:var(--btn-primary-press);
+  --accent-text:var(--accent-strong); --accent-ink:var(--btn-primary-text);
+  --accent-soft:rgba(211,176,120,.14);
+  --border2:var(--border-strong);
+  --ok:var(--success); --ok-soft:rgba(111,207,151,.12);
+  --danger-soft:rgba(232,131,111,.12);
+  /* type scale (DESIGN-SYSTEM §2.2) */
+  --t-display:32px/38px; --t-h1:26px/32px; --t-h2:20px/26px; --t-h3:16px/22px;
+  --t-body:15px/22px; --t-body-sm:13.5px/19px; --t-label:12.5px/16px; --t-caption:12px/16px;
+  /* spacing + radius scales (§3) */
+  --r-sm:8px; --r:12px; --r-md:12px; --r-lg:16px;
+}
+html[data-theme="light"]{
+  /* Latte Foam — evolved light theme */
+  --bg:#F3EAD9; --surface:#FFFDF8; --surface-2:#F7EFDD; --surface-3:#EFE2C8;
+  --ink:#2E2115; --ink-2:#5F4B30; --ink-3:#7A6547;
+  --accent:#B98A56; --accent-strong:#7C551F; --accent-fill:#D3B078;
+  --btn-primary:#7C551F; --btn-primary-text:#FFFDF8; --btn-primary-press:#6E4F27;
+  --success:#176B3A; --success-fill:#DDEBD3;
+  --warning:#7A4E00; --warning-fill:#F3D9A4;
+  --danger:#A92C22; --danger-fill-btn:#A92C22;
+  --live:#B3352B; --info:#2F5D8A; --ai:#6D4C7D;
+  --border:#D8C49C; --border-strong:#B99B62; --focus:#7C551F;
+  --scrim:rgba(46,33,21,.52); --shadow:0 8px 28px rgba(23,16,8,.18);
+  --surface2:var(--surface-2); --surface3:var(--surface-3);
+  --text:var(--ink); --dim:var(--ink-2); --faint:var(--ink-3);
+  --accent2:#A5682C; --accent-press:var(--btn-primary);
+  --accent-text:var(--accent-strong); --accent-ink:var(--btn-primary-text);
+  --accent-soft:rgba(185,138,86,.14);
+  --border2:var(--border-strong);
+  --ok:var(--success); --ok-soft:rgba(23,107,58,.1);
+  --danger-soft:rgba(169,44,34,.09);
+}
+
+/* ═══ V2 "Studio Split" shell + Home (cv3-*) ═══
+   Grouped labelled sidebar (248px) / icon rail (64px), pinned wallet +
+   account, dedicated mobile top bar + bottom nav, Home split with a
+   persistent 9:16 preview column. All colours come from the tokens
+   above; no gradients for chrome, no glow. */
+
+/* — Sidebar frame: flex column; ONLY the nav list scrolls — */
+.cv3-sidebar{width:248px;padding:0;overflow:hidden}
+.cv3-navscroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:clip;padding:4px 12px 12px;display:flex;flex-direction:column;gap:20px}
+.cv3-pinned{flex:none;padding:12px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border);background:var(--surface)}
+.cv3-brandrow{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;flex:none}
+.cv3-grouplabel{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);padding:0 12px 6px}
+.cv3-navgroup{display:flex;flex-direction:column;gap:2px}
+.cv3-sidebar .cv-navbtn{min-height:44px;padding:10px 12px;border-radius:12px;font-size:14px;border:none;position:relative}
+.cv3-sidebar .cv-navbtn.is-active{background:var(--surface-3);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--accent-strong)}
+.cv3-sidebar .cv-navbtn .cv-navcount{margin-left:auto;font-size:12px;font-weight:600;background:var(--surface-2);border-radius:999px;padding:1px 8px;color:var(--ink-2)}
+/* Founder Console visibility: .cv-navbtn's display:flex must never beat
+   the hidden state (the bonus defect — specificity bug). */
+#nav-admin.hidden{display:none!important}
+#mobile-menu-admin.hidden{display:none!important}
+/* Wallet card: label may shrink/truncate, Top Up never does */
+.cv3-wallet{background:var(--surface-2);border-radius:12px;padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.cv3-wallet .cv3-wallet-label{min-width:0}
+.cv3-wallet #credits-balance-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#credits-pill-btn{flex:none;min-height:40px}
+#credits-pill-btn .cv3-topup-label{white-space:nowrap}
+/* Account block: name truncates, badge never does */
+.cv3-acct{display:flex;align-items:center;gap:10px;min-width:0;padding:2px 4px}
+.cv3-avatar{width:38px;height:38px;border-radius:50%;background:var(--accent-fill);color:#2E2115;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none}
+.cv3-acct-name{display:flex;align-items:center;gap:6px;min-width:0}
+.cv3-acct-name .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:13.5px;min-width:0}
+.cv3-badge{flex:none;white-space:nowrap;font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 6px;border-radius:999px;background:var(--surface-3);color:var(--accent-strong);border:1px solid var(--border-strong)}
+.cv3-acct-mail{font-size:11.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cv3-signout{flex:none;font-size:11.5px;font-weight:600;color:var(--ink-2);padding:8px 6px;min-height:44px;background:transparent;border:none;cursor:pointer}
+.cv3-signout:hover{color:var(--ink)}
+/* Collapse toggle: always reachable, including in the rail */
+#cv2-sidebar-toggle{flex:none;margin-left:auto}
+#cv2-sidebar-toggle .ic-open{display:none}
+html[data-sidebar="collapsed"] #cv2-sidebar-toggle{margin-left:0}
+html[data-sidebar="collapsed"] #cv2-sidebar-toggle .ic-open{display:block}
+html[data-sidebar="collapsed"] #cv2-sidebar-toggle .ic-close{display:none}
+/* — Collapsed rail (64px): ONLY rail-sized elements — */
+html[data-sidebar="collapsed"] .cv3-sidebar{width:64px}
+html[data-sidebar="collapsed"] .cv3-brandrow{justify-content:center;padding:16px 8px 12px;flex-wrap:wrap}
+html[data-sidebar="collapsed"] .cv3-navscroll{padding:4px 8px 12px;align-items:center}
+html[data-sidebar="collapsed"] .cv3-pinned{padding:10px 8px;align-items:center}
+html[data-sidebar="collapsed"] .cv3-sidebar .cv-navbtn{justify-content:center;padding:10px 0;width:44px}
+html[data-sidebar="collapsed"] .cv-navdot,html[data-sidebar="collapsed"] .cv-navcount{display:none!important}
+html[data-sidebar="collapsed"] .cv3-wallet{background:transparent;padding:0;justify-content:center}
+html[data-sidebar="collapsed"] #credits-pill-btn{width:44px;height:44px;min-height:44px;padding:0;border-radius:12px}
+html[data-sidebar="collapsed"] #credits-pill-btn .cv3-topup-label{display:none}
+html[data-sidebar="collapsed"] .cv3-acct{justify-content:center;padding:0}
+html[data-sidebar="collapsed"] .cv3-themebtn{justify-content:center;width:44px;padding:10px 0}
+/* Rail tooltips (in addition to native title) */
+html[data-sidebar="collapsed"] .cv3-sidebar [data-tip]{position:relative}
+html[data-sidebar="collapsed"] .cv3-sidebar [data-tip]:hover::after,html[data-sidebar="collapsed"] .cv3-sidebar [data-tip]:focus-visible::after{
+  content:attr(data-tip);position:absolute;left:calc(100% + 10px);top:50%;transform:translateY(-50%);z-index:80;
+  background:var(--ink);color:var(--bg);font-size:12px;font-weight:600;line-height:16px;padding:6px 10px;border-radius:8px;white-space:nowrap;box-shadow:var(--shadow)}
+/* — Mobile top bar: wordmark + Credits pill + account — */
+.cv3-mobile-credits{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:999px;background:var(--surface-3);color:var(--ink);font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;border:none;cursor:pointer}
+.cv3-mobile-credits svg{color:var(--accent-strong)}
+html[data-theme="dark"] .cv3-mobile-credits svg{color:var(--accent)}
+.cv3-acctmenu{position:absolute;top:calc(100% + 6px);right:0;z-index:90;min-width:220px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:8px;display:flex;flex-direction:column;gap:2px}
+.cv3-acctmenu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:10px;border-radius:8px;font-size:13.5px;font-weight:550;color:var(--ink);background:transparent;border:none;cursor:pointer;min-height:44px}
+.cv3-acctmenu button:hover{background:var(--surface-2)}
+/* — Home split: work pane + persistent preview column — */
+.cv3-home{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:start}
+@media (min-width:1280px){.cv3-home{grid-template-columns:minmax(0,1fr) 360px}}
+.cv3-work{display:flex;flex-direction:column;gap:24px;min-width:0;max-width:720px;width:100%;margin:0 auto}
+@media (min-width:1280px){.cv3-work{margin:0}}
+.cv3-prevcol{display:flex;flex-direction:column;gap:16px;min-width:0}
+@media (min-width:1280px){.cv3-prevcol{position:sticky;top:24px}}
+.cv3-stagecard{background:var(--surface);border-radius:16px;padding:16px}
+.cv3-stage{position:relative;width:100%;max-width:330px;margin:0 auto;aspect-ratio:9/16;max-height:560px;background:#000;border-radius:16px;overflow:hidden}
+.cv3-stage img,.cv3-stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cv3-stage .cv3-capline{position:absolute;left:16px;right:16px;bottom:34px;text-align:center;z-index:3}
+.cv3-stage .cv3-capline span{display:inline-block;background:rgba(0,0,0,.78);color:#fff;font-weight:700;font-size:16.5px;line-height:24px;padding:4px 10px;border-radius:6px}
+.cv3-stage .cv3-capline.karaoke span{background:transparent;text-shadow:0 2px 6px rgba(0,0,0,.9);font-weight:800;text-transform:uppercase}
+.cv3-stage .cv3-capline.karaoke span b{color:#FFD34D}
+.cv3-stage .cv3-capline.minimal span{background:rgba(0,0,0,.45);font-weight:500;font-size:14.5px}
+.cv3-styleswitch{display:flex;gap:4px;background:var(--surface-2);border-radius:12px;padding:4px;margin-top:12px}
+.cv3-styleswitch button{flex:1;min-height:40px;padding:6px 8px;border-radius:8px;font-size:13px;font-weight:500;color:var(--ink-2);background:transparent;border:none;cursor:pointer;white-space:nowrap}
+.cv3-styleswitch button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(23,16,8,.16)}
+.cv3-ctx{background:var(--surface);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.cv3-ctx h3{font-size:15px;font-weight:600;margin:0}
+.cv3-ctx .row{display:flex;gap:8px;flex-wrap:wrap}
+/* Composer */
+.cv3-dropzone{border:1.5px dashed var(--border-strong);border-radius:12px;background:var(--surface-2);padding:22px 16px;text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;cursor:pointer}
+.cv3-dropzone.is-drag{border-color:var(--accent-strong);background:var(--surface-3)}
+.cv3-srcrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cv3-srcchip{display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);border-radius:8px;padding:6px 10px;font-size:12.5px;font-weight:600;color:var(--ink-2)}
+.cv3-urlrow{display:flex;gap:12px;flex-wrap:wrap}
+.cv3-urlrow .cv3-urlinput{flex:1;min-width:200px;height:56px;font-size:16px}
+.cv3-urlrow .cv3-createbtn{height:56px;min-height:56px;padding:0 22px;font-size:15px}
+details.cv3-more{background:var(--surface);border-radius:12px}
+details.cv3-more summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:14px 20px;font-weight:600;font-size:15px;min-height:52px}
+details.cv3-more summary::-webkit-details-marker{display:none}
+details.cv3-more summary .chev{margin-left:auto;color:var(--ink-2);transition:transform 200ms cubic-bezier(.2,0,0,1)}
+details.cv3-more[open ] summary .chev{transform:rotate(180deg)}
+details.cv3-more .cv3-more-body{padding:0 20px 20px;display:flex;flex-direction:column;gap:16px}
+/* Recent projects list + quick actions */
+.cv3-projrow{display:flex;gap:12px;align-items:center;background:var(--surface);border-radius:12px;padding:12px;min-width:0;width:100%;text-align:left;border:none;cursor:pointer;color:inherit;font:inherit}
+.cv3-projrow:hover{background:var(--surface-2)}
+.cv3-projrow.is-selected{box-shadow:inset 3px 0 0 var(--accent-strong)}
+.cv3-projrow .thumb{position:relative;width:54px;height:96px;border-radius:8px;overflow:hidden;background:#000;flex:none}
+.cv3-projrow .thumb video,.cv3-projrow .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.cv3-projrow .thumb .dur{position:absolute;right:5px;bottom:5px;background:rgba(0,0,0,.72);color:#fff;font-size:11px;font-weight:600;padding:1px 6px;border-radius:999px;font-variant-numeric:tabular-nums}
+.cv3-qa{display:flex;gap:12px;align-items:flex-start;background:var(--surface);border-radius:12px;padding:16px;text-align:left;width:100%;min-width:0;border:none;cursor:pointer;color:inherit;font:inherit}
+.cv3-qa:hover{background:var(--surface-2)}
+.cv3-qa .qa-ic{width:44px;height:44px;border-radius:12px;background:var(--surface-3);display:flex;align-items:center;justify-content:center;color:var(--accent-strong);flex:none}
+html[data-theme="dark"] .cv3-qa .qa-ic{color:var(--accent)}
+.cv3-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--surface-3);color:var(--ink-2)}
+.cv3-status.ok{background:var(--success-fill);color:var(--success)}
+/* Mobile order: stage DIRECTLY under the composer (hard requirement).
+   Below 1280px the split stacks; the work column becomes display:contents
+   so flex order can interleave the preview column between composer and
+   the rest of the work pane. */
+@media (max-width:1279.98px){
+  .cv3-home{display:flex;flex-direction:column}
+  .cv3-work{order:1;display:contents}
+  .cv3-prevcol{order:2;width:100%}
+  .cv3-home-head{order:0}
+  .cv3-composer-wrap{order:1}
+  .cv3-more{order:3}
+  .cv3-progress-wrap{order:4}
+  .cv3-results-wrap{order:5}
+  .cv3-recent-wrap{order:6}
+  .cv3-qa-wrap{order:7}
+}
+/* Bottom-sheet behaviour for the preview column on phones: when a clip is
+   selected, tapping it opens the stage as a sheet (cv3SelectClip). */
+@media (max-width:767.98px){
+  .cv3-prevcol.is-sheet{position:fixed;left:0;right:0;bottom:0;top:auto;z-index:70;max-height:88dvh;overflow-y:auto;background:var(--surface);border-radius:16px 16px 0 0;box-shadow:var(--shadow);padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+  .cv3-prevcol.is-sheet .cv3-stage{max-height:52dvh}
+  .cv3-sheet-close{display:none}
+  .cv3-prevcol.is-sheet .cv3-sheet-close{display:inline-flex}
+}
+@media (min-width:768px){.cv3-sheet-close{display:none!important}}
+@media (prefers-reduced-motion:reduce){details.cv3-more summary .chev{transition:none}}

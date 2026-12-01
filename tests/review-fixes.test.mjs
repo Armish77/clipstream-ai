@@ -66,12 +66,16 @@ test('S-5/S-6: service worker caches only verified HTML as shell and allowlisted
 });
 
 test('A-1/A-2: token contrast fixes are in place', () => {
-  assert.ok(html.includes('--dim:#A3A3AD; --faint:#8E8E99;'), 'dark --faint raised to an AA value');
-  assert.ok(html.includes('--dim:#55555E; --faint:#6E6E78;'), 'light --faint lowered to an AA value');
+  // V2 Studio Split tokens (DESIGN-SYSTEM.md): warm-charcoal dark + Latte
+  // Foam light; --dim/--faint are the --ink-2/--ink-3 steps, both AA on bg
+  // (machine-checked in contrast.test.mjs).
+  assert.ok(html.includes('--dim:#C9BBA3; --faint:#A08D6F;'), 'dark --faint is the AA warm step');
+  assert.ok(html.includes('--dim:#5F4B30; --faint:#7A6547;'), 'light --faint is the AA warm step');
   assert.ok(landing.includes('--faint:#8E8E99'), 'landing page tokens match');
   assert.ok(html.includes('html[data-theme="light"] .cv-btn-accent'), 'light accent fills use the pressed copper');
   assert.ok(html.includes('.cv-btn-danger{background:#C62F34'), 'danger button uses the deeper red in both themes');
-  assert.ok(!html.includes('var(--surface-2)'), 'no undefined --surface-2 token remains');
+  assert.ok(html.includes('--surface-2:#2A231C'), 'design-system token --surface-2 is defined (dark)');
+  assert.ok(html.includes('--surface-2:#F7EFDD'), 'design-system token --surface-2 is defined (light)');
   assert.ok(!html.includes('var(--on-accent)'), 'no undefined --on-accent token remains');
 });
 

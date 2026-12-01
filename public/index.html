@@ -46,14 +46,15 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23D3B078'/%3E%3Cstop offset='100%25' stop-color='%23B98A56'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M22 20l20 12-20 12V20z' fill='%231A1405'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
   <!-- Compiled Tailwind stylesheet (was: Play CDN runtime compilation).
        Build: npm run build:css — see docs/css-build.md. -->
   <link rel="stylesheet" href="/app.css">
   <!-- Self-hosted Lucide subset (was: unpkg lucide@latest). Build: npm run build:icons. -->
   <script src="/vendor/lucide.min.js"></script>
   <style>
-    html { color-scheme: light; }
+    html { color-scheme: dark; }
+    html[data-theme="light"] { color-scheme: light; }
     .live-export-player, .live-export-player:fullscreen { object-fit: contain; object-position: center; background: black; }
     body { -webkit-font-smoothing: antialiased; }
     ::selection { background: #B98A56; color: #FFFFFF; }
@@ -83,7 +84,7 @@
     @keyframes caption-highlight { from { color: white; } to { color: var(--caption-highlight, #FFD700); } }
     @media (prefers-reduced-motion: reduce) { .caption-word.active { animation: none; color: var(--caption-highlight, #FFD700); } }
     .pill-active { background: #F7EFDD; border-color: #B98A56; color: #8A6535; }
-    h1, h2 { font-family: 'Inter', system-ui, sans-serif; letter-spacing: -0.02em; }
+    h1, h2 { font-family: 'Sora', 'Inter', system-ui, sans-serif; letter-spacing: -0.02em; }
     input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: #B98A56; }
 
   </style>
@@ -106,25 +107,35 @@
    [data-theme="light"] flips the tokens. New components use the semantic
    .cv-* classes; legacy Tailwind utilities keep working underneath. */
 :root{
-  --bg:#0A0A0B; --surface:#121214; --surface2:#17171A; --surface3:#1E1E22;
-  --border:#232328; --border2:#2E2E35;
-  --text:#F4F4F5; --dim:#A3A3AD; --faint:#8E8E99;
-  --accent:#D08C46; --accent2:#DDA45E; --accent-press:#B57734; --accent-text:#D08C46; --accent-ink:#1A1206; --accent-soft:rgba(208,140,70,.13);
-  --danger:#E5484D; --danger-soft:rgba(229,72,77,.12);
-  --ok:#4CAF7D; --ok-soft:rgba(76,175,125,.12);
-  --r:10px; --r-lg:14px;
+  /* V2 "Roast" warm-charcoal dark theme (DESIGN-SYSTEM.md); light below. */
+  --bg:#171310; --surface:#211B16; --surface2:#2A231C; --surface3:#362C22;
+  --border:#3A3026; --border2:#57493A;
+  --text:#F5EEDF; --dim:#C9BBA3; --faint:#A08D6F;
+  --accent:#D3B078; --accent2:#E3CFA3; --accent-press:#C4A468; --accent-text:#E3CFA3; --accent-ink:#2E2115; --accent-soft:rgba(211,176,120,.14);
+  --btn-primary:#D3B078; --btn-primary-text:#2E2115;
+  --success:#6FCF97; --success-fill:#2A3A28; --warning:#E3B959; --warning-fill:#3D3220;
+  --danger:#E8836F; --danger-soft:rgba(232,131,111,.12); --danger-fill-btn:#B3352B;
+  --live:#C03A30; --info:#8FB4D9; --ai:#B79AC9;
+  --r:12px; --r-lg:16px;
   --shadow:0 1px 2px rgba(0,0,0,.35);
-  --ring:0 0 0 3px rgba(208,140,70,.35);
+  --ring:0 0 0 3px rgba(227,207,163,.35);
+  --ok:#6FCF97; --ok-soft:rgba(111,207,151,.12);
+  --surface-2:#2A231C; --surface-3:#362C22; --ink:#F5EEDF; --ink-2:#C9BBA3; --ink-3:#A08D6F; --accent-strong:#E3CFA3; --accent-fill:#D3B078; --border-strong:#57493A; --focus:#E3CFA3; --success:#6FCF97; --info:#8FB4D9;
 }
 html[data-theme="light"]{
-  --bg:#F7F7F5; --surface:#FFFFFF; --surface2:#FAFAF8; --surface3:#F0F0EC;
-  --border:#E3E1DB; --border2:#D4D1C8;
-  --text:#17171A; --dim:#55555E; --faint:#6E6E78;
-  --accent:#B57734; --accent2:#A5682C; --accent-press:#96591F; --accent-text:#96591F; --accent-ink:#FFFFFF; --accent-soft:rgba(181,119,52,.12);
-  --danger:#C62F34; --danger-soft:rgba(198,47,52,.09);
-  --ok:#2F7D54; --ok-soft:rgba(47,125,84,.1);
-  --shadow:0 1px 2px rgba(23,23,26,.06);
-  --ring:0 0 0 3px rgba(181,119,52,.3);
+  /* V2 "Latte Foam" evolved: corrected AA text accent #7C551F. */
+  --bg:#F3EAD9; --surface:#FFFDF8; --surface2:#F7EFDD; --surface3:#EFE2C8;
+  --border:#D8C49C; --border2:#B99B62;
+  --text:#2E2115; --dim:#5F4B30; --faint:#7A6547;
+  --accent:#B98A56; --accent2:#A5682C; --accent-press:#7C551F; --accent-text:#7C551F; --accent-ink:#FFFDF8; --accent-soft:rgba(185,138,86,.14);
+  --btn-primary:#7C551F; --btn-primary-text:#FFFDF8;
+  --success:#176B3A; --success-fill:#DDEBD3; --warning:#7A4E00; --warning-fill:#F3D9A4;
+  --danger:#A92C22; --danger-soft:rgba(169,44,34,.09); --danger-fill-btn:#A92C22;
+  --live:#B3352B; --info:#2F5D8A; --ai:#6D4C7D;
+  --shadow:0 1px 2px rgba(23,16,8,.08);
+  --ring:0 0 0 3px rgba(124,85,31,.3);
+  --ok:#176B3A; --ok-soft:rgba(23,107,58,.1);
+  --surface-2:#F7EFDD; --surface-3:#EFE2C8; --ink:#2E2115; --ink-2:#5F4B30; --ink-3:#7A6547; --accent-strong:#7C551F; --accent-fill:#D3B078; --border-strong:#B99B62; --focus:#7C551F; --success:#176B3A; --info:#2F5D8A;
 }
 body{background:var(--bg);color:var(--text);font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
 ::selection{background:var(--accent);color:var(--accent-ink)}
@@ -139,14 +150,14 @@ body{background:var(--bg);color:var(--text);font-feature-settings:"cv11","ss01";
 .cv-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:600;padding:8px 14px;border-radius:var(--r);border:1px solid var(--border2);background:var(--surface2);color:var(--text);cursor:pointer;transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
 .cv-btn:hover{background:var(--surface3)}
 .cv-btn:active{transform:translateY(1px)}
-.cv-btn-primary{background:var(--text);color:var(--bg);border-color:transparent}
-.cv-btn-primary:hover{background:var(--dim);background:color-mix(in srgb,var(--text) 88%,var(--bg))}
-.cv-btn-accent{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.cv-btn-primary{background:var(--btn-primary);color:var(--btn-primary-text);border-color:transparent}
+.cv-btn-primary:hover{background:var(--accent2)}
+.cv-btn-accent{background:var(--btn-primary);color:var(--btn-primary-text);border-color:transparent}
 .cv-btn-accent:hover{background:var(--accent2)}
 .cv-btn-danger{background:#C62F34;color:#fff;border-color:transparent}
 .fc-dim{color:var(--dim)}
 .fc-mini-btn{display:inline-flex;align-items:center;min-height:32px;padding:6px 12px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);color:var(--dim);font-size:11px;font-weight:700;cursor:pointer}
-html[data-theme="light"] .cv-btn-accent,html[data-theme="light"] .cv-badge-beta,html[data-theme="light"] .cv-step.is-on .n{background:var(--accent-press);border-color:var(--accent-press)}
+html[data-theme="light"] .cv-btn-accent,html[data-theme="light"] .cv-badge-beta,html[data-theme="light"] .cv-step.is-on .n{background:var(--btn-primary);border-color:var(--btn-primary);color:var(--btn-primary-text)}
 
 .cv-btn[disabled]{opacity:.45;pointer-events:none}
 /* inputs */
@@ -183,7 +194,8 @@ html[data-theme="light"] .cv-btn-accent,html[data-theme="light"] .cv-badge-beta,
 .cv-sidebar{background:var(--surface);border-right:1px solid var(--border)}
 .cv-topbar{background:var(--surface);background:color-mix(in srgb,var(--surface) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
 .cv-brandmark{width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none}
-html[data-sidebar="collapsed"] .cv-sidebar{width:68px}
+html[data-sidebar="collapsed"] .cv-sidebar{width:64px}
+#nav-admin.hidden{display:none!important}
 html[data-sidebar="collapsed"] .cv-navlabel,html[data-sidebar="collapsed"] .cv-sidehide{display:none}
 html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 @media(prefers-reduced-motion:reduce){.cv-skeleton,.cv-spin{animation:none}.cv-btn,.cv-navbtn,.cv-meter>i{transition:none}}
@@ -258,7 +270,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 .vc-detail-label input,.vc-detail-label textarea{border-color:var(--border2);background:var(--surface2);color:var(--text)}
 .vc-campaign-dialog [role=status]{color:var(--ok)}
 /* Live Studio is a dark console in both themes (media surface convention) */
-#page-live .cv-card,#page-live .cv-card2{background:#121214;color:#F4F4F5;border-color:#232328}
+#page-live .cv-card,#page-live .cv-card2{background:#211B16;color:#F5EEDF;border-color:#3A3026}
 /* legacy-element overrides: kill gradient progress theatrics */
 #prog-bar{background:var(--accent)!important;background-image:none!important;box-shadow:none!important}
 #prog-pct{background:none!important;-webkit-background-clip:initial!important;-webkit-text-fill-color:var(--accent-text)!important;color:var(--accent-text)!important}
@@ -266,18 +278,30 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 </head>
 <body class="font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
 
-  <!-- MOBILE TOP BAR -->
-  <header class="md:hidden sticky top-0 z-50 cv-topbar px-4 py-2.5 flex items-center justify-between gap-2">
-    <div class="flex items-center gap-2 cursor-pointer" onclick="goToPage('vod')">
+  <!-- MOBILE TOP BAR (dedicated phone nav: wordmark + Credits pill + account) -->
+  <header class="md:hidden sticky top-0 z-50 cv-topbar px-4 py-2.5 flex items-center gap-2">
+    <div class="flex items-center gap-2 cursor-pointer min-w-0" onclick="goToPage('vod')">
       <div class="cv-brandmark"><i data-lucide="scissors" class="w-4 h-4"></i></div>
       <span class="text-sm font-bold cv-h">Clipvoro</span>
     </div>
-    <div class="cv-toplinks flex items-center gap-1.5 overflow-x-auto">
-      <button onclick="goToPage('vod')" class="cv-btn" style="padding:5px 10px;font-size:11px">Home</button>
-      <button onclick="goToPage('live')" class="cv-btn" style="padding:5px 10px;font-size:11px;color:var(--danger)">Live</button>
-      <button onclick="goToPage('podcast')" class="cv-btn" style="padding:5px 10px;font-size:11px">Podcast</button>
-      <button onclick="goToPage('clips')" class="cv-btn" style="padding:5px 10px;font-size:11px">Campaigns</button>
-      <button type="button" onclick="cv2ToggleTheme()" class="cv-btn cv2-theme-toggle" style="padding:5px 8px" aria-label="Toggle theme" aria-pressed="false"><i data-lucide="sun-moon" class="w-3.5 h-3.5"></i></button>
+    <div class="flex items-center gap-1.5 ml-auto">
+      <button type="button" class="cv3-mobile-credits" onclick="openCreditsModal()" aria-label="Credits — top up">
+        <i data-lucide="wallet" class="w-4 h-4"></i><span id="mobile-credits-label">Credits</span>
+      </button>
+      <button type="button" onclick="cv2ToggleTheme()" class="cv-btn cv2-theme-toggle" style="padding:7px 8px;min-height:36px" aria-label="Toggle theme" aria-pressed="false"><i data-lucide="sun-moon" class="w-4 h-4"></i></button>
+      <div style="position:relative">
+        <button type="button" id="mobile-account-btn" class="cv3-avatar" style="width:36px;height:36px;font-size:12px;border:none;cursor:pointer" onclick="toggleMobileAccountMenu()" aria-label="Account" aria-haspopup="menu" aria-expanded="false">?</button>
+        <div id="mobile-account-menu" class="cv3-acctmenu hidden" role="menu">
+          <div style="padding:6px 10px;min-width:0">
+            <div id="mobile-menu-name" class="font-semibold text-sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Not signed in</div>
+            <div id="mobile-menu-email" class="text-xs cv-dim" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+          </div>
+          <button type="button" role="menuitem" onclick="toggleMobileAccountMenu(true);openCreditsModal()"><i data-lucide="wallet" class="w-4 h-4"></i>Top up credits</button>
+          <button type="button" role="menuitem" id="mobile-menu-admin" class="hidden" onclick="toggleMobileAccountMenu(true);goToPage('admin')"><i data-lucide="shield-check" class="w-4 h-4"></i>Founder Console</button>
+          <button type="button" role="menuitem" id="mobile-menu-auth" onclick="toggleMobileAccountMenu(true);openAuthModal()"><i data-lucide="log-in" class="w-4 h-4"></i>Sign in / Sign up</button>
+          <button type="button" role="menuitem" id="mobile-menu-signout" class="hidden" onclick="toggleMobileAccountMenu(true);logoutUser()"><i data-lucide="log-out" class="w-4 h-4"></i>Sign out</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -290,94 +314,110 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <button type="button" class="cv-tabbtn" data-tab="studio" onclick="goToPage('studio')"><i data-lucide="calendar-clock"></i><span>Studio</span></button>
   </nav>
 
-  <!-- SIDEBAR (Desktop) — Clipvoro v2 shell -->
-  <aside class="cv-sidebar hidden md:flex md:w-60 shrink-0 flex-col justify-between p-3 sticky top-0 h-screen overflow-y-auto transition-all">
-    <div class="space-y-5">
-      <!-- Brand -->
-      <div class="flex items-center gap-2.5 px-1.5 pt-1">
-        <div class="flex items-center gap-2.5 cursor-pointer min-w-0" onclick="goToPage('vod')">
-          <div class="cv-brandmark"><i data-lucide="scissors" class="w-[18px] h-[18px]"></i></div>
-          <div class="cv-sidehide min-w-0">
-            <div class="text-[15px] cv-h leading-tight">Clipvoro</div>
-            <p class="text-[11px] cv-faint leading-tight">AI Clipper &amp; Live Studio</p>
-          </div>
+  <!-- SIDEBAR (Desktop) — V2 Studio Split: grouped labelled nav, pinned wallet + account -->
+  <aside class="cv-sidebar cv3-sidebar hidden md:flex shrink-0 flex-col sticky top-0 h-screen" aria-label="Sidebar">
+    <!-- Brand + collapse toggle (toggle stays reachable in the rail) -->
+    <div class="cv3-brandrow">
+      <div class="flex items-center gap-2.5 cursor-pointer min-w-0" onclick="goToPage('vod')">
+        <div class="cv-brandmark"><i data-lucide="scissors" class="w-[18px] h-[18px]"></i></div>
+        <div class="cv-sidehide min-w-0">
+          <div class="text-[15px] cv-h leading-tight" style="font-family:Montserrat,Inter,sans-serif;font-weight:800">Clipvoro</div>
+          <p class="text-[11px] cv-faint leading-tight">AI Clipper &amp; Live Studio</p>
         </div>
-        <button type="button" onclick="cv2ToggleSidebar()" class="cv-btn cv-sidehide" style="margin-left:auto;padding:5px 7px" aria-label="Collapse sidebar"><i data-lucide="panel-left-close" class="w-3.5 h-3.5"></i></button>
       </div>
+      <button type="button" id="cv2-sidebar-toggle" onclick="cv2ToggleSidebar()" class="cv-btn" style="padding:7px 8px" aria-label="Collapse or expand sidebar" title="Collapse or expand sidebar" data-tip="Expand sidebar">
+        <i data-lucide="panel-left-close" class="w-4 h-4 ic-close"></i><i data-lucide="panel-left-open" class="w-4 h-4 ic-open"></i>
+      </button>
+    </div>
 
-      <!-- Primary Sidebar Nav -->
-      <nav aria-label="Main navigation" class="space-y-0.5">
-        <button id="nav-vod" onclick="goToPage('vod')" class="cv-navbtn is-active">
-          <i data-lucide="home" class="w-4 h-4"></i>
-          <span class="cv-navlabel">Home</span>
-        </button>
-        <button id="nav-live" onclick="goToPage('live')" class="cv-navbtn">
-          <i data-lucide="radio" class="w-4 h-4" style="color:var(--danger)"></i>
-          <span class="cv-navlabel">Streamers &amp; Live</span>
-          <span class="cv-navdot w-2 h-2 rounded-full animate-pulse" style="background:var(--danger)"></span>
-        </button>
-        <button id="nav-podcast" onclick="goToPage('podcast')" class="cv-navbtn">
-          <i data-lucide="mic" class="w-4 h-4"></i>
-          <span class="cv-navlabel">Podcast Clipping</span>
-        </button>
-        <button id="nav-clips" onclick="goToPage('clips')" class="cv-navbtn">
-          <i data-lucide="folder-kanban" class="w-4 h-4"></i>
-          <span class="cv-navlabel">Campaigns &amp; Clips</span>
-        </button>
-        <button id="nav-studio" onclick="goToPage('studio')" class="cv-navbtn">
-          <i data-lucide="calendar-clock" class="w-4 h-4"></i>
-          <span class="cv-navlabel">Studio &amp; Schedule</span>
-        </button>
-        <button id="nav-admin" onclick="goToPage('admin')" class="cv-navbtn hidden">
-          <i data-lucide="crown" class="w-4 h-4" style="color:var(--accent)"></i>
-          <span class="cv-navlabel">Founder Console</span>
-          <span class="cv-chip cv-navdot" style="font-size:9px;padding:1px 6px">CEO</span>
-        </button>
+    <!-- Scroll area: ONLY the nav list scrolls -->
+    <div class="cv3-navscroll">
+      <nav aria-label="Main navigation" class="flex flex-col gap-5">
+        <div class="cv3-navgroup">
+          <div class="cv3-grouplabel cv-sidehide">Create</div>
+          <button id="nav-vod" onclick="goToPage('vod')" class="cv-navbtn is-active" title="New clips" aria-label="New clips" data-tip="New clips">
+            <i data-lucide="home" class="w-5 h-5"></i>
+            <span class="cv-navlabel">New clips</span>
+          </button>
+          <button id="nav-podcast" onclick="goToPage('podcast')" class="cv-navbtn" title="Podcast" aria-label="Podcast" data-tip="Podcast">
+            <i data-lucide="mic" class="w-5 h-5"></i>
+            <span class="cv-navlabel">Podcast</span>
+          </button>
+          <button id="nav-live" onclick="goToPage('live')" class="cv-navbtn" title="Live Studio" aria-label="Live Studio" data-tip="Live Studio">
+            <i data-lucide="radio" class="w-5 h-5" style="color:var(--danger)"></i>
+            <span class="cv-navlabel">Live Studio</span>
+            <span class="cv-navdot w-2 h-2 rounded-full animate-pulse" style="background:var(--danger)"></span>
+          </button>
+        </div>
+        <div class="cv3-navgroup">
+          <div class="cv3-grouplabel cv-sidehide">Library</div>
+          <button id="nav-clips" onclick="goToPage('clips')" class="cv-navbtn" title="My Clips &amp; Campaigns" aria-label="My Clips and Campaigns" data-tip="My Clips &amp; Campaigns">
+            <i data-lucide="scissors" class="w-5 h-5"></i>
+            <span class="cv-navlabel">My Clips &amp; Campaigns</span>
+          </button>
+          <button id="nav-studio" onclick="goToPage('studio')" class="cv-navbtn" title="Studio &amp; Schedule" aria-label="Studio and Schedule" data-tip="Studio &amp; Schedule">
+            <i data-lucide="calendar-clock" class="w-5 h-5"></i>
+            <span class="cv-navlabel">Studio &amp; Schedule</span>
+          </button>
+        </div>
+        <div class="cv3-navgroup" id="nav-founder-group">
+          <div class="cv3-grouplabel cv-sidehide">Founder</div>
+          <button id="nav-admin" onclick="goToPage('admin')" class="cv-navbtn hidden" title="Founder Console" aria-label="Founder Console" data-tip="Founder Console">
+            <i data-lucide="shield-check" class="w-5 h-5" style="color:var(--accent)"></i>
+            <span class="cv-navlabel">Founder Console</span>
+            <span class="cv-chip cv-navdot" style="font-size:9px;padding:1px 6px">CEO</span>
+          </button>
+        </div>
       </nav>
 
-      <!-- Your Streamers Quick List -->
-      <div id="legacy-live-sidebar" class="space-y-2 pt-2 border-t border-white/5">
-        <div class="flex items-center justify-between px-2">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Your Streamers</span>
-          <button type="button" onclick="goToPage('live')" class="text-[11px] text-violet-400 hover:text-violet-300 font-semibold">+ Add</button>
+      <!-- Your Streamers Quick List (expanded mode only; hidden in the rail) -->
+      <div id="legacy-live-sidebar" class="cv-sidehide space-y-2 pt-2" style="border-top:1px solid var(--border)">
+        <div class="flex items-center justify-between px-2 gap-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider cv-faint">Your Streamers</span>
+          <button type="button" onclick="goToPage('live')" class="text-[11px] font-semibold shrink-0" style="color:var(--accent-text)">+ Add</button>
         </div>
-        <div id="sidebar-streamers" class="space-y-1 text-xs text-zinc-400 px-1">
-          <button type="button" onclick="goToPage('live')" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-white/5 text-left transition">
-            <span class="w-6 h-6 rounded-full bg-red-500/15 text-red-300 flex items-center justify-center text-[10px] font-bold">●</span>
-            <span class="truncate text-zinc-300 font-medium">Open Live Radar</span>
+        <div id="sidebar-streamers" class="space-y-1 text-xs px-1" style="color:var(--dim)">
+          <button type="button" onclick="goToPage('live')" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition" style="min-width:0">
+            <span class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0" style="background:var(--danger-soft);color:var(--danger)">●</span>
+            <span class="truncate font-medium" style="color:var(--text)">Open Live Radar</span>
           </button>
         </div>
       </div>
+
+      <!-- Connected services -->
+      <div class="cv3-navgroup">
+        <div class="cv3-grouplabel cv-sidehide">Connected</div>
+        <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload a YouTube access file (cookies.txt)" aria-label="Upload a YouTube access file" data-tip="YouTube access file" class="cv-navbtn">
+          <i data-lucide="cookie" class="w-5 h-5" style="color:var(--accent)"></i>
+          <span id="cookies-label" class="cv-navlabel truncate">YouTube access file</span>
+          <span id="cookies-dot" class="cv-navdot w-1.5 h-1.5 rounded-full" style="background:var(--accent)"></span>
+        </button>
+        <input id="cookies-file-input" type="file" accept=".txt,text/plain" class="hidden" onchange="uploadCookiesFile(this)">
+        <a href="/api/drive/connect" class="cv-navbtn" style="text-decoration:none" title="Google Drive" aria-label="Google Drive" data-tip="Google Drive">
+          <i data-lucide="cloud" class="w-5 h-5"></i>
+          <span id="drive-status" class="cv-navlabel truncate">Google Drive</span>
+          <span id="drive-dot" class="cv-navdot w-2 h-2 rounded-full" style="background:var(--faint)"></span>
+        </a>
+        <button type="button" onclick="cv2ToggleTheme()" class="cv-navbtn cv3-themebtn cv2-theme-toggle" aria-pressed="false" aria-label="Theme" title="Toggle theme" data-tip="Toggle theme">
+          <i data-lucide="sun-moon" class="w-5 h-5"></i>
+          <span class="cv-navlabel">Theme</span>
+          <span class="cv-navdot text-[11px] cv-faint" id="cv2-theme-label">Dark</span>
+        </button>
+      </div>
     </div>
 
-    <!-- Bottom: credits, integrations, auth, theme -->
-    <div class="space-y-2 pt-3 cv-hr" style="border-top:1px solid var(--border)">
-      <div id="sidebar-credits-card" class="cv-card2 p-3 flex items-center justify-between gap-2">
-        <div class="cv-sidehide">
-          <div class="text-[10px] uppercase tracking-wider cv-faint font-bold">Credits</div>
-          <div id="credits-balance-label" class="text-sm font-bold" style="color:var(--accent-text)">3 Credits</div>
+    <!-- Pinned bottom: wallet card + account — never clipped, never scrolls away -->
+    <div class="cv3-pinned">
+      <div id="sidebar-credits-card" class="cv3-wallet">
+        <div class="cv-sidehide cv3-wallet-label">
+          <div class="text-[10px] uppercase tracking-wider cv-faint font-bold" style="display:flex;align-items:center;gap:5px"><i data-lucide="wallet" class="w-3.5 h-3.5"></i>Credits</div>
+          <div id="credits-balance-label" class="text-sm font-bold" style="color:var(--accent-text)">— Credits</div>
         </div>
-        <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" class="cv-btn cv-btn-accent" style="padding:6px 11px;font-size:12px">Top up</button>
+        <button id="credits-pill-btn" type="button" onclick="openCreditsModal()" class="cv-btn cv-btn-accent" style="padding:8px 13px;font-size:12.5px" title="Top up credits" aria-label="Top up credits" data-tip="Top up credits">
+          <i data-lucide="wallet" class="w-4 h-4"></i><span class="cv3-topup-label">Top up</span>
+        </button>
       </div>
-      <button id="cookies-btn" type="button" onclick="triggerCookiesUpload()" title="Upload Netscape cookies.txt for YouTube access" class="cv-navbtn">
-        <span id="cookies-dot" class="w-1.5 h-1.5 rounded-full" style="background:var(--accent)"></span>
-        <span id="cookies-label" class="cv-navlabel truncate">Cookies</span>
-        <i data-lucide="cookie" class="w-3.5 h-3.5 cv-navdot" style="color:var(--accent)"></i>
-      </button>
-      <input id="cookies-file-input" type="file" accept=".txt,text/plain" class="hidden" onchange="uploadCookiesFile(this)">
-      <a href="/api/drive/connect" class="cv-navbtn" style="text-decoration:none">
-        <span id="drive-dot" class="w-2 h-2 rounded-full" style="background:var(--faint)"></span>
-        <span id="drive-status" class="cv-navlabel truncate">Google Drive</span>
-        <i data-lucide="cloud" class="w-3.5 h-3.5 cv-navdot"></i>
-      </a>
-      <div id="sidebar-auth-card" class="cv-card2 p-3">
-        <button type="button" onclick="openAuthModal()" class="cv-btn cv-btn-primary w-full" style="font-size:12px">Sign in / Sign up</button>
-      </div>
-      <button type="button" onclick="cv2ToggleTheme()" class="cv-navbtn cv2-theme-toggle" aria-pressed="false" aria-label="Theme">
-        <i data-lucide="sun-moon" class="w-4 h-4"></i>
-        <span class="cv-navlabel">Theme</span>
-        <span class="cv-navdot text-[11px] cv-faint" id="cv2-theme-label">Dark</span>
-      </button>
+      <div id="sidebar-auth-card" class="cv3-acct"><button type="button" onclick="openAuthModal()" class="cv-btn cv-btn-primary w-full" style="font-size:12.5px;min-height:44px" title="Sign in / Sign up" aria-label="Sign in or sign up" data-tip="Sign in / Sign up"><i data-lucide="log-in" class="w-4 h-4"></i><span class="cv-sidehide">Sign in / Sign up</span></button></div>
     </div>
   </aside>
   <script>
@@ -397,21 +437,20 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- PAGE 1: VOD CLIPPER (PEAKCUT-STYLE CLEAN HERO + INGESTION CARD)            -->
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<main id="page-vod" class="flex-1 w-full space-y-6">
+<main id="page-vod" class="flex-1 w-full">
+  <div class="cv3-home">
+  <div class="cv3-work">
 
   <!-- Workspace header -->
-  <div class="max-w-3xl mx-auto space-y-2 pt-1">
-    <div class="flex flex-wrap items-center gap-3">
-      <h1 class="cv-h" style="font-size:20px">What do you want to clip today?</h1>
-      <button type="button" class="cv-badge-live" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" onclick="goToPage('live')">
-        <span class="w-1.5 h-1.5 rounded-full animate-pulse" style="background:var(--danger)"></span> LIVE · Clip streams as they happen →
-      </button>
-    </div>
+  <div class="cv3-home-head space-y-2 pt-1">
+    <h1 class="cv-h" style="font-size:26px;line-height:32px">Make clips worth posting</h1>
+    <p class="text-sm cv-dim leading-relaxed" style="max-width:560px">Paste a link or drop a video — Clipvoro finds the moments worth posting and turns them into captioned 9:16 clips, ready for Shorts, Reels and TikTok.</p>
+  </div>
     <p class="text-[13px] cv-dim leading-relaxed">Paste a link or drop in a video. Get 9:16 captioned shorts with face tracking &amp; viral hooks.</p>
   </div>
 
   <!-- Ingestion card with workflow stepper -->
-  <div class="max-w-3xl mx-auto cv-card p-4 sm:p-5 space-y-4">
+  <div class="cv-card cv3-composer-wrap p-4 sm:p-5 space-y-4">
     <div class="cv-steps" id="vod-steps" role="list" aria-label="Clipping workflow">
       <span class="cv-step is-on" data-step="1" role="listitem"><span class="n">1</span>Import</span><span class="cv-step-sep"></span>
       <span class="cv-step" data-step="2" role="listitem"><span class="n">2</span>Configure</span><span class="cv-step-sep"></span>
@@ -419,18 +458,42 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       <span class="cv-step" data-step="4" role="listitem"><span class="n">4</span>Preview</span><span class="cv-step-sep"></span>
       <span class="cv-step" data-step="5" role="listitem"><span class="n">5</span>Export</span>
     </div>
-    <div class="flex items-center bg-black/50 border border-white/10 rounded-xl px-4 py-3 focus-within:border-violet-500 transition">
-      <i data-lucide="link" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
-      <input id="vod-url" type="text" oninput="previewVodUrl(this.value)" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a link — YouTube, Twitch, Kick, Drive, Dropbox, Loom…" class="bg-transparent text-sm text-white focus:outline-none flex-1 font-mono placeholder:font-sans placeholder:text-zinc-500">
+    <!-- Drag-and-drop import -->
+    <div id="vod-dropzone" class="cv3-dropzone" role="button" tabindex="0" aria-label="Drop a video file here, or activate to choose a file" onclick="document.getElementById('vod-file').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('vod-file').click()}">
+      <i data-lucide="upload" class="w-6 h-6" style="color:var(--accent-text)"></i>
+      <div class="font-semibold text-sm" style="color:var(--ink)">Drop a video file, or click to choose one</div>
+      <div class="text-xs cv-dim">MP4, MOV or WebM from your device</div>
+    </div>
+
+    <!-- URL import + primary action -->
+    <div class="cv3-urlrow">
+      <div class="cv-input" style="display:flex;align-items:center;gap:10px;height:56px;flex:1;min-width:200px;background:var(--surface-2)">
+        <i data-lucide="link" class="w-4 h-4 shrink-0" style="color:var(--ink-2)"></i>
+        <input id="vod-url" type="text" oninput="previewVodUrl(this.value)" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Paste a YouTube, Twitch or Kick link…" class="bg-transparent focus:outline-none flex-1 min-w-0" style="font-size:16px;color:var(--ink)" aria-label="Video link">
+      </div>
+      <button id="start-btn" onclick="openCaptionModal()" class="cv-btn cv-btn-accent cv3-createbtn">
+        <i data-lucide="scissors" class="w-4 h-4"></i>
+        <span>Create clips</span>
+      </button>
+    </div>
+
+    <!-- Supported sources (honest wording) -->
+    <div class="cv3-srcrow" aria-label="Supported sources">
+      <span class="text-xs font-semibold cv-dim">Sources:</span>
+      <span class="cv3-srcchip">YouTube</span>
+      <span class="cv3-srcchip">Twitch</span>
+      <span class="cv3-srcchip">Kick</span>
+      <span class="cv3-srcchip"><i data-lucide="upload" class="w-3.5 h-3.5"></i>Upload a file</span>
+      <span class="text-xs cv-dim">Links to videos and past streams work here — live streams go to Live Studio.</span>
     </div>
 
     <!-- Instant URL Preview Card (PeakCut-style "Ready" card) -->
-    <div id="vod-preview-card" class="hidden flex items-center justify-between gap-3 bg-black/40 border border-white/10 rounded-xl p-2.5">
+    <div id="vod-preview-card" class="hidden flex items-center justify-between gap-3 rounded-xl p-2.5" style="background:var(--surface-2);border:1px solid var(--border)">
       <div class="flex items-center gap-3 min-w-0">
-        <img id="vod-preview-thumb" src="" alt="" class="w-20 h-12 rounded-lg object-cover bg-zinc-900 shrink-0 hidden">
+        <img id="vod-preview-thumb" src="" alt="" class="w-20 h-12 rounded-lg object-cover shrink-0 hidden" style="background:var(--surface-3)">
         <div class="min-w-0">
-          <div id="vod-preview-title" class="text-xs font-bold text-white truncate">Loading preview…</div>
-          <div id="vod-preview-author" class="text-[11px] text-zinc-400 truncate"></div>
+          <div id="vod-preview-title" class="text-xs font-bold truncate" style="color:var(--ink)">Loading preview…</div>
+          <div id="vod-preview-author" class="text-[11px] truncate" style="color:var(--ink-2)"></div>
         </div>
       </div>
       <div class="flex items-center gap-2 shrink-0">
@@ -444,27 +507,23 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <!-- Compact Controls Bar + Make Clips CTA -->
     <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/5 text-xs">
       <div class="flex flex-wrap items-center gap-2">
-        <label for="vod-file" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200 cursor-pointer flex items-center gap-2 transition font-medium">
-          <i data-lucide="upload" class="w-3.5 h-3.5 text-violet-400"></i>
+        <label for="vod-file" class="cv-btn" style="min-height:40px;cursor:pointer">
+          <i data-lucide="upload" class="w-3.5 h-3.5" style="color:var(--accent-text)"></i>
           <span id="vod-file-label">Upload</span>
         </label>
         <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
-        <button type="button" data-tab-record="vod" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200 cursor-pointer flex items-center gap-2 transition font-medium">
-          <i data-lucide="monitor-play" class="w-3.5 h-3.5 text-violet-400"></i>
-          <span>Record playing tab</span>
-        </button>
-        <span id="engine-status-pill" class="text-zinc-400 text-[11px] hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/5">AI Engine ready</span>
+        <span id="engine-status-pill" class="text-[11px] hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg" style="color:var(--ink-2);background:var(--surface-2)">AI Engine</span>
 
-        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10">
-          <span class="text-[10px] uppercase font-bold text-zinc-400">Lang:</span>
-          <select id="vod-quick-lang" onchange="chosenLang=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl" style="background:var(--surface-2);border:1px solid var(--border)">
+          <span class="text-[10px] uppercase font-bold" style="color:var(--ink-2)">Captions:</span>
+          <select id="vod-quick-lang" onchange="chosenLang=this.value" class="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer" style="color:var(--ink)">
             <option value="hinglish" selected>Roman Hinglish</option>
             <option value="english">English</option><option value="hi">Hindi (Devanagari)</option>
           </select>
         </div>
-        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10">
-          <span class="text-[10px] uppercase font-bold text-zinc-400">Style:</span>
-          <select id="vod-quick-style" onchange="chosenStyle=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer">
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl" style="background:var(--surface-2);border:1px solid var(--border)">
+          <span class="text-[10px] uppercase font-bold" style="color:var(--ink-2)">Style:</span>
+          <select id="vod-quick-style" onchange="chosenStyle=this.value" class="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer" style="color:var(--ink)">
             <option value="hormozi" selected>Bounce Pop</option>
             <option value="hype">Hype Punch</option>
             <option value="box">Box Pill</option>
@@ -485,9 +544,9 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
             <option value="hinglish">Hinglish Pro</option>
           </select>
         </div>
-        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10">
-          <span class="text-[10px] uppercase font-bold text-zinc-400">Layout:</span>
-          <select id="vod-quick-layout" onchange="chosenFraming=this.value" class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer max-w-[140px] truncate">
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl" style="background:var(--surface-2);border:1px solid var(--border)">
+          <span class="text-[10px] uppercase font-bold" style="color:var(--ink-2)">Layout:</span>
+          <select id="vod-quick-layout" onchange="chosenFraming=this.value" class="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer max-w-[140px] truncate" style="color:var(--ink)">
             <option value="face" selected>Shot Cut</option>
             <option value="smooth">Smooth follow</option>
             <option value="center">Center lock</option>
@@ -497,10 +556,6 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
         </div>
       </div>
 
-      <button id="start-btn" onclick="openCaptionModal()" class="cv-btn cv-btn-accent" style="padding:10px 20px;font-size:13.5px">
-        <i data-lucide="scissors" class="w-4 h-4"></i>
-        <span>Make clips</span>
-      </button>
     </div>
     <div id="upload-status" class="text-xs text-zinc-400 hidden"></div>
   </div>
@@ -537,8 +592,27 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     })();
   </script>
 
+  <!-- More options: advanced settings behind progressive disclosure -->
+  <details class="cv3-more" id="vod-more-options">
+    <summary><i data-lucide="sliders-horizontal" class="w-[18px] h-[18px]"></i>More options<span class="chev"><i data-lucide="chevron-down" class="w-[18px] h-[18px]"></i></span></summary>
+    <div class="cv3-more-body">
+      <div class="flex items-start gap-3">
+        <input type="checkbox" id="cv3-hook-note" checked disabled class="mt-0.5" style="width:18px;height:18px">
+        <label for="cv3-hook-note" class="text-[13.5px] leading-relaxed"><strong>Clips start on the hook.</strong><br><span class="cv-dim">Every clip opens on the line that earns attention — never mid-laugh without the context that makes it land. Always on.</span></label>
+      </div>
+      <p class="text-[13.5px] cv-dim leading-relaxed"><strong style="color:var(--ink)">Clip count is automatic.</strong> Longer videos get more clips — the count scales with the video's length, so a 2-hour stream gets more moments than a 10-minute video.</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" data-tab-record="vod" class="cv-btn" style="min-height:40px">
+          <i data-lucide="monitor-play" class="w-4 h-4" style="color:var(--accent-text)"></i>
+          <span>Record a playing tab instead</span>
+        </button>
+        <span class="text-xs cv-dim">Caption style, language and export quality are chosen when you press Create clips.</span>
+      </div>
+    </div>
+  </details>
+
   <!-- Error Card -->
-  <div id="error-card" class="bg-[#241315] border border-red-500/40 rounded-2xl p-5 text-xs text-red-200 font-medium shadow-lg space-y-2 hidden">
+  <div id="error-card" class="cv3-progress-wrap bg-[#241315] border border-red-500/40 rounded-2xl p-5 text-xs text-red-200 font-medium shadow-lg space-y-2 hidden">
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2 text-red-400 font-bold">
         <i data-lucide="alert-circle" class="w-4 h-4"></i>
@@ -550,7 +624,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
   </div>
 
   <!-- PROGRESS + ENGAGING MINI-GAME WAITING ROOM (Play While Processing!) -->
-  <div id="progress-card" class="bg-[#14121A] border border-violet-500/30 rounded-2xl p-6 md:p-8 space-y-5 shadow-2xl hidden">
+  <div id="progress-card" class="cv3-progress-wrap border rounded-2xl p-6 md:p-8 space-y-5 shadow-2xl hidden" style="background:var(--surface);border-color:var(--border)">
     <!-- Progress Header -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
@@ -559,7 +633,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
         </div>
         <div>
           <h3 id="prog-title" class="text-sm font-extrabold text-white">Analyzing video &amp; generating clips…</h3>
-          <p id="prog-desc" class="text-xs text-zinc-400 mt-0.5">Please wait, transcribing voice and scoring viral moments…</p>
+          <p id="prog-desc" class="text-xs mt-0.5" style="color:var(--ink-2)">Transcribing the speech and finding the best moments…</p>
         </div>
       </div>
       <span id="prog-pct" class="font-mono text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-amber-300">0%</span>
@@ -628,7 +702,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
   </div>
 
   <!-- Clips Results Section -->
-  <div id="clips-section" class="space-y-6 hidden">
+  <div id="clips-section" class="cv3-results-wrap space-y-6 hidden">
     <!-- Heat Map Card -->
     <div id="heat-card" class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3 hidden">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -659,21 +733,61 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
   </div>
 
-<section id="about-clipvoro" style="max-width:900px;margin:0 auto;padding:28px 20px 40px;color:var(--dim);line-height:1.65;font-size:15px">
-  <h2 style="font-size:24px;font-weight:800;margin:0 0 10px">Clipvoro — AI Video Clipper for Shorts, Reels &amp; TikTok</h2>
-  <p style="margin:0 0 14px">Clipvoro turns long videos into ready-to-post 9:16 vertical clips. Paste a video link or upload a file, and Clipvoro transcribes the speech, finds the most engaging moments, frames the speaker for vertical video, and burns in karaoke-style captions — in <strong>English</strong> and in <strong>Roman Hinglish</strong> for Hindi and Hinglish speech, a combination few clippers offer. Export finished clips in HD, or use the Live Studio and Podcast modes for streams and long conversations.</p>
-  <h3 style="font-size:18px;font-weight:800;margin:22px 0 8px">Frequently asked questions</h3>
-  <details style="margin:0 0 8px"><summary style="font-weight:700;cursor:pointer">What does Clipvoro do?</summary>
-  <p style="margin:6px 0 0">It takes a long video — a stream VOD, a podcast, a vlog or a gameplay recording — and automatically cuts it into short vertical clips with captions, choosing the moments most likely to hold attention and framing them for phones.</p></details>
-  <details style="margin:0 0 8px"><summary style="font-weight:700;cursor:pointer">Which caption languages are supported?</summary>
-  <p style="margin:6px 0 0">English captions, plus Roman Hinglish captions generated from Hindi and Hinglish speech — written in the Latin alphabet the way Indian audiences actually read it, with English loanwords kept intact.</p></details>
-  <details style="margin:0 0 8px"><summary style="font-weight:700;cursor:pointer">Do I need to install anything?</summary>
-  <p style="margin:6px 0 0">No. Clipvoro runs entirely in your browser at clipvoro.net. Sign in, paste a link or upload a video, and your clips are processed in the cloud.</p></details>
-  <details style="margin:0 0 8px"><summary style="font-weight:700;cursor:pointer">Can Clipvoro clip live streams?</summary>
-  <p style="margin:6px 0 0">Clipvoro includes a Live Studio designed to find peak moments while a stream is live on supported sources. Live availability depends on the platform and the source stream; finished broadcasts and uploaded recordings are always supported.</p></details>
-  <details style="margin:0 0 8px"><summary style="font-weight:700;cursor:pointer">How much does it cost?</summary>
-  <p style="margin:6px 0 0">New accounts start with free credits so you can try clipping and HD exports before paying. Credit packs are available inside the app when you need more.</p></details>
-</section>
+  <!-- Recent projects: a LIST (the preview column carries the visuals) -->
+  <section class="cv3-recent-wrap" aria-label="Recent projects" style="display:flex;flex-direction:column;gap:12px">
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="cv-h" style="font-size:20px">Recent projects</h2>
+      <button type="button" class="cv-btn" style="min-height:40px" onclick="goToPage('clips')">My Clips</button>
+    </div>
+    <div id="home-recent-list" style="display:flex;flex-direction:column;gap:12px"></div>
+    <div id="home-recent-empty" class="cv-empty">
+      <p class="font-semibold" style="color:var(--ink)">No clips yet — nothing is wrong</p>
+      <p class="text-[13px] mt-1">Your finished clips and recent projects will live here. Paste a link above or drop a file to make your first one.</p>
+    </div>
+  </section>
+
+  <!-- Quick actions -->
+  <section class="cv3-qa-wrap" aria-label="Quick actions" style="display:flex;flex-direction:column;gap:12px">
+    <h2 class="cv-h" style="font-size:16px">Quick actions</h2>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <button type="button" class="cv3-qa" onclick="goToPage('podcast')"><span class="qa-ic"><i data-lucide="mic" class="w-[22px] h-[22px]"></i></span><span><span class="font-semibold text-[15px]">Podcast episode</span><br><span class="text-[13.5px] cv-dim">Clip a podcast episode into shorts</span></span></button>
+      <button type="button" class="cv3-qa" onclick="goToPage('live')"><span class="qa-ic"><i data-lucide="radio" class="w-[22px] h-[22px]"></i></span><span><span class="font-semibold text-[15px]">Live Studio</span><br><span class="text-[13.5px] cv-dim">Monitor a live stream and clip it as it happens</span></span></button>
+      <button type="button" class="cv3-qa" onclick="goToPage('clips')"><span class="qa-ic"><i data-lucide="scissors" class="w-[22px] h-[22px]"></i></span><span><span class="font-semibold text-[15px]">My clips</span><br><span class="text-[13.5px] cv-dim">Review, edit captions and export your clips</span></span></button>
+    </div>
+  </section>
+  </div><!-- /.cv3-work -->
+
+  <!-- Preview column: persistent 9:16 stage; content follows selection.
+       Credits do NOT live here — sidebar wallet card / mobile pill only. -->
+  <aside class="cv3-prevcol" id="home-preview-col" aria-label="Preview">
+    <section class="cv3-stagecard">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px">
+        <h3 id="home-stage-title" class="cv-h" style="font-size:15px">Preview — your captions will look like this</h3>
+        <button type="button" class="cv-btn cv3-sheet-close" style="min-height:36px" onclick="cv3CloseSheet()">Close</button>
+      </div>
+      <div class="cv3-stage" id="home-stage">
+        <img id="home-stage-img" src="/img-poster-sample.jpg" alt="Sample frame with caption style preview">
+        <video id="home-stage-video" class="hidden" playsinline controls preload="none" aria-label="Selected clip preview"></video>
+        <div class="cv3-capline" id="home-stage-capline"><span id="home-stage-caption">yeh moment sabko hasa dega, pakka</span></div>
+      </div>
+      <div class="cv3-styleswitch" role="group" aria-label="Caption style preview" id="home-stage-styles">
+        <button type="button" data-stage-style="classic" class="on" onclick="cv3StageStyle('classic',this)">Classic</button>
+        <button type="button" data-stage-style="karaoke" onclick="cv3StageStyle('karaoke',this)">Bold pop</button>
+        <button type="button" data-stage-style="minimal" onclick="cv3StageStyle('minimal',this)">Minimal</button>
+      </div>
+      <p class="text-xs cv-dim" style="margin-top:8px">Caption style preview on a sample frame. When your clips are ready, pick one on the left and it plays here at full 9:16.</p>
+    </section>
+    <section class="cv3-ctx" id="home-ctx" aria-live="polite">
+      <h3 id="home-ctx-title">Nothing selected yet</h3>
+      <p class="text-[13.5px] cv-dim" id="home-ctx-desc">Make clips from a video, or pick a recent project — the preview follows what you select.</p>
+      <div class="row" id="home-ctx-actions" style="display:none">
+        <button type="button" class="cv-btn" style="min-height:44px" id="home-ctx-edit">Edit captions</button>
+        <button type="button" class="cv-btn cv-btn-accent" style="min-height:44px" id="home-ctx-export">Export</button>
+        <button type="button" class="cv-btn" style="min-height:44px" id="home-ctx-open">Open in My Clips</button>
+      </div>
+    </section>
+  </aside>
+  </div><!-- /.cv3-home -->
 </main>
 
 <main id="page-podcast" class="hidden flex-1 w-full space-y-6">
@@ -1859,6 +1973,9 @@ function resumeRemoteLive() {
 
 // ── Navigation ───────────────────────────────────────────────────────────────
 function goToPage(page) {
+  // Founder Console is founder-only: never render its shell for anyone
+  // else (the server APIs are 403-gated as well; this is the UX guard).
+  if (page === 'admin' && !currentUser?.isAdmin) page = 'vod';
   currentPage = page;
   const pVod = document.getElementById('page-vod');
   const pLive = document.getElementById('page-live');
@@ -1888,6 +2005,8 @@ function goToPage(page) {
   nPodcast.className = base + (page === 'podcast' ? on : off);
   if (nClips) nClips.className = base + (page === 'clips' ? on : off);
   if (nStudio) nStudio.className = base + (page === 'studio' ? on : off);
+  const nAdmin = document.getElementById('nav-admin');
+  if (nAdmin) nAdmin.className = base + (page === 'admin' ? on : off) + (currentUser?.isAdmin ? '' : ' hidden');
   document.querySelectorAll('#cv-bottomnav .cv-tabbtn').forEach(b => { const onTab = b.dataset.tab === page; b.classList.toggle('is-active', onTab); if (onTab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.querySelectorAll('.cv-navbtn').forEach(b => { if (b.id === 'nav-' + page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 
@@ -1901,6 +2020,146 @@ function goToPage(page) {
   if (page === 'podcast' && !podcastBusy) updatePodcastGameplay('GET');
   window.lucide?.createIcons();
 }
+
+
+// ── V2 Home: mobile account menu, preview stage, recent projects ──────
+function updateMobileAccount() {
+  const btn = document.getElementById('mobile-account-btn');
+  const nameEl = document.getElementById('mobile-menu-name');
+  const emailEl = document.getElementById('mobile-menu-email');
+  const adminItem = document.getElementById('mobile-menu-admin');
+  const authItem = document.getElementById('mobile-menu-auth');
+  const outItem = document.getElementById('mobile-menu-signout');
+  if (adminItem) adminItem.classList.toggle('hidden', !currentUser?.isAdmin);
+  if (!btn) return;
+  if (!currentUser) {
+    btn.textContent = '?';
+    if (nameEl) nameEl.textContent = 'Not signed in';
+    if (emailEl) emailEl.textContent = '';
+    if (authItem) authItem.classList.remove('hidden');
+    if (outItem) outItem.classList.add('hidden');
+    return;
+  }
+  btn.textContent = (currentUser.name || currentUser.email || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  if (nameEl) nameEl.textContent = currentUser.name || '';
+  if (emailEl) emailEl.textContent = currentUser.email || '';
+  if (authItem) authItem.classList.add('hidden');
+  if (outItem) outItem.classList.remove('hidden');
+}
+function toggleMobileAccountMenu(forceClose) {
+  const menu = document.getElementById('mobile-account-menu');
+  const btn = document.getElementById('mobile-account-btn');
+  if (!menu) return;
+  const show = forceClose === true ? false : menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !show);
+  if (btn) btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+}
+let cv3SelectedClip = -1;
+function cv3StageStyle(style, btn) {
+  const cap = document.getElementById('home-stage-capline');
+  const txt = document.getElementById('home-stage-caption');
+  if (cap) cap.className = 'cv3-capline' + (style === 'classic' ? '' : ' ' + style);
+  if (txt) txt.innerHTML = style === 'karaoke' ? 'yeh moment <b>sabko</b> hasa dega' : 'yeh moment sabko hasa dega, pakka';
+  document.querySelectorAll('#home-stage-styles button').forEach(b => b.classList.toggle('on', b === btn));
+}
+function cv3SetStageVideo(src) {
+  const img = document.getElementById('home-stage-img');
+  const vid = document.getElementById('home-stage-video');
+  const cap = document.getElementById('home-stage-capline');
+  if (!vid) return;
+  if (src) {
+    if (img) img.classList.add('hidden');
+    vid.classList.remove('hidden');
+    if (cap) cap.style.display = 'none';
+    if (vid.getAttribute('src') !== src) vid.src = src;
+    if (vid.play) vid.play().catch(() => {});
+  } else {
+    if (vid.pause) vid.pause();
+    vid.removeAttribute('src');
+    if (vid.load) vid.load();
+    vid.classList.add('hidden');
+    if (img) img.classList.remove('hidden');
+    if (cap) cap.style.display = '';
+  }
+}
+function cv3SelectClip(idx, opts) {
+  opts = opts || {};
+  const clip = generatedClips[idx];
+  if (!clip) return;
+  cv3SelectedClip = idx;
+  document.querySelectorAll('#home-recent-list .cv3-projrow').forEach(r => r.classList.toggle('is-selected', Number(r.dataset.clipIdx) === idx));
+  document.querySelectorAll('#clips-grid > div').forEach(c => { c.style.outline = ''; });
+  const card = document.getElementById('clip-card-' + idx);
+  if (card) card.style.outline = '2px solid var(--accent-strong)';
+  cv3SetStageVideo(clip.previewUrl || clip.videoUrl || activeVideoUrl || '');
+  const title = document.getElementById('home-stage-title');
+  if (title) title.textContent = 'Preview — now playing your clip';
+  const ct = document.getElementById('home-ctx-title');
+  const cd = document.getElementById('home-ctx-desc');
+  const ca = document.getElementById('home-ctx-actions');
+  if (ct) ct.textContent = clip.title || ('Clip ' + (idx + 1));
+  if (cd) cd.textContent = ((clip.duration ? clip.duration + 's clip' : 'Clip') + (clip.startTime != null ? ' · ' + clip.startTime.toFixed(0) + 's–' + clip.endTime.toFixed(0) + 's in the source' : '')).trim();
+  if (ca) {
+    ca.style.display = 'flex';
+    const ed = document.getElementById('home-ctx-edit');
+    const ex = document.getElementById('home-ctx-export');
+    const op = document.getElementById('home-ctx-open');
+    if (ed) ed.onclick = () => openClipEditor(idx);
+    if (ex) ex.onclick = () => exportClip(idx);
+    if (op) op.onclick = () => { const c = document.getElementById('clip-card-' + idx); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  }
+  const col = document.getElementById('home-preview-col');
+  if (col && window.matchMedia('(max-width: 767.98px)').matches) {
+    if (opts.sheet) col.classList.add('is-sheet');
+    else col.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+function cv3CloseSheet() {
+  const col = document.getElementById('home-preview-col');
+  if (col) col.classList.remove('is-sheet');
+  const vid = document.getElementById('home-stage-video');
+  if (vid && vid.pause) vid.pause();
+}
+function cv3RenderRecent() {
+  const list = document.getElementById('home-recent-list');
+  const empty = document.getElementById('home-recent-empty');
+  if (!list) return;
+  const clips = Array.isArray(generatedClips) ? generatedClips : [];
+  if (empty) empty.style.display = clips.length ? 'none' : '';
+  list.innerHTML = clips.map((clip, idx) => {
+    const src = clip.previewUrl || clip.videoUrl || activeVideoUrl || '';
+    return `<button type="button" class="cv3-projrow${idx === cv3SelectedClip ? ' is-selected' : ''}" data-clip-idx="${idx}" onclick="cv3SelectClip(${idx},{sheet:true})">
+      <span class="thumb">${src ? `<video src="${escapeAttribute(src)}" preload="none" aria-label="Clip preview ${idx + 1}"></video>` : ''}<span class="dur">${clip.duration || ''}s</span></span>
+      <span style="min-width:0;flex:1">
+        <span style="display:block;font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(clip.title || ('Clip ' + (idx + 1)))}</span>
+        <span class="text-xs cv-dim" style="display:block">${clip.startTime != null ? clip.startTime.toFixed(0) + 's – ' + clip.endTime.toFixed(0) + 's' : ''}</span>
+        <span style="display:block;margin-top:6px"><span class="cv3-status ok">Ready</span></span>
+      </span>
+    </button>`;
+  }).join('');
+}
+// Results-grid clicks select into the stage (never hijack card controls).
+document.getElementById('clips-grid')?.addEventListener('click', (e) => {
+  if (e.target.closest('button,select,input,a,label,video')) return;
+  const card = e.target.closest('[id^="clip-card-"]');
+  if (card) cv3SelectClip(Number(card.id.replace('clip-card-', '')));
+});
+// Drag-and-drop onto the dropzone feeds the existing file input.
+(function () {
+  const dz = document.getElementById('vod-dropzone');
+  const fileInput = document.getElementById('vod-file');
+  if (!dz || !fileInput) return;
+  ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('is-drag'); }));
+  ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('is-drag'); }));
+  dz.addEventListener('drop', (e) => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event('change'));
+  });
+})();
 
 // ── Local Video Upload ───────────────────────────────────────────────────────
 function handleUpload(e) {
@@ -2111,7 +2370,7 @@ async function startClipping() {
     }
 
     setProgress(100);
-    setProgressText(`${data.clips.length} transcript highlights from "${data.videoTitle}"`, `${data.transcriptSource || 'Transcript analyzed'} · Selected with ${data.selectionEngine || 'transcript analysis'}${data.sourceHeight ? ` · Source: ${data.sourceHeight}p${data.sourceSizeBytes ? ` · ${(data.sourceSizeBytes / 1048576).toFixed(1)} MB` : ''}` : ''}${data.chatInfo ? ` · Chat replay: ${data.chatInfo.totalMessages.toLocaleString()} messages · ${data.chatInfo.spikes.length} spike${data.chatInfo.spikes.length === 1 ? '' : 's'} found` : ''}`);
+    setProgressText(`${data.clips.length} clips ready from "${data.videoTitle}"`, `Transcribed and picked from the best moments${data.sourceHeight ? ` · Source: ${data.sourceHeight}p${data.sourceSizeBytes ? ` · ${(data.sourceSizeBytes / 1048576).toFixed(1)} MB` : ''}` : ''}${data.chatInfo ? ` · Chat replay: ${data.chatInfo.totalMessages.toLocaleString()} messages · ${data.chatInfo.spikes.length} spike${data.chatInfo.spikes.length === 1 ? '' : 's'} found` : ''}`);
     activeVideoUrl = data.videoUrl;
     if (data.driveSource?.url) {
       const driveStatus = document.getElementById('drive-status');
@@ -2472,6 +2731,7 @@ window.addEventListener('resize', () => { clearTimeout(heatResizeTimer); heatRes
 // ── Render Clips Grid ─────────────────────────────────────────────────────────
 function renderClips(clips, title, heatMap) {
   generatedClips = clips;
+  cv3RenderRecent();
   currentHeatMap = heatMap ?? null;
   document.getElementById('clip-order').value = 'original';
   for (const key of Object.keys(clipExtras)) delete clipExtras[key];
@@ -3132,9 +3392,7 @@ async function refreshSystemHealth() {
     const data = await safeReadJson(res);
     applyCookiesStatus(Boolean(data.cookiesConfigured));
     const pill = document.getElementById('engine-status-pill');
-    if (pill && data.ok) {
-      pill.textContent = `${data.asr} · ${data.ai}`;
-    }
+    if (pill) pill.textContent = data.ok ? 'AI Engine ready' : 'AI Engine';
   } catch {}
 }
 refreshDriveStatus();
@@ -4710,6 +4968,8 @@ function applyWalletUpdate(w) {
   const recInput = document.getElementById('wallet-recovery-input');
   if (label && typeof w.credits === 'number') label.textContent = `${w.credits} Credit${w.credits === 1 ? '' : 's'}`;
   if (modalBal && typeof w.credits === 'number') modalBal.textContent = `${w.credits} Credit${w.credits === 1 ? '' : 's'}`;
+  const mLabel = document.getElementById('mobile-credits-label');
+  if (mLabel && typeof w.credits === 'number') mLabel.textContent = currentUser?.isAdmin ? 'Unlimited' : `${w.credits} Credits`;
   if (recInput && (w.recoveryCode || localStorage.getItem('viracut_recovery_code'))) {
     recInput.value = w.recoveryCode || localStorage.getItem('viracut_recovery_code') || '';
   }
@@ -5216,32 +5476,31 @@ function renderAuthSidebar() {
   const card = document.getElementById('sidebar-auth-card');
   const navAdmin = document.getElementById('nav-admin');
   if (navAdmin) navAdmin.classList.toggle('hidden', !currentUser?.isAdmin);
+  const founderGroup = document.getElementById('nav-founder-group');
+  if (founderGroup) founderGroup.style.display = currentUser?.isAdmin ? '' : 'none';
+  updateMobileAccount();
   if (!card) return;
   if (!currentUser) {
-    card.className = 'bg-[#161620] border border-white/10 rounded-xl p-3';
-    card.innerHTML = `<button type="button" onclick="openAuthModal()" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Sign in / Sign up</button>`;
+    card.className = 'cv3-acct';
+    card.innerHTML = `<button type="button" onclick="openAuthModal()" class="cv-btn cv-btn-primary w-full" style="font-size:12.5px;min-height:44px" title="Sign in / Sign up" aria-label="Sign in or sign up" data-tip="Sign in / Sign up"><i data-lucide="log-in" class="w-4 h-4"></i><span class="cv-sidehide">Sign in / Sign up</span></button>`;
+    window.lucide?.createIcons();
     return;
   }
   const isPaid = !!window.isPaidUser;
-  const isGolden = currentUser.isAdmin || isPaid;
-  card.className = isGolden
-    ? 'bg-gradient-to-br from-[#2B2010] via-[#1E170D] to-[#15110A] border border-[#D3B078]/60 rounded-xl p-3 shadow-lg shadow-amber-900/20'
-    : 'bg-[#161620] border border-white/10 rounded-xl p-3';
-  const badge = currentUser.isAdmin
-    ? `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Founder &amp; CEO</span>`
-    : isPaid
-      ? `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">${escapeHtml(window.currentPlanName || 'Paid Plan')}</span>`
-      : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/15 text-white border border-white/25" style="color:#FFFFFF">Free</span>`;
+  const badgeText = currentUser.isAdmin ? 'Founder & CEO' : isPaid ? (window.currentPlanName || 'Paid Plan') : 'Free';
+  const initials = (currentUser.name || currentUser.email || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  card.className = 'cv3-acct';
   card.innerHTML = `
-    <div class="flex items-center justify-between gap-2">
-      <div class="min-w-0">
-        <div class="flex items-center gap-1.5"><span class="text-xs font-bold text-white truncate">${escapeHtml(currentUser.name)}</span>${badge}</div>
-        <div class="text-[10px] text-zinc-400 truncate">${escapeHtml(currentUser.email)}</div>
-      </div>
-      <button type="button" onclick="logoutUser()" class="text-[10px] text-zinc-400 hover:text-white shrink-0 font-semibold">Out</button>
-    </div>`;
+    <div class="cv3-avatar" aria-hidden="true">${escapeHtml(initials)}</div>
+    <div class="cv-sidehide" style="min-width:0;flex:1">
+      <div class="cv3-acct-name"><span class="nm">${escapeHtml(currentUser.name)}</span><span class="cv3-badge">${escapeHtml(badgeText)}</span></div>
+      <div class="cv3-acct-mail">${escapeHtml(currentUser.email)}</div>
+    </div>
+    <button type="button" onclick="logoutUser()" class="cv3-signout cv-sidehide">Out</button>`;
   const bal = document.getElementById('credits-balance-label');
   if (bal && currentUser.isAdmin) bal.textContent = 'Unlimited (CEO)';
+  const mBal = document.getElementById('mobile-credits-label');
+  if (mBal && currentUser.isAdmin) mBal.textContent = 'Unlimited';
 }
 async function refreshAuth() {
   // Post-OAuth landing (?auth=google / ?auth_error=...): clean the marker

@@ -28,9 +28,17 @@ module.exports = {
         indigo: { 500: '#D08C46', 600: '#B57734', 700: '#8F5C27', 950: '#2A1A08' }
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        display: ['Inter', 'system-ui', 'sans-serif'],
+        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        display: ['Sora', 'Inter', 'system-ui', 'sans-serif'],
         impact: ['Montserrat', 'Impact', 'sans-serif']
+      },
+      // V2 design-system tokens (DESIGN-SYSTEM.md) as utilities; values
+      // live in styles/app.src.css (:root / [data-theme="light"]).
+      colors: {
+        cvbg: 'var(--bg)', cvsurface: 'var(--surface)', cvsurface2: 'var(--surface-2)', cvsurface3: 'var(--surface-3)',
+        cvink: 'var(--ink)', cvink2: 'var(--ink-2)', cvink3: 'var(--ink-3)',
+        cvaccent: 'var(--accent)', cvaccentstrong: 'var(--accent-strong)',
+        cvborder: 'var(--border)', cvborderstrong: 'var(--border-strong)'
       }
     }
   },
