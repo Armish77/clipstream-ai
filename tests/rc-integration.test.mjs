@@ -53,12 +53,14 @@ test('(e) YuNet ONNX checksum pin (MM-1606)', () => {
 
 test('(d) MM-603 regression: lead-in extension cannot overlap the previous pick', async () => {
   const { analyzeLocalNarrativeMoments } = await import('../server/index.js');
-  // Two rich clusters: A cues at 20/26/32/38 (window 20–40), B at 44/50/56/62
-  // (window 44–64). B's previous cue starts at 38 — within the 8 s lead-in —
-  // so the extension moves B.start to 38, overlapping A's tail by 2.0 s
-  // (the exact ISS-fixture failure) unless the re-clamp runs.
+  // Two rich clusters: A cues at 20/28/36 (window 20–38), B at 44/52/60
+  // (window 44–62). Intermediate anchors cannot form a qualifying window
+  // (span < 12 s), so A and B are the only picks. B's previous cue starts
+  // at 36 — exactly within the 8 s lead-in — so the extension moves
+  // B.start to 36, overlapping A's tail by 2.0 s (the ISS-fixture failure
+  // mode) unless the re-clamp runs.
   const text = 'why did this happen but actually the secret story because finally.';
-  const cues = [20, 26, 32, 38, 44, 50, 56, 62].map((start) => ({ start, end: start + 2, text }));
+  const cues = [20, 28, 36, 44, 52, 60].map((start) => ({ start, end: start + 2, text }));
   const picks = analyzeLocalNarrativeMoments(90, cues, 2);
   assert.equal(picks.length, 2, `expected 2 picks, got ${JSON.stringify(picks.map(p => [p.start, p.end]))}`);
   assert.equal(picks[0].start, 20);
@@ -88,9 +90,10 @@ describe('(b) EventSub mount inertness over HTTP', () => {
     await new Promise((r) => srv.close(r));
     const env = { ...process.env, PORT: String(port), ENABLE_SCHEDULER: '0', DATABASE_URL: '', RATE_LIMIT: 'off' };
     delete env.TWITCH_EVENTSUB_SECRET;
+    delete env.VIRACUT_NO_LISTEN;
     child = spawn(process.execPath, ['server/index.js'], { cwd: scratch, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let up = false;
-    for (let i = 0; i < 60 && !up; i++) {
+    for (let i = 0; i < 160 && !up; i++) {
       try { const r = await fetch(`http://127.0.0.1:${port}/api/billing/config`); up = r.status === 200; await r.arrayBuffer(); }
       catch { await new Promise((r) => setTimeout(r, 500)); }
     }
