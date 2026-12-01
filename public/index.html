@@ -6112,7 +6112,7 @@ async function loadAdminOverview() {
         bwEl.innerHTML = [
           `<div class="flex justify-between gap-3"><span>Total egress</span><b>${fmtBytes(b.totalBytes)}</b></div>`,
           `<div class="flex justify-between gap-3"><span>Budget</span><b>${b.budgetBytes ? fmtBytes(b.budgetBytes) : '—'}</b></div>`,
-          `<div class="flex justify-between gap-3"><span>Used</span><b>${b.pct != null ? (b.pct <= 1 ? (b.pct * 100).toFixed(1) : Number(b.pct).toFixed(1)) + '%' : '—'}</b></div>`,
+          `<div class="flex justify-between gap-3"><span>Used</span><b>${b.pct != null ? Number(b.pct).toFixed(1) + '%' : '—'}</b></div>`,
           `<div class="flex justify-between gap-3"><span>Protection level</span><b>${escapeHtml(String(b.level || 'normal'))}</b></div>`,
         ].join('');
       }).catch(() => { bwEl.textContent = 'Bandwidth data unavailable right now.'; });
