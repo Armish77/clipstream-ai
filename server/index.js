@@ -3526,6 +3526,10 @@ function appendWatermarkToAss(assText, durationSec) {
   }
 
   if (url.pathname === '/api/exports' && req.method === 'GET') {
+    // P1b route audit: this listed EVERY export filename to anonymous
+    // callers — filename knowledge was itself an authorization input
+    // for guest exports, so the listing must be owner-only.
+    if (!requireOwnerAccess(req, res)) return;
     const files = fs.readdirSync(EXPORTS_DIR).filter(f => f.endsWith('.mp4'))
       .map(name => { const st = fs.statSync(path.join(EXPORTS_DIR, name)); return { name, size: st.size, mtime: st.mtimeMs }; })
       .sort((a, b) => b.mtime - a.mtime);
@@ -3535,6 +3539,9 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // ── Storage / smart auto cleanup ───────────────────────────────────────────
   if (url.pathname === '/api/storage' && req.method === 'GET') {
+    // P1b route audit: storage stats/settings are owner tooling (both
+    // POST siblings were already owner-gated); the read side was not.
+    if (!requireOwnerAccess(req, res)) return;
     sendJson(res, 200, { stats: storageStats(), settings: loadCleanupSettings() });
     return;
   }
