@@ -226,6 +226,12 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 #auth-submit-btn{background:var(--accent);color:#181207}
 #clip-editor-modal input{background:var(--surface2);border:1px solid var(--border2);color:var(--text)}
 #clip-editor-modal .ce-seek{color:var(--accent-text)}
+/* Caption editor touch targets (P2/MM-408): every interactive element in
+   the editor is at least 44x44 CSS px, the WCAG / platform minimum. */
+#clip-editor-modal input,#clip-editor-modal select{min-height:44px}
+#clip-editor-modal .ce-cue button{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+#clip-editor-modal .cv-btn{min-height:44px}
+#clip-editor-modal .ce-icon-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
 #auth-modal input:focus,#auth-modal select:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring)}
 #auth-modal label{color:var(--dim)}
 /* Campaigns (.vc-*) remapped onto v2 tokens — the whole marketplace flips with the theme */
@@ -1440,7 +1446,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   <div class="ce-card cv-card w-full space-y-4" style="max-width:36rem;padding:22px">
     <div class="flex items-center justify-between border-b pb-3" style="border-color:var(--border)">
       <h3 id="ce-heading" class="text-base font-bold cv-h">Edit Clip &amp; Captions</h3>
-      <button type="button" onclick="cvDialogClose('clip-editor-modal')" class="text-sm font-bold" style="color:var(--dim)" aria-label="Close editor">✕</button>
+      <button type="button" onclick="cvDialogClose('clip-editor-modal')" class="text-sm font-bold ce-icon-btn" style="color:var(--dim)" aria-label="Close editor">✕</button>
     </div>
     <div class="grid grid-cols-2 gap-3 text-xs">
       <label class="flex flex-col gap-1 font-semibold">Start Time (s)
@@ -1453,10 +1459,28 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <label class="flex flex-col gap-1 text-xs font-semibold">Hook Title (on-screen top banner)
       <input id="ce-title" type="text" maxlength="60" class="rounded-lg px-3 py-2 text-sm">
     </label>
+    <label class="flex flex-col gap-1 text-xs font-semibold">Caption Style
+      <select id="ce-style" class="rounded-lg px-3 py-2 text-sm" style="background:var(--surface2);border:1px solid var(--border2);color:var(--text)">
+        <option value="hormozi">Hormozi Pop</option>
+        <option value="mrbeast">MrBeast</option>
+        <option value="box">Box Highlight</option>
+        <option value="fill">Progressive Fill</option>
+        <option value="neon">Cyber Neon</option>
+        <option value="twowords">Two Words Pop</option>
+        <option value="clean">Clean Pill</option>
+        <option value="podcast">Podcast Bold</option>
+        <option value="whitecard">White Card</option>
+        <option value="minimal">Minimal</option>
+      </select>
+    </label>
     <div class="space-y-1.5">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between gap-2">
         <div class="text-xs font-semibold">Caption Lines <span style="color:var(--dim);font-weight:500">— fix words, adjust timings, tap ▶ to preview a line. Clearing a line's text removes it.</span></div>
-        <button type="button" onclick="ceAddCue()" class="cv-btn" style="padding:4px 10px;font-size:11px">+ Add line</button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="ce-undo" onclick="ceUndo()" class="cv-btn" style="padding:4px 10px;font-size:11px" disabled>↩ Undo</button>
+          <button type="button" id="ce-redo" onclick="ceRedo()" class="cv-btn" style="padding:4px 10px;font-size:11px" disabled>↪ Redo</button>
+          <button type="button" onclick="ceAddCue()" class="cv-btn" style="padding:4px 10px;font-size:11px">+ Add line</button>
+        </div>
       </div>
       <div id="ce-captions" class="space-y-2 max-h-56 overflow-y-auto pr-1"></div>
     </div>
@@ -4910,6 +4934,90 @@ let editingClipIdx = -1;
 // changed loses its cached `presentation` (its karaoke words are stale) —
 // the preview then renders the plain line and the export recomputes the
 // presentation from the new text server-side.
+// ── Caption editor undo/redo (P2/MM-408) ────────────────────────────────
+// A snapshot history over EVERYTHING the editor can change: caption line
+// text, line timings, clip start/end, the hook title and the caption
+// style. Snapshots are plain DOM-state reads/writes — undo/redo never
+// calls the server, never retranscribes and never downloads anything; the
+// edited state only leaves the browser when the user presses Save.
+let ceHistory = { undo: [], redo: [] };
+let ceFocusSnapshot = null;
+function ceCollectState() {
+  return {
+    start: document.getElementById('ce-start')?.value ?? '',
+    end: document.getElementById('ce-end')?.value ?? '',
+    title: document.getElementById('ce-title')?.value ?? '',
+    style: document.getElementById('ce-style')?.value ?? '',
+    cues: [...document.querySelectorAll('#ce-captions .ce-cue')].map(row => ({
+      start: row.querySelector('[data-cue-start]')?.value ?? '',
+      end: row.querySelector('[data-cue-end]')?.value ?? '',
+      text: row.querySelector('[data-cue-text]')?.value ?? '',
+      origIdx: row.getAttribute('data-orig-idx'),
+    })),
+  };
+}
+function ceApplyState(st) {
+  if (!st) return;
+  document.getElementById('ce-start').value = st.start;
+  document.getElementById('ce-end').value = st.end;
+  document.getElementById('ce-title').value = st.title;
+  const styleEl = document.getElementById('ce-style');
+  if (styleEl && [...styleEl.options].some(o => o.value === st.style)) styleEl.value = st.style;
+  document.getElementById('ce-captions').innerHTML = (st.cues || []).map(cue => ceCueRow(
+    { start: Number(cue.start) || 0, end: Number(cue.end) || 0, text: cue.text },
+    cue.origIdx != null && cue.origIdx !== '' ? Number(cue.origIdx) : null,
+  )).join('');
+  ceSyncHistoryButtons();
+}
+function ceSyncHistoryButtons() {
+  const u = document.getElementById('ce-undo');
+  const r = document.getElementById('ce-redo');
+  if (u) u.disabled = !ceHistory.undo.length;
+  if (r) r.disabled = !ceHistory.redo.length;
+}
+function cePushHistory() {
+  ceHistory.undo.push(JSON.stringify(ceCollectState()));
+  if (ceHistory.undo.length > 50) ceHistory.undo.shift();
+  ceHistory.redo = [];
+  ceSyncHistoryButtons();
+}
+function ceUndo() {
+  if (!ceHistory.undo.length) return;
+  ceHistory.redo.push(JSON.stringify(ceCollectState()));
+  ceApplyState(JSON.parse(ceHistory.undo.pop()));
+}
+function ceRedo() {
+  if (!ceHistory.redo.length) return;
+  ceHistory.undo.push(JSON.stringify(ceCollectState()));
+  ceApplyState(JSON.parse(ceHistory.redo.pop()));
+}
+// Field edits are recorded from the value seen when the field gained
+// focus (i.e. BEFORE the edit), pushed when the change commits — so one
+// undo step equals one completed edit, for text, timings and style alike.
+function ceBindHistory() {
+  const modal = document.getElementById('clip-editor-modal');
+  if (!modal || modal.dataset.ceHistoryBound) return;
+  modal.dataset.ceHistoryBound = '1';
+  modal.addEventListener('focusin', e => {
+    if (e.target.matches('input, select, textarea')) ceFocusSnapshot = JSON.stringify(ceCollectState());
+  });
+  modal.addEventListener('change', () => {
+    if (ceFocusSnapshot && ceFocusSnapshot !== JSON.stringify(ceCollectState())) {
+      ceHistory.undo.push(ceFocusSnapshot);
+      if (ceHistory.undo.length > 50) ceHistory.undo.shift();
+      ceHistory.redo = [];
+    }
+    ceFocusSnapshot = null;
+    ceSyncHistoryButtons();
+  });
+  modal.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); ceUndo(); }
+    else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); ceRedo(); }
+  });
+}
+
 function ceCueRow(cue, origIdx) {
   return `<div class="ce-cue flex items-center gap-1.5" ${origIdx != null ? `data-orig-idx="${origIdx}"` : ''}>
     <button type="button" class="ce-seek shrink-0 px-1.5 py-1 text-[11px]" title="Preview from this line" aria-label="Preview from this line" onclick="ceSeekCue(this)">▶</button>
@@ -4917,7 +5025,7 @@ function ceCueRow(cue, origIdx) {
     <span class="text-[11px]" style="color:var(--dim)">→</span>
     <input data-cue-end type="number" step="0.1" min="0" value="${Number(cue.end || 0).toFixed(1)}" class="w-[4.2rem] rounded-lg px-1.5 py-1.5 text-xs" aria-label="Caption end (seconds into the clip)">
     <input data-cue-text type="text" value="${escapeAttribute(cue.text || '')}" class="flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-xs" aria-label="Caption text">
-    <button type="button" class="shrink-0 px-1.5 py-1 text-xs font-bold" style="color:var(--dim)" title="Delete this line" aria-label="Delete this caption line" onclick="this.closest('.ce-cue').remove()">✕</button>
+    <button type="button" class="shrink-0 px-1.5 py-1 text-xs font-bold" style="color:var(--dim)" title="Delete this line" aria-label="Delete this caption line" onclick="cePushHistory();this.closest('.ce-cue').remove()">✕</button>
   </div>`;
 }
 function openClipEditor(idx) {
@@ -4927,10 +5035,17 @@ function openClipEditor(idx) {
   document.getElementById('ce-start').value = Number(c.startTime || 0).toFixed(1);
   document.getElementById('ce-end').value = Number(c.endTime || 30).toFixed(1);
   document.getElementById('ce-title').value = c.title || '';
+  const styleEl = document.getElementById('ce-style');
+  if (styleEl) styleEl.value = [...styleEl.options].some(o => o.value === c.captionStyle) ? c.captionStyle : 'hormozi';
   document.getElementById('ce-captions').innerHTML = (c.timedCaptions || []).map((cue, i) => ceCueRow(cue, i)).join('');
+  ceHistory = { undo: [], redo: [] };
+  ceFocusSnapshot = null;
+  ceBindHistory();
+  ceSyncHistoryButtons();
   cvDialogOpen('clip-editor-modal');
 }
 function ceAddCue() {
+  cePushHistory();
   const list = document.getElementById('ce-captions');
   const rows = list.querySelectorAll('.ce-cue');
   const lastEnd = rows.length ? Number(rows[rows.length - 1].querySelector('[data-cue-end]')?.value) || 0 : 0;
@@ -4987,6 +5102,7 @@ function saveClipEdits() {
   c.endTime = e;
   c.duration = duration;
   c.title = document.getElementById('ce-title').value.trim() || c.title;
+  c.captionStyle = document.getElementById('ce-style')?.value || c.captionStyle;
   c.timedCaptions = next;
   document.getElementById('clip-editor-modal').classList.add('hidden');
   renderClips(generatedClips, document.getElementById('clips-title')?.textContent, currentHeatMap);

@@ -33,6 +33,36 @@ test('save validates cue timings and treats cleared text as removal', () => {
   assert.ok(html.includes('next.sort((a, b) => a.start - b.start)'), 'cues saved in time order');
 });
 
+test('caption editor has undo/redo over lines, timings, title and style (P2/MM-408)', () => {
+  assert.ok(html.includes('function ceCollectState()'), 'state collector exists');
+  assert.ok(html.includes('function ceApplyState(st)'), 'state applier exists');
+  assert.ok(html.includes('function cePushHistory()'), 'history push exists');
+  assert.ok(html.includes('function ceUndo()'), 'undo exists');
+  assert.ok(html.includes('function ceRedo()'), 'redo exists');
+  assert.ok(html.includes('id="ce-undo"'), 'undo button exists');
+  assert.ok(html.includes('id="ce-redo"'), 'redo button exists');
+  assert.ok(html.includes("ceHistory = { undo: [], redo: [] };"), 'history resets when the editor opens');
+  assert.ok(html.includes('onclick="cePushHistory();this.closest(\'.ce-cue\').remove()"'), 'line delete records history first');
+  assert.ok(html.includes("modal.addEventListener('focusin'"), 'field edits snapshot on focus');
+  assert.ok(html.includes("k === 'z' && !e.shiftKey"), 'Ctrl+Z undo binding');
+  // Undo/redo is pure DOM state: no network, no retranscription, no download.
+  const undoBody = html.slice(html.indexOf('function ceUndo()'), html.indexOf('function ceRedo()'));
+  assert.ok(!undoBody.includes('fetch('), 'undo performs no network call');
+  const applyBody = html.slice(html.indexOf('function ceApplyState(st)'), html.indexOf('function ceSyncHistoryButtons()'));
+  assert.ok(!applyBody.includes('fetch('), 'apply performs no network call');
+});
+
+test('caption editor exposes a style select that Save persists to the clip', () => {
+  assert.ok(html.includes('id="ce-style"'), 'style select exists');
+  assert.ok(html.includes("c.captionStyle = document.getElementById('ce-style')?.value || c.captionStyle;"), 'save persists the style');
+});
+
+test('caption editor touch targets are at least 44px (P2/MM-408)', () => {
+  assert.ok(html.includes('#clip-editor-modal input,#clip-editor-modal select{min-height:44px}'), 'inputs/selects 44px tall');
+  assert.ok(html.includes('#clip-editor-modal .ce-cue button{min-width:44px;min-height:44px'), 'cue row buttons 44x44');
+  assert.ok(html.includes('#clip-editor-modal .cv-btn{min-height:44px}'), 'editor buttons 44px tall');
+});
+
 test('editor and auth modals use the V2 token system, not legacy theme colours', () => {
   assert.ok(html.includes('.auth-tab-active{background:var(--surface)'), 'auth tabs defined on tokens');
   assert.ok(html.includes('id="clip-editor-modal"'), 'editor exists');
