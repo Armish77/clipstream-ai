@@ -289,6 +289,11 @@ html[data-theme="dark"] .cv4-layoutthumb .spk{color:var(--accent)}
 #page-studio input[type="text"],#page-studio input[type="number"],#page-studio select,#page-studio input[type="datetime-local"]{background:var(--surface-2);border-color:var(--border-strong);color:var(--ink)}
 #page-studio pre{background:var(--surface-2);border-color:var(--border);color:var(--ink-2)}
 
+/* .cv-btn's display must never beat the hidden state (same trap as the
+   nav-admin bonus defect): the gameplay reset + link start hidden. */
+#podcast-gameplay-reset.hidden{display:none!important}
+#podcast-gameplay-link.hidden{display:none!important}
+
 /* — Clip editor additions — */
 .ce-field-note{font-size:12px;color:var(--ink-2);line-height:16px}
 #clip-editor-modal select,#clip-editor-modal input[type="number"],#clip-editor-modal input[type="text"]{background:var(--surface-2);border:1px solid var(--border-strong);color:var(--ink)}
