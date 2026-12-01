@@ -1,15 +1,35 @@
 import fs from 'fs';
 import path from 'path';
+import { randomBytes } from 'crypto';
 import pg from 'pg';
 
 const { Pool } = pg;
 
-export function createPersister(dataDir) {
+// Durability notes (MM-1201/1202 audit):
+// - Local JSON files are the primary store; Neon (viracut_state) is a
+//   mirror that rehydrates the disk on boot. Hydration below writes
+//   atomically (tmp + rename), so a crash mid-hydrate can no longer
+//   leave a torn file that readers would treat as "empty".
+// - sync() is fire-and-forget at every call site. Two hazards are fixed
+//   here: (1) concurrent syncs of the SAME file could complete out of
+//   order in Postgres, letting an older snapshot overwrite a newer one
+//   (last-FINISHER-wins) — syncs are now serialized per file; (2) the
+//   shutdown path used to close the pool without waiting for in-flight
+//   syncs, silently dropping the most recent writes from the mirror —
+//   close() now drains pending syncs first.
+// - Residual risk, by design: a hard crash (SIGKILL / power loss) can
+//   still lose the last in-flight mirror write. Every store writes its
+//   local disk copy synchronously BEFORE calling sync(), so the mirror
+//   only matters when the disk itself is lost (ephemeral-disk restart),
+//   in which case at most the final moments of state can roll back.
+// `options.pool` is a test seam: production passes nothing and gets a
+// real pg Pool from DATABASE_URL.
+export function createPersister(dataDir, options = {}) {
   const dbUrl = String(process.env.DATABASE_URL || '').trim();
-  let pool = null;
+  let pool = options.pool || null;
   let ready = false;
 
-  if (dbUrl) {
+  if (!pool && dbUrl) {
     const disableSsl = /sslmode=disable/i.test(dbUrl) || /localhost|127\.0\.0\.1/.test(dbUrl);
     pool = new Pool({
       connectionString: dbUrl,
@@ -41,7 +61,11 @@ export function createPersister(dataDir) {
           const content = file.endsWith('.key')
             ? String(val?.secret || '')
             : JSON.stringify(val, null, 2);
-          if (content) fs.writeFileSync(target, content, 'utf8');
+          if (content) {
+            const tmp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
+            fs.writeFileSync(tmp, content, 'utf8');
+            fs.renameSync(tmp, target);
+          }
         } else if (fs.existsSync(target)) {
           try {
             const raw = fs.readFileSync(target, 'utf8');
@@ -62,18 +86,34 @@ export function createPersister(dataDir) {
     }
   }
 
+  // Per-file promise chains: a later sync of the same file never starts
+  // its query until the earlier one has settled, so the mirror can never
+  // regress to an older snapshot of that file. Different files still
+  // sync in parallel.
+  const chains = new Map();
+  const pending = new Set();
+
   function sync(file, value) {
     if (!pool || !ready) return;
     const payload = file.endsWith('.key') ? { secret: String(value || '').trim() } : value;
-    pool
-      .query(
-        'INSERT INTO viracut_state (k, v, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = NOW()',
-        [file, JSON.stringify(payload)]
+    const prev = chains.get(file) || Promise.resolve();
+    const run = prev
+      .then(() =>
+        pool.query(
+          'INSERT INTO viracut_state (k, v, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = NOW()',
+          [file, JSON.stringify(payload)]
+        )
       )
       .catch((err) => console.warn(`Persist sync (${file}):`, err.message));
+    chains.set(file, run);
+    pending.add(run);
+    run.finally(() => pending.delete(run));
   }
 
   async function close() {
+    // Drain in-flight mirror writes before ending the pool, so a clean
+    // shutdown never drops the most recent state from Neon.
+    if (pending.size) await Promise.allSettled([...pending]);
     if (pool) await pool.end().catch(() => {});
   }
 
