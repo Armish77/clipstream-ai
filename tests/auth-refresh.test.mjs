@@ -69,7 +69,11 @@ test('transient failures then success: user, wallet and CEO state all land witho
   assert.equal(calls.sidebar >= 1, true);
   assert.equal(calls.wallet.length, 1);
   assert.deepEqual(els['auth-google-btn'].toggles, [['hidden', false]]);
-  assert.equal(els['credits-balance-label'].textContent, 'Unlimited (CEO)');
+  // Defect 12: founder unlimited now travels IN the wallet summary
+  // (unlimited:true) and is rendered by applyWalletUpdate — refreshAuth
+  // no longer string-overrides the sidebar label.
+  assert.equal(calls.wallet[0].unlimited, true);
+  assert.equal(els['credits-balance-label']?.textContent ?? '', '');
   assert.equal(calls.replaced.length, 1); // ?auth=google cleaned from the URL
 });
 
