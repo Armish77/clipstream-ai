@@ -1667,16 +1667,16 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <div class="grid grid-cols-2 gap-3 text-xs">
       <label class="flex flex-col gap-1 font-semibold">Frame (aspect ratio)
         <select id="ce-ratio" class="rounded-lg px-3 py-2 text-sm">
-          <option value="9:16">9:16 Vertical (Shorts/Reels)</option>
-          <option value="1:1">1:1 Square (Feed)</option>
-          <option value="16:9">16:9 Wide (YouTube)</option>
+          <option value="9:16">9:16 Vertical</option>
+          <option value="1:1">1:1 Square</option>
+          <option value="16:9">16:9 Wide</option>
         </select>
       </label>
       <label class="flex flex-col gap-1 font-semibold">Export quality
         <select id="ce-quality" class="rounded-lg px-3 py-2 text-sm">
-          <option value="high">HD — 1080 × 1920, best quality</option>
-          <option value="standard">Standard — 1080 × 1920, smaller file</option>
-          <option value="low">Fast — 720 × 1280, smallest file</option>
+          <option value="high">HD — 1080 × 1920 (best)</option>
+          <option value="standard">Standard — 1080 × 1920</option>
+          <option value="low">Fast — 720 × 1280</option>
         </select>
       </label>
     </div>
@@ -3147,8 +3147,8 @@ function renderClips(clips, title, heatMap) {
           <label class="text-xs text-zinc-300 flex flex-col gap-1">Aspect Ratio
             <select id="ratio-${idx}" class="bg-brand-card border border-brand-border rounded-lg px-2 py-1 text-xs">
               <option value="9:16" selected>9:16 Vertical (Shorts/Reels)</option>
-              <option value="1:1">1:1 Square (Feed)</option>
-              <option value="16:9">16:9 Wide (YouTube)</option>
+              <option value="1:1">1:1 Square</option>
+              <option value="16:9">16:9 Wide</option>
             </select>
           </label>
           <label class="text-xs text-zinc-300 flex flex-col gap-1">Post format
