@@ -3042,7 +3042,7 @@ function renderClips(clips, title, heatMap) {
           <span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-violet-500/10 text-violet-300 border border-violet-500/30 flex items-center gap-1">
             <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-gold"></i>STORY MOMENT
           </span>
-          <span class="text-xs font-mono text-zinc-400">${clip.duration}s Short</span>
+          <span class="text-xs font-mono text-zinc-400">${Math.round(clip.duration)}s Short</span>
         </div>
         <h3 class="text-sm font-bold text-zinc-50 line-clamp-2">${escapeHtml(clip.title)}</h3>
         <p class="text-[11px] text-zinc-500 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
