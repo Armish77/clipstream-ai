@@ -203,6 +203,28 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
         if payload is None:
             raise RuntimeError(f"Groq ASR request failed: {last_error}")
 
+        # Opt-in script fallback (caption-intel round 4): when the auto
+        # decode flipped Hindi/Hinglish speech into Arabic script, retry
+        # once with language="hi". Locally (same model weights) the
+        # flip-triggered composite beat both pure auto (WER 56.8%) and
+        # always-forced Hindi (42.8%) at 41.7%, with the best English
+        # preservation. DEFAULT OFF: the hosted path stays byte-identical
+        # until the hosted A/B (caption-intel/scripts4/
+        # groq_hosted_check4.py) verifies Groq-side behaviour. Enable
+        # with CLIPSTREAM_GROQ_SCRIPT_FALLBACK=on.
+        if (
+            caption_mode == "hinglish"
+            and os.environ.get("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", "").lower() in ("1", "on", "true")
+            and any(contains_arabic_script(seg.get("text")) for seg in (payload.get("segments") or []))
+        ):
+            try:
+                payload = post_groq(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    base_fields + [("language", "hi")] + word_and_segment,
+                )
+            except Exception:
+                pass  # keep the auto payload; the retry must never lose a transcript
+
     # Translation responses can arrive as a few long segments, but the clip
     # picker needs sentence-sized cues (several per candidate window). Split
     # any long segment at sentence boundaries and share its time span across
@@ -299,6 +321,27 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
 
 def is_unreliable_segment(no_speech, log_probability):
     return no_speech is not None and log_probability is not None and no_speech > 0.6 and log_probability < -1
+
+
+# Arabic-script Unicode blocks (Arabic, Arabic Supplement, Arabic
+# Presentation Forms). Whisper's auto language detection sometimes
+# renders Hindi/Hinglish speech in Urdu/Arabic script instead of
+# Devanagari — a total caption loss for those utterances (caption-intel
+# rounds 2-4: 15/60 held-out code-switched utterances flipped under
+# auto at large-v3). Devanagari and Latin text never match these ranges.
+ARABIC_SCRIPT_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+
+def contains_arabic_script(text):
+    for ch in text or "":
+        cp = ord(ch)
+        if any(lo <= cp <= hi for lo, hi in ARABIC_SCRIPT_RANGES):
+            return True
+    return False
+
+
+def segments_have_arabic_script(segments):
+    return any(contains_arabic_script(s.get("text")) for s in segments or [])
 
 
 def vad_parameters_for_model(model_label):
@@ -439,8 +482,26 @@ def main():
         # In Hinglish mode, do NOT force language="hi". Creators speak Hinglish (mix of English and Hindi).
         # Auto-detect the dominant language without inserting vocabulary.
         language = None if caption_mode in ("hinglish", "english") else caption_mode
+
+        def transcribe_with_script_fallback(active_model, vad_params):
+            detected, result = transcribe_all(active_model, task, language, vad_params)
+            if caption_mode == "hinglish" and language is None and segments_have_arabic_script(result):
+                # Auto-detection flipped this Hindi/Hinglish audio into
+                # Arabic script (caption-intel rounds 2-4). Retry once
+                # with forced Hindi and keep whichever decode is usable.
+                # Measured on held-out code-switched speech (large-v3):
+                # the flip-triggered composite scored WER 41.7% vs 56.8%
+                # for auto alone and 42.8% for always-forced Hindi, with
+                # the best English preservation of the three (44.9%) and
+                # zero flipped utterances. When nothing flips (the small
+                # live model flipped 0/60), this costs nothing.
+                detected_hi, result_hi = transcribe_all(active_model, task, "hi", vad_params)
+                if result_hi:
+                    return detected_hi, result_hi
+            return detected, result
+
         try:
-            info, segments = transcribe_all(model, task, language, vad_parameters_for_model(loaded_model))
+            info, segments = transcribe_with_script_fallback(model, vad_parameters_for_model(loaded_model))
         except Exception as device_error:
             # CTranslate2 can defer CUDA library checks until the generator is
             # consumed. Retry the same cached model on CPU if that happens.
@@ -448,7 +509,7 @@ def main():
             try:
                 model = load_cpu_whisper(actual_model)
                 loaded_model = f"{actual_model} (CPU fallback)"
-                info, segments = transcribe_all(model, task, language, vad_parameters_for_model(actual_model))
+                info, segments = transcribe_with_script_fallback(model, vad_parameters_for_model(actual_model))
             except Exception as cpu_error:
                 raise RuntimeError(f"Whisper failed on its first device and CPU retry: {cpu_error}") from device_error
 
