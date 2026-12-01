@@ -47,6 +47,24 @@ import { randomBytes } from 'crypto';
 //   BANDWIDTH_PROTECTION            "on" | "off" (default: on iff RENDER)
 //   BANDWIDTH_STORE_FILE            override the JSON store path
 //   BANDWIDTH_SAVE_DEBOUNCE_MS      default 5000
+//   BANDWIDTH_PER_USER_SOFT_CAP_BYTES  per-user monthly soft cap for
+//     expensive/media actions; default 0 = disabled (see guardForUser).
+//
+// ASR egress accounting (MM-306): the Groq ASR worker extracts 48 kbps
+// mono MP3 (≈6,000 B/s of source) and POSTs the WHOLE file on every
+// attempt of its fallback chain (server/asr_worker.py): English mode
+// tries up to 3 endpoints, other modes 1 endpoint plus an optional
+// flag-gated script-fallback retry (≤2). The old call-site estimate
+// counted ONE upload (duration × 6,000) — a lower bound that
+// undercounted every retry/fallback. estimateAsrEgressBytes() below is
+// the conservative replacement: per-attempt bytes (audio + multipart
+// framing overhead) × the attempt count when the caller knows it, else
+// the worst case for the caption mode. What remains estimated: the
+// Python worker's result JSON carries no attempt count, so until that
+// is plumbed through, the mode worst case is used; the 48 kbps figure
+// itself is the encoder target (VBR/ID3 variance is absorbed by the
+// per-attempt overhead allowance and by counting failed attempts too —
+// a failed POST still sent the bytes).
 
 export const BW_CLASSES = [
   'preview', 'download', 'source', 'signed', 'demo', 'live-proxy',
@@ -86,12 +104,41 @@ export function classifyPath(pathname) {
   return 'static';
 }
 
+// ─── ASR egress estimate (MM-306) ────────────────────────────────────────────
+export const ASR_AUDIO_BYTES_PER_SEC = 6000; // 48 kbps mono MP3 ≈ 6,000 B/s
+export const ASR_ATTEMPT_OVERHEAD_BYTES = 1024; // multipart framing/fields per POST, rounded up
+// Hard upper bound from the worker's fallback chain (ROOT-CAUSE.md cited
+// "up to ~4 endpoints"); the current chain peaks at 3 (English) / 2 (other).
+export const ASR_MAX_ATTEMPTS = 4;
+
+export function asrMaxAttempts(captionMode) {
+  return String(captionMode || '').toLowerCase() === 'english' ? 3 : 2;
+}
+
+// Conservative ASR egress for one transcription job. `attempts` is used
+// when the caller knows how many POSTs actually happened (clamped to
+// [1, ASR_MAX_ATTEMPTS]); otherwise the worst case for the caption mode.
+export function estimateAsrEgressBytes({ durationSec = 0, captionMode = null, attempts = null } = {}) {
+  const dur = Math.max(0, Number(durationSec) || 0);
+  if (!dur) return 0;
+  const perAttempt = Math.round(dur * ASR_AUDIO_BYTES_PER_SEC) + ASR_ATTEMPT_OVERHEAD_BYTES;
+  const known = Number(attempts);
+  const n = Number.isFinite(known) && known > 0
+    ? Math.min(ASR_MAX_ATTEMPTS, Math.max(1, Math.floor(known)))
+    : asrMaxAttempts(captionMode);
+  return perAttempt * n;
+}
+
 let defaultMeter = null;
 export function setDefaultBandwidthMeter(meter) { defaultMeter = meter; }
 // Used by modules that initiate egress outside an HTTP response
 // (render-remote, acquisition, Drive/ASR call sites in index.js).
 export function recordEgress(entry) {
   try { defaultMeter?.record(entry); } catch { /* accounting must never break a job */ }
+}
+// Conservative ASR accounting on the default meter (MM-306).
+export function recordAsrUploadEstimate(entry) {
+  try { return defaultMeter?.recordAsrUpload(entry) || 0; } catch { return 0; }
 }
 
 export function createBandwidthMeter(options = {}) {
@@ -120,6 +167,13 @@ export function createBandwidthMeter(options = {}) {
       ? process.env.BANDWIDTH_PROTECTION === 'on'
       : process.env.RENDER === 'true'
   );
+  // Per-user soft cap (MM-311): 0 = disabled. When set, a single user at
+  // or over the cap is paused for expensive/media actions only — the
+  // global ladder alone cannot stop one user griefing everyone else's
+  // headroom. Protected routes are never affected (see guardForUser).
+  const perUserSoftCapBytes = Math.max(0, Math.floor(Number(
+    options.perUserSoftCapBytes ?? process.env.BANDWIDTH_PER_USER_SOFT_CAP_BYTES ?? 0,
+  )) || 0);
 
   let state = { version: 1, months: {} };
   try {
@@ -213,6 +267,10 @@ export function createBandwidthMeter(options = {}) {
     const topUsers = Object.entries(rec?.byUser || {})
       .sort((a, b) => b[1] - a[1]).slice(0, 10)
       .map(([userId, bytes]) => ({ userId, bytes }));
+    const usersOverSoftCap = perUserSoftCapBytes > 0
+      ? Object.entries(rec?.byUser || {}).filter(([, b]) => b >= perUserSoftCapBytes)
+        .sort((a, b) => b[1] - a[1]).slice(0, 10).map(([userId, bytes]) => ({ userId, bytes }))
+      : [];
     return {
       period: key,
       totalBytes: total,
@@ -226,8 +284,25 @@ export function createBandwidthMeter(options = {}) {
       byClass: rec?.byClass || {},
       byDay: rec?.byDay || {},
       topUsers,
+      perUserSoftCap: { enabled: perUserSoftCapBytes > 0, capBytes: perUserSoftCapBytes },
+      usersOverSoftCap,
       updatedAt: rec?.updatedAt || null,
     };
+  }
+
+  function userBytes(userId) {
+    if (!userId) return 0;
+    const { rec } = month(false);
+    return rec?.byUser?.[userId] || 0;
+  }
+
+  // Record one ASR job's egress conservatively (MM-306) and return the
+  // bytes counted. Marked estimated: see the header note for what is
+  // still not measured (the worker does not report its attempt count).
+  function recordAsrUpload({ durationSec = 0, captionMode = null, attempts = null, userId = null } = {}) {
+    const bytes = estimateAsrEgressBytes({ durationSec, captionMode, attempts });
+    if (bytes > 0) record({ bytes, cls: 'asr-upload', userId, estimated: true });
+    return bytes;
   }
 
   // The protection ladder. 'protected' (homepage, auth, account, pricing,
@@ -244,6 +319,35 @@ export function createBandwidthMeter(options = {}) {
       reason = `Bandwidth protection: ${pct.toFixed(1)}% of the monthly allowance is used, so media delivery is paused to keep the site online.`;
     }
     return { allowed, pct: Math.round(pct * 100) / 100, level, reason };
+  }
+
+  // Global ladder + per-user soft cap (MM-311). Rules:
+  //  - 'protected' (homepage, auth, account, pricing, SEO, metadata,
+  //    founder routes) is allowed for every user at every level, always.
+  //  - The cap only ever pauses 'expensive'/'media' for the over-cap
+  //    user; everyone else is governed by the global ladder alone.
+  //  - Like the ladder, this is consulted BEFORE any credit hold at the
+  //    call site, so a paused user is never charged for a paused action.
+  //  - Enforcement off, cap disabled (default), or no userId → the
+  //    global ladder result is returned unchanged.
+  function guardForUser(userId, action) {
+    const base = guard(action);
+    if (!base.allowed) return { ...base, scope: 'global' };
+    if (action !== 'expensive' && action !== 'media') return { ...base, scope: 'global' };
+    if (!enforce || perUserSoftCapBytes <= 0 || !userId) return { ...base, scope: 'global' };
+    const used = userBytes(userId);
+    if (used >= perUserSoftCapBytes) {
+      return {
+        allowed: false,
+        pct: base.pct,
+        level: base.level,
+        scope: 'user',
+        userBytes: used,
+        perUserSoftCapBytes,
+        reason: `Bandwidth protection: this account has used ${used} bytes this period, at or over its per-user soft cap of ${perUserSoftCapBytes} bytes, so heavy operations are paused for this account to keep the site online for everyone.`,
+      };
+    }
+    return { ...base, scope: 'global', userBytes: used, perUserSoftCapBytes };
   }
 
   // Count one HTTP response: exact body bytes via res.write/res.end
@@ -283,8 +387,8 @@ export function createBandwidthMeter(options = {}) {
   }
 
   return {
-    record, status, guard, instrument,
+    record, recordAsrUpload, status, guard, guardForUser, userBytes, instrument,
     flush: save,
-    config: { budgetBytes, thresholds: { warn1, warn2, expensivePause, mediaPause }, overheadBytes, enforce: Boolean(enforce), storeFile },
+    config: { budgetBytes, thresholds: { warn1, warn2, expensivePause, mediaPause }, overheadBytes, enforce: Boolean(enforce), storeFile, perUserSoftCapBytes },
   };
 }

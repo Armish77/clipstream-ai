@@ -75,6 +75,38 @@ orphaned by a dead process settles at its full amount on next load
 (acquisition ledger) or is never refunded (live). A crash can
 over-count a budget; it can never under-count one.
 
+## ASR egress accounting (MM-306, 2026-12-01)
+
+The Groq ASR worker POSTs the whole 48 kbps mono MP3 (≈6,000 B/s of
+source) on **every** attempt of its fallback chain: English mode up to
+3 endpoints, other modes 1 endpoint plus an optional flag-gated
+script-fallback retry (≤2). The previous estimate counted a single
+upload — a lower bound that undercounted every retry/fallback.
+`estimateAsrEgressBytes()` / `recordAsrUpload()` in
+`server/bandwidth.js` now count per-attempt bytes (audio + 1,024 B
+multipart framing allowance) × the attempt count when known (clamped
+to [1, 4]), else the worst case for the caption mode. Still estimated,
+honestly: the Python worker's result JSON carries no attempt count, so
+the mode worst case is used until that is plumbed through; the 48 kbps
+encoder target is absorbed by the per-attempt overhead and by counting
+failed attempts (a failed POST still sent the bytes). Call-site wiring
+(`noteAsrEgress` in `server/index.js` → `recordAsrUploadEstimate`) is a
+one-function hunk, ready to apply with the V2 deploy.
+
+## Per-user soft limits (MM-311, 2026-12-01)
+
+Per-user attribution existed but no per-user cap: one user could burn
+the shared ladder for everyone. `guardForUser(userId, action)` in
+`server/bandwidth.js` layers a soft cap on top of the ladder:
+`BANDWIDTH_PER_USER_SOFT_CAP_BYTES` (default **0 = disabled**; set a
+generous value, e.g. 1 GB, to enable). An over-cap user is paused only
+for `expensive`/`media` actions; `protected` routes (homepage, auth,
+account, pricing, SEO, founder) are never blocked for anyone, other
+users are unaffected, and — like the ladder — the check runs **before**
+any credit hold, so a paused user is never charged. Founder visibility:
+`status()` (behind `/api/admin/bandwidth`) reports
+`perUserSoftCap {enabled, capBytes}` and `usersOverSoftCap`.
+
 ## Shared view
 
 `GET /api/admin/resources` (founder-only) returns the rollup from
