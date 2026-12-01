@@ -643,7 +643,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
   </div>
 
-<section id="about-clipnova" style="max-width:900px;margin:0 auto;padding:28px 20px 40px;color:var(--dim);line-height:1.65;font-size:15px">
+<section id="about-clipvoro" style="max-width:900px;margin:0 auto;padding:28px 20px 40px;color:var(--dim);line-height:1.65;font-size:15px">
   <h2 style="font-size:24px;font-weight:800;margin:0 0 10px">Clipvoro — AI Video Clipper for Shorts, Reels &amp; TikTok</h2>
   <p style="margin:0 0 14px">Clipvoro turns long videos into ready-to-post 9:16 vertical clips. Paste a video link or upload a file, and Clipvoro transcribes the speech, finds the most engaging moments, frames the speaker for vertical video, and burns in karaoke-style captions — in <strong>English</strong> and in <strong>Roman Hinglish</strong> for Hindi and Hinglish speech, a combination few clippers offer. Export finished clips in HD, or use the Live Studio and Podcast modes for streams and long conversations.</p>
   <h3 style="font-size:18px;font-weight:800;margin:22px 0 8px">Frequently asked questions</h3>
@@ -1509,7 +1509,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
       <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Templates — pick one</p>
       <p class="text-[11px] text-zinc-500 mb-2">One tap sets caption style, layout and tightening together — modelled on what's working on Reels right now. You can still fine-tune below.</p>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-        <div onclick="pickTemplate('karaoke')" id="tpl-karaoke" class="p-2.5 rounded-2xl cursor-pointer transition border-2 border-violet-600 bg-violet-500/10">
+        <div role="button" tabindex="0" onclick="pickTemplate('karaoke')" id="tpl-karaoke" class="p-2.5 rounded-2xl cursor-pointer transition border-2 border-violet-600 bg-violet-500/10">
           <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[9px] font-black text-white whitespace-nowrap">THIS IS <span class="text-yellow-300">THE</span> WAY</span>
@@ -1517,7 +1517,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <div class="text-xs font-bold text-zinc-50">Viral Karaoke</div>
           <div class="text-[10px] text-zinc-400 mt-0.5">Word-by-word pop — the classic Reels look</div>
         </div>
-        <div onclick="pickTemplate('twowords')" id="tpl-twowords" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+        <div role="button" tabindex="0" onclick="pickTemplate('twowords')" id="tpl-twowords" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
           <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[13px] font-black text-white whitespace-nowrap">TWO <span class="text-yellow-300">WORDS</span></span>
@@ -1525,7 +1525,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <div class="text-xs font-bold text-zinc-50">Two Words Pop</div>
           <div class="text-[10px] text-zinc-400 mt-0.5">Fastest pacing — humour &amp; podcasts</div>
         </div>
-        <div onclick="pickTemplate('podcast')" id="tpl-podcast" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+        <div role="button" tabindex="0" onclick="pickTemplate('podcast')" id="tpl-podcast" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
           <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10px] font-extrabold text-white whitespace-nowrap">PODCAST <span class="text-amber-400">BOLD</span></span>
@@ -1533,7 +1533,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <div class="text-xs font-bold text-zinc-50">Podcast Bold</div>
           <div class="text-[10px] text-zinc-400 mt-0.5">Heavy caps — interviews &amp; two-person shows</div>
         </div>
-        <div onclick="pickTemplate('whitecard')" id="tpl-whitecard" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+        <div role="button" tabindex="0" onclick="pickTemplate('whitecard')" id="tpl-whitecard" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
           <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute top-1 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[7px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">THE HOOK GOES HERE</span>
             <span class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-white text-stone-900 text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">TIPS THAT WORK</span>
@@ -1541,7 +1541,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <div class="text-xs font-bold text-zinc-50">White Card</div>
           <div class="text-[10px] text-zinc-400 mt-0.5">Clean card captions — tips &amp; tutorials</div>
         </div>
-        <div onclick="pickTemplate('gameplay')" id="tpl-gameplay" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+        <div role="button" tabindex="0" onclick="pickTemplate('gameplay')" id="tpl-gameplay" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
           <div class="h-14 rounded-lg relative overflow-hidden mb-2">
             <div class="absolute inset-x-0 top-0 h-1/2 bg-zinc-600"></div>
             <div class="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-br from-emerald-500 to-violet-700"></div>
@@ -1550,7 +1550,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <div class="text-xs font-bold text-zinc-50">Gameplay Split</div>
           <div class="text-[10px] text-zinc-400 mt-0.5">You on top, gameplay below</div>
         </div>
-        <div onclick="pickTemplate('minimal')" id="tpl-minimal" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
+        <div role="button" tabindex="0" onclick="pickTemplate('minimal')" id="tpl-minimal" class="p-2.5 rounded-2xl cursor-pointer transition border border-brand-border bg-brand-bg hover:border-purple-500">
           <div class="h-14 rounded-lg bg-zinc-800 relative overflow-hidden mb-2">
             <span class="absolute bottom-2 left-1/2 -translate-x-1/2 text-[9px] font-medium text-white/85 whitespace-nowrap">clean and quiet</span>
           </div>
@@ -1581,31 +1581,31 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <div>
       <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Caption Style</p>
       <div class="grid grid-cols-2 gap-3">
-        <div onclick="pickStyle('hormozi')" id="s-hormozi" class="p-3.5 rounded-2xl border-2 border-violet-600 bg-violet-500/10 cursor-pointer transition">
+        <div role="button" tabindex="0" onclick="pickStyle('hormozi')" id="s-hormozi" class="p-3.5 rounded-2xl border-2 border-violet-600 bg-violet-500/10 cursor-pointer transition">
           <div class="font-impact text-sm text-amber-600 uppercase">Hormozi Pop</div>
-          <div class="text-[10px] text-zinc-400 mt-1">Bold Yellow — #1 on TikTok & Reels</div>
+          <div class="text-[10px] text-zinc-400 mt-1">Bold Yellow — high-contrast karaoke</div>
         </div>
-        <div onclick="pickStyle('mrbeast')" id="s-mrbeast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+        <div role="button" tabindex="0" onclick="pickStyle('mrbeast')" id="s-mrbeast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="font-impact text-sm text-zinc-50 uppercase"><span class="bg-blue-600 px-1 rounded">MrBeast</span></div>
           <div class="text-[10px] text-zinc-400 mt-1">High contrast boxes</div>
         </div>
-        <div onclick="pickStyle('neon')" id="s-neon" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+        <div role="button" tabindex="0" onclick="pickStyle('neon')" id="s-neon" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="font-bold text-sm text-brand-neon">Cyber Neon</div>
           <div class="text-[10px] text-zinc-400 mt-1">Cyan glow — Gaming & Tech</div>
         </div>
-        <div onclick="pickStyle('clean')" id="s-clean" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+        <div role="button" tabindex="0" onclick="pickStyle('clean')" id="s-clean" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="font-semibold text-sm text-zinc-50">Clean Pill</div>
           <div class="text-[10px] text-zinc-400 mt-1">Modern minimalist aesthetic</div>
         </div>
-        <div onclick="pickStyle('twowords')" id="s-twowords" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+        <div role="button" tabindex="0" onclick="pickStyle('twowords')" id="s-twowords" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="font-impact text-sm text-zinc-50 uppercase">Two <span class="text-amber-500">Words</span></div>
           <div class="text-[10px] text-zinc-400 mt-1">Two words at a time — fastest read on Reels</div>
         </div>
-        <div onclick="pickStyle('whitecard')" id="s-whitecard" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+        <div role="button" tabindex="0" onclick="pickStyle('whitecard')" id="s-whitecard" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="text-sm"><span class="bg-white border border-stone-300 text-stone-900 font-bold px-1.5 py-0.5 rounded">White Card</span></div>
           <div class="text-[10px] text-zinc-400 mt-1">Dark text on a white card — tips & tutorials</div>
         </div>
-        <div onclick="pickStyle('podcast')" id="s-podcast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
+        <div role="button" tabindex="0" onclick="pickStyle('podcast')" id="s-podcast" class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg hover:border-purple-500 cursor-pointer transition">
           <div class="font-extrabold text-sm text-zinc-50 uppercase">Podcast <span class="text-amber-500">Bold</span></div>
           <div class="text-[10px] text-zinc-400 mt-1">Heavy caps — interviews & podcasts</div>
         </div>
@@ -1914,6 +1914,16 @@ function openCaptionModal() {
   modal.classList.remove('hidden');
 }
 function closeModal() { document.getElementById('caption-modal').classList.add('hidden'); }
+
+// Keyboard access for the clickable picker cards (caption style / template):
+// they are divs with onclick, so Enter/Space must trigger the same click.
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLElement
+      && e.target.getAttribute('role') === 'button' && e.target.hasAttribute('onclick')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
 
 function pickStyle(s, fromTemplate = false) {
   chosenStyle = s;
@@ -2252,7 +2262,7 @@ async function exportPodcastClip(clip, card, previewOnly = false) {
     const data = await requestClipExport({
       startTime: clip.startTime, duration: clip.duration, videoUrl: clip.videoUrl,
       timedCaptions: clip.timedCaptions, captionStyle: clip.captionStyle || 'podcast',
-      hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast'
+      hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast', quality: 'high'
     }, undefined, previewOnly ? '/api/podcast/preview' : undefined);
     const preview = document.createElement('video');
     preview.className = 'max-h-80 max-w-full mx-auto rounded-lg';
@@ -2931,6 +2941,7 @@ async function exportClip(idx) {
       cleanFillers: true,
       music: (clipExtras[idx] && clipExtras[idx].music) || null,
       walletId: getWalletId(),
+      quality: 'high',
       removeWatermark: wantsNoWatermark,
       adToken: adToken || undefined
     }, progress => {
