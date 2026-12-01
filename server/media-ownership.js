@@ -13,12 +13,20 @@ import { randomBytes } from 'crypto';
 // persister as users/wallets, so ownership survives restarts and deploys.
 //
 // Access rules (enforced in canAccess / canMint):
-//   - kind 'export' | 'podcast-preview' | 'live-clip' | 'recap' | 'upload':
-//     the owning user only, plus the founder (admin) account.
+//   - kind 'export' | 'podcast-preview' | 'clip-preview' | 'live-clip' |
+//     'recap' | 'upload': the owning user only, plus the founder (admin).
 //   - kind 'source': a file acquired from a public URL and cached by video
-//     ID. The app deliberately shares this cache between users (the same
-//     public video is never downloaded twice), and the content is a copy of
-//     a public video, so any signed-in user may read it. Anonymous never.
+//     ID. Storage deduplication and delivery authorization are SEPARATE
+//     layers (owner ruling, 2026-12-01): the bytes are stored once and the
+//     pipeline may read them server-side for any user's job, but delivery
+//     to a browser is per-user — the acquiring owner, the founder, or a
+//     user holding an access grant for that source. A grant is recorded
+//     automatically when a user's own processing job resolves the source
+//     (see grantAccess and fetchRealVideoAndCaptions), so a second user
+//     who processes the same public URL gets working previews/exports
+//     without gaining delivery rights to sources they never processed.
+//     Grants confer delivery only — never minting (signed links stay
+//     owner-minted) and never access to any other file. Anonymous never.
 //   - legacy / unknown ownership (files that predate the registry, temp
 //     artefacts, anything created without an identified owner): founder
 //     only. Ownership is never guessed — an unclaimed file fails closed.
@@ -96,6 +104,7 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
       createdAt: new Date().toISOString(),
       legacy: false,
       linkGen: existing?.linkGen || 0,
+      grants: [],
     };
     records[key] = rec;
     save();
@@ -106,25 +115,65 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
     return Boolean(user?.isAdmin);
   }
 
+  // Access grants recorded on a record (kind 'source' only — see header).
+  // Older records on disk may not carry the field yet; treat it as empty.
+  function grantsOf(rec) {
+    return Array.isArray(rec?.grants) ? rec.grants : [];
+  }
+
+  // Record that a user's own processing job legitimately resolved this
+  // source, giving that user delivery rights to it (not minting rights,
+  // and not rights to anything else). Called from the acquisition return
+  // point, which every process job — fresh download or cache hit — passes
+  // through. No-ops for unknown/legacy/unowned records, for the owner
+  // (who needs no grant), and when the grant already exists. Returns true
+  // only when a new grant was recorded.
+  function grantAccess(relPath, userId) {
+    if (!userId) return false;
+    loadFromDisk();
+    const key = keyOf(relPath);
+    if (!key) return false;
+    const rec = records[key];
+    if (!rec || rec.legacy || !rec.ownerId) return false;
+    if (rec.kind !== 'source') return false; // grants are a source-only concept
+    if (rec.ownerId === userId) return false;
+    const grants = grantsOf(rec);
+    if (grants.includes(userId)) return false;
+    rec.grants = [...grants, userId];
+    save();
+    return true;
+  }
+
+  function hasGrant(relPath, user) {
+    if (!user) return false;
+    const rec = record(relPath);
+    if (!rec || rec.legacy || !rec.ownerId || rec.kind !== 'source') return false;
+    return grantsOf(rec).includes(user.id);
+  }
+
   // May this session (or anonymous visitor) read the file's bytes?
   function canAccess(relPath, user) {
     const rec = record(relPath);
     if (!rec || rec.legacy || !rec.ownerId) return isFounder(user);
     if (isFounder(user)) return true;
     if (!user) return false;
-    if (rec.kind === 'source') return true;
-    return user.id === rec.ownerId;
+    if (user.id === rec.ownerId) return true;
+    // Sources only: a user whose own job resolved this source holds a
+    // grant. Being signed in is NOT enough (owner ruling, 2026-12-01).
+    if (rec.kind === 'source') return grantsOf(rec).includes(user.id);
+    return false;
   }
 
   // May this user mint a signed sharing link (or a Drive share link) for
-  // the file? Stricter than canAccess for legacy media: only the founder
-  // may share a file whose owner is unknown.
+  // the file? Owner and founder only — for every kind, sources included:
+  // signed links are owner-minted by design, and an access grant never
+  // confers minting. Stricter than canAccess for legacy media: only the
+  // founder may share a file whose owner is unknown.
   function canMint(relPath, user) {
     if (!user) return false;
     if (isFounder(user)) return true;
     const rec = record(relPath);
     if (!rec || rec.legacy || !rec.ownerId) return false;
-    if (rec.kind === 'source') return true;
     return user.id === rec.ownerId;
   }
 
@@ -168,6 +217,7 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
             createdAt: new Date().toISOString(),
             legacy: true,
             linkGen: 0,
+            grants: [],
           };
           added++;
         }
@@ -185,5 +235,5 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
     return { added, pruned };
   }
 
-  return { register, record, canAccess, canMint, linkBind, revokeLinks, backfill, keyOf };
+  return { register, record, canAccess, canMint, grantAccess, hasGrant, linkBind, revokeLinks, backfill, keyOf };
 }

@@ -12,6 +12,12 @@
  *      signed-URL minter and the Drive share route. The server is
  *      spawned from a scratch copy with RENDER=true so the loopback
  *      allowance is disabled and the registry is the only way in.
+ *
+ * Sources (public-URL acquisitions) were originally readable by ANY
+ * signed-in user as a shared cache. The owner rejected that exception
+ * on 2026-12-01: delivery is now per-owner, with an access grant
+ * recorded when a user's own processing job resolves the source. The
+ * source cases below pin the tightened rules.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -54,11 +60,63 @@ describe('media ownership registry', () => {
     }
   });
 
-  it("kind 'source' is the shared public-URL cache: any signed-in user, never anonymous", () => {
+  it("kind 'source': delivery is per-owner — signed-in alone is NOT enough (owner ruling 2026-12-01)", () => {
     const { reg } = makeRegistry();
     reg.register('/downloads/abc123.mp4', { ownerId: userA.id, kind: 'source' });
+    assert.equal(reg.canAccess('/downloads/abc123.mp4', userA), true, 'owner');
+    assert.equal(reg.canAccess('/downloads/abc123.mp4', founder), true, 'founder');
+    assert.equal(reg.canAccess('/downloads/abc123.mp4', userB), false, 'other signed-in user, no grant');
+    assert.equal(reg.canAccess('/downloads/abc123.mp4', null), false, 'anonymous');
+    assert.equal(reg.hasGrant('/downloads/abc123.mp4', userB), false);
+  });
+
+  it('source grants: a grant from the user\'s own job opens delivery for that source only', () => {
+    const { reg } = makeRegistry();
+    reg.register('/downloads/abc123.mp4', { ownerId: userA.id, kind: 'source' });
+    reg.register('/downloads/other.mp4', { ownerId: userA.id, kind: 'source' });
+    assert.equal(reg.grantAccess('/downloads/abc123.mp4', userB.id), true, 'first grant recorded');
+    assert.equal(reg.canAccess('/downloads/abc123.mp4', userB), true, 'grantee may receive the source');
+    assert.equal(reg.hasGrant('/downloads/abc123.mp4', userB), true);
+    assert.equal(reg.canAccess('/downloads/other.mp4', userB), false, 'grant does not leak to other sources');
+    assert.equal(reg.canAccess('/downloads/abc123.mp4', null), false, 'anonymous still denied');
+    // A grant never confers minting: signed links stay owner-minted.
+    assert.equal(reg.canMint('/downloads/abc123.mp4', userB), false, 'grantee cannot mint');
+    // Idempotent, and no-ops that must not create rights out of thin air:
+    assert.equal(reg.grantAccess('/downloads/abc123.mp4', userB.id), false, 'duplicate grant');
+    assert.equal(reg.grantAccess('/downloads/abc123.mp4', userA.id), false, 'owner needs no grant');
+    assert.equal(reg.grantAccess('/downloads/never-registered.mp4', userB.id), false, 'unknown file');
+    assert.equal(reg.grantAccess('/downloads/abc123.mp4', ''), false, 'no user id');
+    assert.deepEqual(reg.record('/downloads/abc123.mp4').grants, [userB.id]);
+  });
+
+  it('grants survive re-registration attempts and restarts; grants never apply to owner-only kinds', () => {
+    const { dir, downloadsDir, exportsDir, reg } = makeRegistry();
+    reg.register('/downloads/abc123.mp4', { ownerId: userA.id, kind: 'source' });
+    reg.grantAccess('/downloads/abc123.mp4', userB.id);
+    // User B's job re-registering the cached source must not steal
+    // ownership or drop the grant (first owner wins).
+    reg.register('/downloads/abc123.mp4', { ownerId: userB.id, kind: 'source' });
+    assert.equal(reg.record('/downloads/abc123.mp4').ownerId, userA.id);
     assert.equal(reg.canAccess('/downloads/abc123.mp4', userB), true);
-    assert.equal(reg.canAccess('/downloads/abc123.mp4', null), false);
+    // Grants are a source-only concept: they cannot be recorded on, or
+    // honoured for, owner-only kinds.
+    reg.register('/exports/exp.mp4', { ownerId: userA.id, kind: 'export' });
+    assert.equal(reg.grantAccess('/exports/exp.mp4', userB.id), false, 'no grants on owner-only kinds');
+    assert.equal(reg.canAccess('/exports/exp.mp4', userB), false);
+    // Restart: a fresh instance over the same data dir sees the grant.
+    const reg2 = createMediaOwnership({ dataDir: dir, downloadsDir, exportsDir });
+    assert.equal(reg2.canAccess('/downloads/abc123.mp4', userB), true, 'grant persisted');
+    assert.equal(reg2.canAccess('/downloads/abc123.mp4', userA), true);
+  });
+
+  it('grantAccess refuses legacy records (ownership unknown — fail closed)', () => {
+    const { reg, downloadsDir } = makeRegistry();
+    fs.writeFileSync(path.join(downloadsDir, 'old-src.mp4'), 'x');
+    reg.backfill();
+    assert.equal(reg.record('/downloads/old-src.mp4').legacy, true);
+    assert.equal(reg.grantAccess('/downloads/old-src.mp4', userB.id), false);
+    assert.equal(reg.canAccess('/downloads/old-src.mp4', userB), false);
+    assert.equal(reg.canAccess('/downloads/old-src.mp4', founder), true);
   });
 
   it('unknown and legacy files are founder-only', () => {
@@ -104,7 +162,7 @@ describe('media ownership registry', () => {
     assert.equal(reg2.canAccess('/exports/persisted.mp4', userB), false);
   });
 
-  it('minting: owner and founder only; legacy files are founder-only; source is any signed-in user', () => {
+  it('minting: owner and founder only for every kind — sources included; legacy is founder-only', () => {
     const { reg, downloadsDir, exportsDir } = makeRegistry();
     reg.register('/exports/mine.mp4', { ownerId: userA.id, kind: 'export' });
     reg.register('/downloads/src.mp4', { ownerId: userA.id, kind: 'source' });
@@ -118,7 +176,13 @@ describe('media ownership registry', () => {
     assert.equal(reg.canMint('/exports/mine.mp4', founder), true);
     assert.equal(reg.canMint('/exports/legacy.mp4', userA), false);
     assert.equal(reg.canMint('/exports/legacy.mp4', founder), true);
-    assert.equal(reg.canMint('/downloads/src.mp4', userB), true);
+    // Sources are owner-minted too (changed 2026-12-01): another signed-in
+    // user — even one holding a delivery grant — cannot mint.
+    assert.equal(reg.canMint('/downloads/src.mp4', userA), true);
+    assert.equal(reg.canMint('/downloads/src.mp4', userB), false);
+    reg.grantAccess('/downloads/src.mp4', userB.id);
+    assert.equal(reg.canMint('/downloads/src.mp4', userB), false, 'grant does not confer minting');
+    assert.equal(reg.canMint('/downloads/src.mp4', founder), true);
   });
 
   it('linkBind changes on revocation and on ownership registration, invalidating old links', () => {
@@ -226,12 +290,17 @@ describe('media isolation over HTTP (real server, RENDER=true)', () => {
       '/exports/podcast-preview-a.mp4': 'podcast-preview',
       '/exports/liveclip-a.mp4': 'live-clip',
       '/downloads/upload-a.mp4': 'upload',
+      '/downloads/source-a.mp4': 'source',
+      '/downloads/source-granted.mp4': 'source',
     };
     const records = {};
     for (const [p, kind] of Object.entries(media)) {
       fs.writeFileSync(path.join(scratch, 'public', p), Buffer.alloc(4096, 0x41));
-      records[p] = { ownerId: idOf(EMAILS.a), ownerEmail: EMAILS.a, kind, createdAt: new Date().toISOString(), legacy: false, linkGen: 0 };
+      records[p] = { ownerId: idOf(EMAILS.a), ownerEmail: EMAILS.a, kind, createdAt: new Date().toISOString(), legacy: false, linkGen: 0, grants: [] };
     }
+    // User B holds a delivery grant on this source (their own processing
+    // job resolved it) — but no ownership and no minting rights.
+    records['/downloads/source-granted.mp4'].grants = [idOf(EMAILS.b)];
     // Pre-registry file: no record on purpose — boot backfill must class
     // it as legacy (founder-only) without deleting or exposing it.
     fs.writeFileSync(path.join(scratch, 'public', 'exports', 'legacy-old.mp4'), Buffer.alloc(1024, 0x42));
@@ -394,6 +463,72 @@ describe('media isolation over HTTP (real server, RENDER=true)', () => {
     const swapped = await get('/exports/liveclip-a.mp4' + qs, null);
     assert.equal(swapped.status, 401);
     await swapped.arrayBuffer();
+  });
+
+  it("source delivery is per-owner: another signed-in user gets 403 (GET/Range/HEAD), anonymous 401", async () => {
+    const p = '/downloads/source-a.mp4';
+    const asB = await get(p, cookies.b);
+    assert.equal(asB.status, 403, 'GET source as other signed-in user');
+    await asB.arrayBuffer();
+    const rangedB = await get(p, cookies.b, { Range: 'bytes=0-99' });
+    assert.equal(rangedB.status, 403, 'Range source as other signed-in user');
+    await rangedB.arrayBuffer();
+    const headB = await fetch(`http://127.0.0.1:${port}${p}`, { method: 'HEAD', headers: { Cookie: cookies.b } });
+    assert.equal(headB.status, 403, 'HEAD source as other signed-in user');
+    const anon = await get(p, null);
+    assert.equal(anon.status, 401, 'anonymous');
+    await anon.arrayBuffer();
+    // Owner and founder still read it, with ranges.
+    const own = await get(p, cookies.a);
+    assert.equal(own.status, 200, 'owner');
+    await own.arrayBuffer();
+    const ownRanged = await get(p, cookies.a, { Range: 'bytes=0-99' });
+    assert.equal(ownRanged.status, 206, 'owner Range');
+    assert.equal(ownRanged.headers.get('content-range'), 'bytes 0-99/4096');
+    await ownRanged.arrayBuffer();
+    const admin = await get(p, cookies.founder);
+    assert.equal(admin.status, 200, 'founder');
+    await admin.arrayBuffer();
+  });
+
+  it('a job grant opens source delivery for the grantee — but never minting', async () => {
+    const p = '/downloads/source-granted.mp4';
+    const asB = await get(p, cookies.b);
+    assert.equal(asB.status, 200, 'grantee GET');
+    await asB.arrayBuffer();
+    const rangedB = await get(p, cookies.b, { Range: 'bytes=0-99' });
+    assert.equal(rangedB.status, 206, 'grantee Range');
+    await rangedB.arrayBuffer();
+    const anon = await get(p, null);
+    assert.equal(anon.status, 401, 'anonymous still denied on a granted source');
+    await anon.arrayBuffer();
+    const mintB = await get('/api/media/sign?path=' + encodeURIComponent(p), cookies.b);
+    assert.equal(mintB.status, 403, 'grantee cannot mint a signed link');
+    await mintB.arrayBuffer();
+  });
+
+  it('source signed links: only the owner can mint; the link then works anonymously', async () => {
+    const p = '/downloads/source-a.mp4';
+    const mintB = await get('/api/media/sign?path=' + encodeURIComponent(p), cookies.b);
+    assert.equal(mintB.status, 403, 'non-owner mint for a source');
+    await mintB.arrayBuffer();
+    const mint = await get('/api/media/sign?path=' + encodeURIComponent(p), cookies.a);
+    assert.equal(mint.status, 200, 'owner mint');
+    const { url } = await mint.json();
+    const anon = await get(url, null);
+    assert.equal(anon.status, 200, 'owner-minted link delivers anonymously');
+    await anon.arrayBuffer();
+  });
+
+  it("share-link creation naming another user's source is refused", async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/share`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookies.b },
+      body: JSON.stringify({ filename: 'source-a.mp4' }),
+    });
+    assert.notEqual(res.status, 200, 'must not produce a share link');
+    const body = await res.json();
+    assert.ok(!body.url, 'no link issued');
   });
 
   it('Drive share route: anonymous 401, non-owner 403, owner passes authorization', async () => {
