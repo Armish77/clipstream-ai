@@ -2737,7 +2737,16 @@ async function applyMusicBed(exportPath, style) {
 // Disable with CLIP_PREVIEW_RENDITIONS=off.
 async function renderClipPreview(videoInfo, clip) {
   if (process.env.CLIP_PREVIEW_RENDITIONS === 'off') return;
-  const name = `preview-${videoInfo.id}-${clip.clipNumber}.mp4`;
+  // The rendition filename is scoped to the job owner (short hash of the
+  // user id). Renditions are small derived artefacts, not the shared
+  // source: when two users process the same cached source, an unscoped
+  // name would collide — the registry's first-owner-wins rule would then
+  // lock the second user out of their OWN clip preview and hand it to
+  // the first user instead (found by the P1 media smoke, 2026-12-01).
+  // Per-user names keep filename and ownership in agreement; the source
+  // itself stays deduplicated as before.
+  const ownerScope = videoInfo.ownerId ? createHash('sha256').update(videoInfo.ownerId).digest('hex').slice(0, 8) : 'anon';
+  const name = `preview-${videoInfo.id}-${clip.clipNumber}-${ownerScope}.mp4`;
   const outPath = path.join(EXPORTS_DIR, name);
   const rel = `/exports/${name}`;
   if (!fs.existsSync(outPath) || !fs.statSync(outPath).size) {
