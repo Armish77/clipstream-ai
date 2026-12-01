@@ -5165,6 +5165,8 @@ await persister.init([
   'billing-secret.key',
   'acquisition-quota.json',
   'process-jobs.json',
+  'live-usage-accounts.json',
+  'live-usage.json',
 ]);
 loadAcquisitionQuota();
 
