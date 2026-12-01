@@ -20,6 +20,9 @@ export function applyOps(project, ops){
 export class History {
   constructor(initial){ this.past=[]; this.present=initial; this.future=[]; }
   apply(ops){ const r=applyOps(this.present, ops); if(!r.ok) return r; this.past.push(this.present); this.present=r.project; this.future=[]; return r; }
+  // Dry-run preview: same validation + diff as apply(), but state and both
+  // history stacks are guaranteed untouched (applyOps never mutates input).
+  preview(ops){ const r=applyOps(this.present, ops); return r.ok ? {ok:true, diff:r.diff} : {ok:false, errors:r.errors}; }
   undo(){ if(!this.past.length) return {ok:false, reason:'nothing to undo'}; this.future.push(this.present); this.present=this.past.pop(); return {ok:true, project:this.present}; }
   redo(){ if(!this.future.length) return {ok:false, reason:'nothing to redo'}; this.past.push(this.present); this.present=this.future.pop(); return {ok:true, project:this.present}; }
 }
