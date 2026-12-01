@@ -68,7 +68,8 @@ test('health is public, jobs need the token, ledger starts empty', async () => {
   assert.equal(health.ok, true);
   assert.equal(health.caps.cpuSeconds, 72000);
   assert.equal(health.caps.memGiBSeconds, 144000);
-  assert.equal(health.caps.transferBytes, 5000000000);
+  assert.equal(health.caps.transferBytes, 3000000000, 'December cap: 3 GB default (owner-approved maximum)');
+  assert.match(health.ledger.period, /^\d{4}-\d{2}-\d{2}\+30d#\d+$/, 'ledger period is an anchored window id, not a calendar month');
   assert.equal(health.ledger.totals.jobs, 0);
   const denied = await fetch(`${main.base}/jobs`, { method: 'POST', body: '{}' });
   assert.equal(denied.status, 401);

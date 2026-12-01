@@ -7,13 +7,19 @@
  * paths to job-local file names, uploads the inputs, and this service only
  * executes that array — no shell, fixed ffmpeg binary, job directory as cwd.
  *
- * Quota: a persistent monthly ledger (JSON, atomic writes) enforces the
+ * Quota: a persistent period ledger (JSON, atomic writes) enforces the
  * owner-approved render budget before a job starts (worst-case reservation)
  * and settles with measured values when it ends:
- *   - 20 vCPU-hours / month        (settled conservatively: wall x vCPUs)
- *   - 40 GiB-hours memory / month  (settled: sampled peak RSS x wall)
- *   - 5 GB combined transfer/month (settled: bytes uploaded + output size)
+ *   - 20 vCPU-hours / period       (settled conservatively: wall x vCPUs)
+ *   - 40 GiB-hours memory / period (settled: sampled peak RSS x wall)
+ *   - 3 GB combined transfer/period (settled: bytes uploaded + output size)
  *   - 1 concurrent render, per job <= 10 awake minutes and <= 500 MB total
+ *
+ * Periods are fixed-length windows anchored at a configured start
+ * (RENDER_PERIOD_START / RENDER_PERIOD_DAYS, default 30 days) — they
+ * never roll merely because the calendar month changed (infra mission
+ * P3). The transfer cap defaults to the owner-approved 3 GB December
+ * maximum; RENDER_CAP_TRANSFER_BYTES may lower it, never raise it.
  *
  * Endpoints (all but /healthz need the bearer token):
  *   GET    /healthz                 -> readiness + ledger summary
@@ -37,6 +43,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { periodWindow, clampCapBytes } from '../server/usage-ledger.js';
 
 const PORT = Number(process.env.PORT || 8081);
 const TOKEN = String(process.env.RENDER_SERVICE_TOKEN || '');
@@ -47,11 +54,17 @@ const VM_CPUS = Number(process.env.RENDER_VM_CPUS || 2);
 const VM_MEM_GIB = Number(process.env.RENDER_VM_MEM_GIB || 4);
 const JOB_MAX_MS = Number(process.env.RENDER_JOB_MAX_MS || 600_000);
 const JOB_MAX_BYTES = Number(process.env.RENDER_JOB_MAX_BYTES || 500_000_000);
+const RENDER_TRANSFER_MAX_BYTES = 3_000_000_000; // owner-approved December upper limit
+const renderTransferCap = clampCapBytes(process.env.RENDER_CAP_TRANSFER_BYTES, RENDER_TRANSFER_MAX_BYTES, RENDER_TRANSFER_MAX_BYTES);
+if (renderTransferCap.clamped) {
+  console.warn(`[render] RENDER_CAP_TRANSFER_BYTES exceeds the approved ${RENDER_TRANSFER_MAX_BYTES}-byte maximum; clamped.`);
+}
 const CAPS = {
   cpuSeconds: Number(process.env.RENDER_CAP_CPU_SECONDS || 72_000),          // 20 vCPU-hours
   memGiBSeconds: Number(process.env.RENDER_CAP_MEM_GIB_SECONDS || 144_000),  // 40 GiB-hours
-  transferBytes: Number(process.env.RENDER_CAP_TRANSFER_BYTES || 5_000_000_000), // 5 GB
+  transferBytes: renderTransferCap.value, // 3 GB default/maximum
 };
+const PERIOD_DAYS = Math.max(1, Math.floor(Number(process.env.RENDER_PERIOD_DAYS || 30) || 30));
 const JOB_TTL_MS = 30 * 60 * 1000;
 
 if (TOKEN.length < 32) {
@@ -137,19 +150,44 @@ function sha256File(filePath) {
 }
 
 // ---------------------------------------------------------------- ledger
-function currentPeriod() {
-  const d = new Date();
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+// Periods are anchored fixed-length windows (infra mission P3): the
+// ledger rolls when the configured window elapses, never merely because
+// the calendar month changed. A pre-existing calendar-keyed ledger
+// (period 'YYYY-MM') migrates by anchoring at that month's first day;
+// its totals archive through the normal roll path, never vanish.
+function resolveAnchor(parsed) {
+  if (process.env.RENDER_PERIOD_START) return process.env.RENDER_PERIOD_START;
+  if (parsed?.anchor) return parsed.anchor;
+  if (parsed && /^\d{4}-\d{2}$/.test(String(parsed.period || ''))) return `${parsed.period}-01`;
+  return new Date().toISOString().slice(0, 10);
+}
+function currentWindow(anchor) {
+  return periodWindow({ anchor, days: PERIOD_DAYS, now: new Date() });
 }
 function emptyTotals() {
   return { jobs: 0, cpuSeconds: 0, memGiBSeconds: 0, transferBytes: 0, awakeSeconds: 0 };
 }
 function loadLedger() {
+  let parsed = null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(LEDGER_PATH, 'utf8'));
-    if (parsed && typeof parsed === 'object' && parsed.totals) return parsed;
+    parsed = JSON.parse(fs.readFileSync(LEDGER_PATH, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || !parsed.totals) parsed = null;
   } catch { /* first boot: fall through to a fresh ledger */ }
-  return { version: 1, period: currentPeriod(), totals: emptyTotals(), archive: [], entries: [] };
+  const anchor = resolveAnchor(parsed);
+  const w = currentWindow(anchor);
+  if (!parsed) {
+    return { version: 2, anchor: w.anchor, period: w.id, periodStart: w.start, periodEnd: w.end, totals: emptyTotals(), archive: [], entries: [] };
+  }
+  return {
+    version: 2,
+    anchor: w.anchor,
+    period: String(parsed.period || w.id),
+    periodStart: String(parsed.periodStart || ''),
+    periodEnd: String(parsed.periodEnd || ''),
+    totals: { ...emptyTotals(), ...parsed.totals },
+    archive: Array.isArray(parsed.archive) ? parsed.archive : [],
+    entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+  };
 }
 const ledger = loadLedger();
 function saveLedger() {
@@ -158,10 +196,13 @@ function saveLedger() {
   fs.renameSync(tmp, LEDGER_PATH);
 }
 function rollPeriodIfNeeded() {
-  const period = currentPeriod();
-  if (ledger.period !== period) {
+  const w = currentWindow(ledger.anchor);
+  if (ledger.period !== w.id) {
     ledger.archive.push({ period: ledger.period, totals: ledger.totals });
-    ledger.period = period;
+    if (ledger.archive.length > 12) ledger.archive.splice(0, ledger.archive.length - 12);
+    ledger.period = w.id;
+    ledger.periodStart = w.start;
+    ledger.periodEnd = w.end;
     ledger.totals = emptyTotals();
     ledger.entries = [];
     saveLedger();
@@ -344,7 +385,7 @@ const server = http.createServer(async (req, res) => {
         jobMaxMs: JOB_MAX_MS,
         jobMaxBytes: JOB_MAX_BYTES,
         cache: cacheSummary(),
-        ledger: { period: ledger.period, totals: ledger.totals },
+        ledger: { period: ledger.period, periodStart: ledger.periodStart, periodEnd: ledger.periodEnd, totals: ledger.totals },
       });
     }
     if (!authorized(req)) return json(res, 401, { error: 'Unauthorized.' });
