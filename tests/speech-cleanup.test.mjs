@@ -122,6 +122,26 @@ test('VAD evidence gates compression when supplied', () => {
   assert.equal(vadMatch.stats.silenceCompressed.length, 1);
 });
 
+test('VAD intersection: non-silent audio inside a long gap is never cut (NASA outro case)', () => {
+  // Gap 0.3→8.75 contains music at 3.0→5.3 (not flagged silent); only the
+  // two genuinely silent sub-intervals may be compressed.
+  const ws = wordsOf([['done.', .3, 8.45, true], ['next', .3, 0.1]]);
+  const plan = buildCleanupPlan({ words: ws, windowEnd: 9.4, vadSilences: [{ start: 0.3, end: 3.0 }, { start: 5.3, end: 8.75 }] });
+  assert.equal(plan.stats.silenceCompressed.length, 2);
+  for (const r of plan.removals) assert.ok(r.end <= 3.0 + 1e-9 || r.start >= 5.3 - 1e-9, `removal ${JSON.stringify(r)} spans the music`);
+});
+
+test('Devanagari matlab/woh follow the same rules as Roman forms', () => {
+  const noun = wordsOf([['इसका', .3, .05, true], ['मतलब', .4, .05], ['है', .3, .05]]);
+  assert.equal(classifyWord(noun, 1).filler, false);
+  const disc = wordsOf([['मतलब,', .4, .05, true], ['चलो', .3, .05], ['चलते']]);
+  // normalize strips the comma for classification; the raw token carries it
+  const ws2 = disc.map((w, i) => i === 0 ? { ...w, text: 'मतलब,', norm: 'मतलब' } : w);
+  assert.equal(classifyWord(ws2, 0).filler, true);
+  const pron = wordsOf([['वह', .3, .05, true], ['लड़का', .3, .05], ['गया']]);
+  assert.equal(classifyWord(pron, 0).filler, false);
+});
+
 test('mid-word safety: no removal intersects a kept word (fillers + silence)', () => {
   const ws = wordsOf([['um', .25, 0.05, true], ['hello', .4, 2.2], ['beautiful', .5, 0.05], ['world', .4, 0.1]]);
   const plan = buildCleanupPlan({ words: ws, windowEnd: 4.5 });

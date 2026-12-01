@@ -91,8 +91,10 @@ const isHesitationVowel = t => /^[aeu]{2,}$/.test(t) || /^(aa|ee|aaa|eee|aaaa|ee
 // Words that can follow "you know" when it is a real verb phrase.
 const KNOW_COMPLEMENTS = new Set(['that', 'how', 'what', 'when', 'where', 'why', 'who', 'if', 'the', 'a', 'an', 'it', 'this']);
 // "matlab" is a content noun when a possessive precedes or a copula follows.
-const MATLAB_POSSESSIVE = new Set(['iska', 'uska', 'isaka', 'usaka', 'kya', 'yeh', 'mera', 'tera', 'iskaa']);
-const MATLAB_COPULA = new Set(['hai', 'hain', 'tha', 'thi', 'hoga', 'hota', 'he', 'है']);
+const MATLAB_POSSESSIVE = new Set(['iska', 'uska', 'isaka', 'usaka', 'kya', 'yeh', 'mera', 'tera', 'iskaa', 'इसका', 'उसका', 'क्या', 'यह', 'मेरा', 'तेरा']);
+const MATLAB_COPULA = new Set(['hai', 'hain', 'tha', 'thi', 'hoga', 'hota', 'he', 'है', 'हैं', 'था', 'होगा']);
+const MATLAB_TOKENS = new Set(['matlab', 'मतलब']);
+const WOH_TOKENS = new Set(['woh', 'wo', 'वह', 'वो', 'वोह']);
 const SENTENCE_END = /[.!?।…]$/;
 
 /**
@@ -135,14 +137,14 @@ export function classifyWord(words, i, cfg = SPEECH_CLEANUP_DEFAULTS) {
   }
   if (t === 'mean' && prev && prev.norm === 'i') return { filler: false, rule: null };
 
-  if (t === 'matlab') {
+  if (MATLAB_TOKENS.has(t)) {
     if (prev && MATLAB_POSSESSIVE.has(prev.norm)) return { filler: false, rule: null, ambiguous: 'matlab kept: possessive + matlab = "its meaning"' };
     if (next && MATLAB_COPULA.has(next.norm)) return { filler: false, rule: null, ambiguous: 'matlab kept: matlab + copula = "the meaning is"' };
     if (segStart || (prevEndsWithComma && endsWithComma)) return { filler: true, rule: 'matlab-discourse' };
     return { filler: false, rule: null, ambiguous: 'matlab kept: mid-sentence, could be the noun' };
   }
 
-  if (t === 'woh' || t === 'wo') {
+  if (WOH_TOKENS.has(t)) {
     const gapAfter = next ? next.start - w.end : 0;
     if (segStart && gapAfter >= cfg.hesitationPauseSec) return { filler: true, rule: 'woh-hesitation' };
     return { filler: false, rule: null, ambiguous: 'woh kept: demonstrative pronoun carries reference' };
@@ -237,6 +239,23 @@ function vadCovers(vadSilences, start, end, ratio) {
   return covered / Math.max(1e-9, end - start) >= ratio;
 }
 
+/** Intersections of [start,end] with VAD silence intervals, merged. */
+function vadIntersections(vadSilences, start, end) {
+  const parts = [];
+  for (const v of vadSilences || []) {
+    const s = Math.max(start, v.start), e = Math.min(end, v.end);
+    if (e > s) parts.push({ start: s, end: e });
+  }
+  parts.sort((a, b) => a.start - b.start);
+  const merged = [];
+  for (const p of parts) {
+    const last = merged[merged.length - 1];
+    if (last && p.start <= last.end + 0.05) last.end = Math.max(last.end, p.end);
+    else merged.push({ ...p });
+  }
+  return merged;
+}
+
 /**
  * Build the cleanup plan.
  * input: { segments?, words?, cues?, windowStart=0, windowEnd (or duration),
@@ -306,18 +325,30 @@ export function buildCleanupPlan(input = {}) {
     for (const gap of gaps) {
       const len = gap.to - gap.from;
       if (len < cfg.minSilenceSec) continue;
-      if (!vadCovers(input.vadSilences, gap.from, gap.to, cfg.vadOverlapRatio)) continue;
       const emotional = Boolean(gap.prev && SENTENCE_END.test(String(gap.prev.text || '').trim()) && len >= cfg.emotionalPauseSec);
       const residue = gap.edge ? cfg.edgeResidueSec : emotional ? cfg.emotionalResidueSec : cfg.pauseResidueSec;
-      if (len - residue < 0.05) continue;
-      // Removal lives strictly inside the gap: [from+residue, to-pad].
-      // The pad before the next word guarantees no mid-word cut even if a
-      // word's ASR start is a few ms early.
-      const cutStart = gap.from + residue;
-      const cutEnd = gap.next ? gap.to - cfg.wordPadSec : gap.to;
-      if (cutEnd - cutStart < 0.05) continue;
-      removals.push({ start: r3(cutStart - windowStart), end: r3(cutEnd - windowStart), kind: 'silence', rule: emotional ? 'emotional-pause-compress' : gap.edge ? `${gap.edge}-silence-compress` : 'pause-compress' });
-      silenceCompressed.push({ start: r3(gap.from - windowStart), end: r3(gap.to - windowStart), removedSec: r3(cutEnd - cutStart), residueSec: r3(residue + (gap.next ? cfg.wordPadSec : 0)), emotional });
+      // With VAD evidence, only the parts of the gap that are ACTUALLY
+      // silent may be cut — a long word gap can contain music, laughter
+      // or room tone between silencedetect intervals (the NASA outro:
+      // 2.3s of music sat inside an 8.45s trailing gap at 65% coverage,
+      // and a ratio gate alone would have deleted it). Without VAD
+      // evidence the whole word gap is the evidence.
+      const subs = input.vadSilences ? vadIntersections(input.vadSilences, gap.from, gap.to) : [{ start: gap.from, end: gap.to }];
+      for (const sub of subs) {
+        const subLen = sub.end - sub.start;
+        if (subLen < cfg.minSilenceSec) continue;
+        if (input.vadSilences && !vadCovers(input.vadSilences, sub.start, sub.end, cfg.vadOverlapRatio)) continue;
+        // Removal lives strictly inside the silent part: keep `residue`
+        // at its head; the pad before the next word (when this sub ends
+        // at the gap's end) guarantees no mid-word cut even if a word's
+        // ASR start is a few ms early.
+        const touchesNext = Math.abs(sub.end - gap.to) < 1e-9 && Boolean(gap.next);
+        const cutStart = sub.start + Math.min(residue, subLen / 2);
+        const cutEnd = touchesNext ? sub.end - cfg.wordPadSec : sub.end;
+        if (cutEnd - cutStart < 0.05) continue;
+        removals.push({ start: r3(cutStart - windowStart), end: r3(cutEnd - windowStart), kind: 'silence', rule: emotional && !gap.edge ? 'emotional-pause-compress' : gap.edge ? `${gap.edge}-silence-compress` : 'pause-compress' });
+        silenceCompressed.push({ start: r3(sub.start - windowStart), end: r3(sub.end - windowStart), removedSec: r3(cutEnd - cutStart), residueSec: r3((cutStart - sub.start) + (touchesNext ? cfg.wordPadSec : 0)), emotional: emotional && !gap.edge });
+      }
     }
   }
 
