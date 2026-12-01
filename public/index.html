@@ -791,28 +791,37 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 
 <main id="page-podcast" class="hidden flex-1 w-full space-y-6">
   <div class="space-y-2">
-    <h1 class="cv-h" style="font-size:20px">Podcast Clipping</h1>
-    <p class="text-[13px] cv-dim">Clip an episode with the speaker on top, muted gameplay below, and captions at the split.</p>
+    <h1 class="cv-h" style="font-size:26px;line-height:32px">Podcast Clipping</h1>
+    <p class="text-sm cv-dim" style="max-width:560px">Turn an episode into vertical clips — speaker on top, muted gameplay below, captions at the split.</p>
   </div>
-  <div class="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-    <form id="podcast-form" class="bg-brand-card border border-brand-border rounded-2xl p-5 sm:p-6">
-      <fieldset id="podcast-episode-controls" class="space-y-5 min-w-0">
-        <legend class="font-display text-lg font-bold text-white mb-4">Episode</legend>
-        <label class="block text-xs font-semibold text-zinc-300">Video link
-          <input id="podcast-url" type="url" placeholder="https://…" class="mt-2 w-full rounded-xl bg-brand-bg border border-brand-border px-3.5 py-2.5 text-sm text-white">
-        </label>
-        <label class="block text-xs font-semibold text-zinc-300">Or upload an episode
-          <input id="podcast-file" type="file" accept="video/*,.mkv,.mov,.webm" class="mt-2 block w-full text-xs text-zinc-400 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-zinc-200">
-          <button type="button" data-tab-record="podcast" class="mt-2 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-200 text-xs font-semibold transition">Record playing tab</button>
-        </label>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label class="text-xs font-semibold text-zinc-300">Caption language
-            <select id="podcast-lang" class="mt-2 w-full rounded-xl bg-brand-bg border border-brand-border px-3 py-2 text-sm">
+  <div class="cv4-podgrid">
+    <form id="podcast-form" class="cv4-card">
+      <fieldset id="podcast-episode-controls" class="space-y-6 min-w-0">
+        <div>
+          <p class="cv4-grouphead">1 · Episode</p>
+          <div id="podcast-dropzone" class="cv3-dropzone" role="button" tabindex="0" aria-label="Drop an episode file here, or activate to choose a file" onclick="document.getElementById('podcast-file').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('podcast-file').click()}">
+            <i data-lucide="upload" class="w-6 h-6" style="color:var(--accent-text)"></i>
+            <div class="font-semibold text-sm" style="color:var(--ink)">Drop an episode file, or click to choose one</div>
+            <div class="text-xs cv-dim" id="podcast-file-name">Video file up to 2 GB</div>
+          </div>
+          <input id="podcast-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px;align-items:center">
+            <button type="button" data-tab-record="podcast" class="cv-btn" style="min-height:44px">Record playing tab</button>
+            <span class="cv4-hint">Recording uses the tab you are playing — no upload needed.</span>
+          </div>
+          <label class="block" style="margin-top:20px"><span class="cv4-label">Or paste a video link</span>
+            <input id="podcast-url" type="url" placeholder="https://…" class="cv4-input">
+          </label>
+        </div>
+        <div>
+          <p class="cv4-grouphead">2 · Captions</p>
+          <label class="block"><span class="cv4-label">Caption language</span>
+            <select id="podcast-lang" class="cv4-select">
               <option value="hinglish">Roman Hinglish</option><option value="english">English</option><option value="hi">Hindi (Devanagari)</option>
             </select>
           </label>
-          <label class="text-xs font-semibold text-zinc-300">Caption style
-            <select id="podcast-style" class="mt-2 w-full rounded-xl bg-brand-bg border border-brand-border px-3 py-2 text-sm">
+          <label class="block" style="margin-top:16px"><span class="cv4-label">Caption style</span>
+            <select id="podcast-style" class="cv4-select">
               <option value="podcast">Podcast Bold</option><option value="hormozi">Hormozi Pop</option><option value="mrbeast">Beast Punch</option><option value="neon">Cyber Neon</option><option value="clean">Clean Minimal</option><option value="twowords">Two Words Pop</option><option value="whitecard">White Card</option>
             <option value="viral">Viral Bold</option>
             <option value="premium">Premium Minimal</option>
@@ -822,35 +831,52 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
             <option value="hinglish">Hinglish Pro</option>
           </select>
           </label>
+          <div id="podcast-style-cards" class="cv4-stylegrid" role="radiogroup" aria-label="Caption style previews" style="margin-top:12px"></div>
+          <p class="cv4-hint" style="margin-top:8px">Each card shows how that style's captions read. Picking a card sets the style above.</p>
         </div>
-        <button type="submit" class="bg-brand hover:bg-brand-press text-white font-bold text-sm px-5 py-3 rounded-xl disabled:opacity-50">Find podcast clips</button>
+        <button type="submit" class="cv-btn cv-btn-accent" style="min-height:48px;padding:0 22px;font-size:15px">Find podcast clips</button>
       </fieldset>
-      <progress id="podcast-progress" hidden aria-label="Podcast processing" class="w-full mt-3 accent-emerald-400"></progress>
-      <p id="podcast-status" role="status" class="mt-3 text-sm text-zinc-300 empty:hidden"></p>
+      <progress id="podcast-progress" hidden aria-label="Podcast processing" class="w-full mt-3" style="accent-color:var(--accent)"></progress>
+      <p id="podcast-status" role="status" class="mt-3 text-sm empty:hidden" style="color:var(--ink-2)"></p>
     </form>
-    <section class="bg-brand-card border border-brand-border rounded-2xl p-5 sm:p-6 space-y-4">
-      <h2 class="text-lg font-bold text-white">Frame layout</h2>
-      <div class="flex gap-5 items-center">
-        <div aria-hidden="true" class="shrink-0 w-[82px] aspect-[9/16] grid grid-rows-2 overflow-hidden rounded-lg border border-white/20">
-          <div class="grid place-items-center bg-violet-950 text-violet-200"><i data-lucide="mic" class="w-6 h-6"></i></div>
-          <div class="grid place-items-center border-t border-white/40 bg-emerald-950 text-emerald-200"><i data-lucide="gamepad-2" class="w-6 h-6"></i></div>
+    <div class="cv4-podside">
+      <section class="cv4-card" aria-label="Episode preview">
+        <h2 class="cv-h" style="font-size:16px;margin-bottom:12px">Preview</h2>
+        <div class="cv4-stage">
+          <video id="podcast-preview-video" class="hidden" controls playsinline preload="metadata" aria-label="Selected episode preview"></video>
+          <div id="podcast-preview-empty" class="cv4-stage-empty">
+            <i data-lucide="mic" class="w-8 h-8"></i>
+            <p class="text-sm font-semibold" style="color:var(--ink)">No episode selected yet</p>
+            <p class="text-xs">Upload an episode file and it plays here. Link episodes preview in the clip results below once clips are found.</p>
+          </div>
         </div>
-        <div class="space-y-2 text-sm text-zinc-300"><p><b class="text-violet-300">Top 50%</b> · Podcast speaker</p><p><b class="text-emerald-300">Bottom 50%</b> · Gameplay</p><p class="text-xs text-zinc-400">Fixed layout · 1080 × 1920</p></div>
-      </div>
-      <fieldset id="podcast-gameplay-controls" class="pt-4 border-t border-brand-border space-y-3 min-w-0">
-        <label class="block text-xs font-semibold text-zinc-300">Upload gameplay (MP4, up to 400 MB)
-          <input id="podcast-gameplay-file" type="file" accept=".mp4,video/mp4" class="mt-2 block w-full text-xs text-zinc-400 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-zinc-200">
-        </label>
-        <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
-          <a id="podcast-gameplay-link" target="_blank" rel="noopener" class="hidden text-emerald-300 underline">View uploaded gameplay</a>
-          <button type="button" id="podcast-gameplay-reset" class="hidden rounded-lg border border-brand-border px-3 py-2 text-zinc-200 hover:bg-white/5">Use gameplay rotation</button>
+        <p id="podcast-preview-note" class="cv4-hint" style="margin-top:12px">The finished clip stacks the speaker over gameplay at 1080 × 1920 — use Render preview on a result card to see the exact layout.</p>
+      </section>
+      <section class="cv4-card">
+        <h2 class="cv-h" style="font-size:16px;margin-bottom:12px">Frame layout</h2>
+        <div class="cv4-layoutcards" role="radiogroup" aria-label="Frame layout">
+          <button type="button" class="cv4-layoutcard" role="radio" aria-checked="true" data-podcast-layout="split5050">
+            <span class="cv4-layoutthumb" aria-hidden="true"><span class="spk"><i data-lucide="mic" class="w-5 h-5"></i></span><span class="gpl"><i data-lucide="gamepad-2" class="w-5 h-5"></i></span></span>
+            <span><span class="font-semibold text-[15px]">Split 50/50</span><br><span class="cv4-hint">Top 50% · podcast speaker<br>Bottom 50% · gameplay<br>Captions sit at the split · 1080 × 1920</span></span>
+          </button>
         </div>
-      </fieldset>
-      <p id="podcast-gameplay-status" role="status" class="text-xs text-zinc-400"></p>
-    </section>
+        <p class="cv4-hint" style="margin-top:12px">This is the layout the podcast renderer produces. Adjustable speaker/gameplay proportions aren't supported by the renderer yet, so there is no proportions slider here — only what genuinely exports.</p>
+        <fieldset id="podcast-gameplay-controls" class="space-y-3 min-w-0" style="border-top:1px solid var(--border);padding-top:16px;margin-top:16px">
+          <label class="block"><span class="cv4-label">Gameplay for the bottom half (MP4, up to 400 MB)</span>
+            <input id="podcast-gameplay-file" type="file" accept=".mp4,video/mp4" class="cv4-input" style="font-size:13.5px;padding-top:12px">
+          </label>
+          <p class="cv4-hint">No upload? Clipvoro rotates its built-in gameplay under each clip instead.</p>
+          <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+            <a id="podcast-gameplay-link" target="_blank" rel="noopener" class="hidden underline" style="color:var(--accent-text)">View uploaded gameplay</a>
+            <button type="button" id="podcast-gameplay-reset" class="hidden cv-btn" style="min-height:44px">Use gameplay rotation</button>
+          </div>
+        </fieldset>
+        <p id="podcast-gameplay-status" role="status" class="text-xs" style="color:var(--ink-2)"></p>
+      </section>
+    </div>
   </div>
   <section id="podcast-results" class="hidden space-y-4" aria-labelledby="podcast-results-title">
-    <h2 id="podcast-results-title" class="text-lg font-bold text-white"></h2>
+    <h2 id="podcast-results-title" class="cv-h" style="font-size:20px"></h2>
     <div id="podcast-clips-grid" class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"></div>
   </section>
 </main>
@@ -2641,6 +2667,86 @@ document.getElementById('podcast-gameplay-reset').addEventListener('click', () =
 podcastEpisode.addEventListener('change', () => { if (podcastEpisode.files[0]) podcastURL.value = ''; });
 podcastURL.addEventListener('input', () => { if (podcastURL.value) podcastEpisode.value = ''; });
 
+// ── Podcast workspace (V2): source preview, drag-and-drop, style cards ──
+// The preview uses the browser's own object URL for a chosen file — the
+// same file the existing submit flow uploads. No new upload pipeline.
+let podcastPreviewObjectUrl = '';
+function syncPodcastPreview() {
+  const video = document.getElementById('podcast-preview-video');
+  const empty = document.getElementById('podcast-preview-empty');
+  const nameEl = document.getElementById('podcast-file-name');
+  if (!video || !empty) return;
+  const file = podcastEpisode.files && podcastEpisode.files[0];
+  if (podcastPreviewObjectUrl) { URL.revokeObjectURL(podcastPreviewObjectUrl); podcastPreviewObjectUrl = ''; }
+  if (file) {
+    podcastPreviewObjectUrl = URL.createObjectURL(file);
+    video.src = podcastPreviewObjectUrl;
+    video.classList.remove('hidden');
+    empty.style.display = 'none';
+    if (nameEl) nameEl.textContent = file.name;
+    return;
+  }
+  video.removeAttribute('src');
+  video.classList.add('hidden');
+  empty.style.display = '';
+  if (nameEl) nameEl.textContent = 'Video file up to 2 GB';
+  const url = podcastURL.value.trim();
+  if (/^https:\/\//i.test(url) && /\.(mp4|webm|mov)(\?|#|$)/i.test(url)) {
+    video.src = url;
+    video.classList.remove('hidden');
+    empty.style.display = 'none';
+  }
+}
+podcastEpisode.addEventListener('change', syncPodcastPreview);
+podcastURL.addEventListener('input', syncPodcastPreview);
+(function initPodcastDropzone() {
+  const zone = document.getElementById('podcast-dropzone');
+  if (!zone) return;
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('is-drag'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('is-drag'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('is-drag');
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      podcastEpisode.files = dt.files;
+      podcastEpisode.dispatchEvent(new Event('change'));
+    } catch { podcastStatus.textContent = 'Drag-and-drop is not supported in this browser — click the drop area to choose the file instead.'; }
+  });
+})();
+// Caption-style sample cards: rendered samples per style, synced both ways
+// with the real #podcast-style select (the submit flow reads the select).
+(function initPodcastStyleCards() {
+  const select = document.getElementById('podcast-style');
+  const wrap = document.getElementById('podcast-style-cards');
+  if (!select || !wrap) return;
+  const samples = {
+    podcast: 'THE <span class="hl">MOMENT</span> LANDS', hormozi: 'THIS IS <span class="hl">THE</span> WAY',
+    mrbeast: 'BEAST <span class="hl">PUNCH</span>', neon: 'CYBER <span class="hl">NEON</span>',
+    clean: 'clean and clear', twowords: 'TWO <span class="hl">WORDS</span>', whitecard: 'TIPS THAT WORK',
+    viral: 'VIRAL <span class="hl">BOLD</span>', premium: 'premium minimal', dynamic: 'DYNAMIC <span class="hl">POP</span>',
+    modern: 'modern subtitle', gaming: 'GAME <span class="hl">ON</span>', hinglish: 'HINGLISH <span class="hl">PRO</span>',
+  };
+  function render() {
+    wrap.innerHTML = '';
+    [...select.options].forEach(opt => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cv4-stylecard';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(select.value === opt.value));
+      b.innerHTML = `<span class="cv4-sample s-${escapeAttribute(opt.value)}"><span>${samples[opt.value] || escapeHtml(opt.textContent.toUpperCase())}</span></span><span class="nm">${escapeHtml(opt.textContent)}</span>`;
+      b.addEventListener('click', () => { select.value = opt.value; render(); });
+      wrap.append(b);
+    });
+  }
+  select.addEventListener('change', render);
+  render();
+})();
+
 document.getElementById('podcast-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (podcastBusy) return;
@@ -2679,15 +2785,16 @@ document.getElementById('podcast-form').addEventListener('submit', async event =
 
 function renderPodcastCard(clip) {
   const card = document.createElement('article');
-  card.className = 'flex flex-col gap-3 bg-brand-card border border-brand-border rounded-2xl p-4';
+  card.className = 'cv4-clipcard';
+  const durSec = Math.max(0, Math.round((clip.endTime || 0) - (clip.startTime || 0))) || Math.round(clip.duration || 0);
   card.innerHTML = `
-    <div class="podcast-preview">${clip.previewUrl ? `<video controls playsinline preload="metadata" class="max-h-80 max-w-full mx-auto rounded-lg" src="${escapeAttribute(clip.previewUrl)}"></video>` : ''}</div>
-    <div><h3 class="font-bold text-white">${escapeHtml(clip.title)}</h3>
-    <p class="mt-1 text-xs text-zinc-400">${fmtClock(clip.startTime)} – ${fmtClock(clip.endTime)}</p></div>
-    <p class="text-sm text-zinc-300">${escapeHtml(clip.captionText)}</p>
-    <button type="button" class="podcast-preview-button rounded-lg border border-white/15 px-4 py-2 text-sm font-bold disabled:opacity-50">Render preview</button>
-    <button type="button" class="podcast-export-button mt-auto bg-brand hover:bg-brand-press rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Export 1080 × 1920</button>
-    <p role="status" class="podcast-export-status text-xs text-zinc-400 empty:hidden"></p>`;
+    <div class="podcast-preview cv4-clippreview">${clip.previewUrl ? `<video controls playsinline preload="metadata" src="${escapeAttribute(clip.previewUrl)}"></video>` : ''}${durSec ? `<span class="dur">${fmtClock(durSec)}</span>` : ''}</div>
+    <div><h3 class="cv4-cliptitle">${escapeHtml(clip.title)}</h3>
+    <p class="cv4-clipmeta" style="margin-top:4px">${fmtClock(clip.startTime)} – ${fmtClock(clip.endTime)} · <span class="cv3-status ok">Ready</span></p></div>
+    <p class="cv4-cliptext">${escapeHtml(clip.captionText)}</p>
+    <button type="button" class="podcast-preview-button cv-btn" style="min-height:44px;justify-content:center">Render preview</button>
+    <button type="button" class="podcast-export-button cv-btn cv-btn-accent mt-auto" style="min-height:44px;justify-content:center">Export 1080 × 1920</button>
+    <p role="status" class="podcast-export-status text-xs empty:hidden" style="color:var(--ink-2)"></p>`;
   card.querySelector('.podcast-preview-button').addEventListener('click', () => exportPodcastClip(clip, card, true));
   card.querySelector('.podcast-export-button').addEventListener('click', () => exportPodcastClip(clip, card));
   podcastGrid.append(card);
@@ -2706,7 +2813,7 @@ async function exportPodcastClip(clip, card, previewOnly = false) {
       walletId: getWalletId(), guestCapability: clip.exportCapability || undefined
     }, undefined, previewOnly ? '/api/podcast/preview' : undefined);
     const preview = document.createElement('video');
-    preview.className = 'max-h-80 max-w-full mx-auto rounded-lg';
+    preview.className = '';
     preview.src = data.downloadUrl;
     preview.controls = true;
     preview.playsInline = true;
