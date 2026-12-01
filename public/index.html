@@ -5192,7 +5192,7 @@ async function renderMyClips() {
   } catch { liveBox.innerHTML = '<p class="text-xs col-span-full" style="color:var(--ink-2)">Could not load live clips right now.</p>'; }
   vodBox.innerHTML = generatedClips.length ? generatedClips.map((clip, idx) => `
     <article class="cv4-myclip">
-      <div class="thumb">${(clip.previewUrl || clip.videoUrl) ? `<video src="${escapeAttribute(clip.previewUrl || clip.videoUrl)}" preload="none" playsinline aria-label="Clip preview ${idx + 1}"></video>` : ''}
+      <div class="thumb">${(clip.previewUrl || clip.videoUrl) ? `<video src="${escapeAttribute(clip.previewUrl || clip.videoUrl)}" preload="metadata" playsinline aria-label="Clip preview ${idx + 1}"></video>` : ''}
         <span class="dur">${fmtClock(Math.max(0, Math.round((clip.endTime || 0) - (clip.startTime || 0))))}</span></div>
       <div class="body">
         <div class="ttl">${escapeHtml(clip.title)}</div>
