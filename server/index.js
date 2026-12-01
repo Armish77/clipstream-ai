@@ -22,7 +22,9 @@ import { createPersister } from './persist.js';
 import { createMediaOwnership } from './media-ownership.js';
 import { createBandwidthMeter, setDefaultBandwidthMeter, recordEgress } from './bandwidth.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
-import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider } from './acquisition.js';
+import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider, getAcquisitionWorkerStatus } from './acquisition.js';
+import { createResourceAccounting, DECEMBER_CAPS } from './resource-accounting.js';
+import { clampCapBytes } from './usage-ledger.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
 import { planFraming, buildDirectorGraph } from './camera-director.js';
@@ -119,6 +121,17 @@ const ACQUISITION_QUOTA_FILE = path.join(DATA_DIR, 'acquisition-quota.json');
 // already the codec the preview and export need, so that pass is skipped.
 const DEFAULT_ACQUISITION_FORMAT = 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
 const LOW_MEM_FALLBACK_FORMAT = 'bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=360]+ba/b[height<=360]/b';
+// Acquisition period budget (infra mission P3): the owner-approved
+// December upper limit is 15 GB per period; the env may lower it, never
+// raise it. The period is an anchored fixed-length window (default 30
+// days) — the anchor is persisted in acquisition-quota.json on first
+// boot and can be pinned with ACQUISITION_PERIOD_START. It never rolls
+// merely because the calendar month changed.
+const ACQUISITION_BUDGET_CAP = clampCapBytes(process.env.ACQUISITION_MAX_MONTHLY_BYTES, DECEMBER_CAPS.acquisitionBytes, DECEMBER_CAPS.acquisitionBytes);
+if (ACQUISITION_BUDGET_CAP.clamped) {
+  console.warn(`[acquisition] ACQUISITION_MAX_MONTHLY_BYTES exceeds the approved ${DECEMBER_CAPS.acquisitionBytes}-byte maximum; clamped.`);
+}
+const ACQUISITION_PERIOD_DAYS = Math.max(1, Math.floor(Number(process.env.ACQUISITION_PERIOD_DAYS || 30) || 30));
 const acquisitionService = new VideoAcquisitionService({
   storageOptions: {
     baseDir: path.join(DATA_DIR, 'tmp-acquisition'),
@@ -127,7 +140,9 @@ const acquisitionService = new VideoAcquisitionService({
     maxConcurrentJobs: Math.max(1, Number(process.env.ACQUISITION_MAX_CONCURRENT || 2) || 2),
     maxDurationSec: Number(process.env.ACQUISITION_MAX_DURATION_SEC || 7200) || 7200,
     maxFileSizeBytes: Number(process.env.ACQUISITION_MAX_FILE_BYTES || 500 * 1024 * 1024) || (500 * 1024 * 1024),
-    maxMonthlyBytes: Number(process.env.ACQUISITION_MAX_MONTHLY_BYTES || 10 * 1024 * 1024 * 1024) || (10 * 1024 * 1024 * 1024),
+    maxMonthlyBytes: ACQUISITION_BUDGET_CAP.value,
+    periodStart: process.env.ACQUISITION_PERIOD_START || null,
+    periodDays: ACQUISITION_PERIOD_DAYS,
   },
   ytdlpOptions: {
     ytdlpPath: process.env.YTDLP_PATH || 'yt-dlp',
@@ -167,10 +182,24 @@ if (process.env.LOW_MEMORY === '1') {
 }
 function loadAcquisitionQuota() {
   try {
-    if (!fs.existsSync(ACQUISITION_QUOTA_FILE)) return;
-    const saved = JSON.parse(fs.readFileSync(ACQUISITION_QUOTA_FILE, 'utf8'));
+    let saved = null;
+    if (fs.existsSync(ACQUISITION_QUOTA_FILE)) {
+      saved = JSON.parse(fs.readFileSync(ACQUISITION_QUOTA_FILE, 'utf8'));
+    }
+    // Period anchor (infra mission P3): env wins; otherwise reuse the
+    // persisted anchor; on the very first boot anchor today and persist
+    // it immediately so the window is stable across restarts. A legacy
+    // (pre-P3) quota file has no anchor and a calendar key that cannot
+    // match the anchored window, so its count does not carry over — the
+    // worker-side ledger is the enforcement of record in remote mode.
+    if (!process.env.ACQUISITION_PERIOD_START) {
+      const anchor = saved?.periodStart || new Date().toISOString().slice(0, 10);
+      acquisitionService.budget.setPeriodAnchor(anchor, ACQUISITION_PERIOD_DAYS);
+      if (!saved?.periodStart) persistAcquisitionQuota();
+    }
+    if (!saved) return;
     const currentKey = acquisitionService.budget._getMonthKey();
-    if (saved && saved.currentMonthKey === currentKey && Number.isFinite(Number(saved.monthlyBytesUsed))) {
+    if (saved.currentMonthKey === currentKey && Number.isFinite(Number(saved.monthlyBytesUsed))) {
       acquisitionService.budget.currentMonthKey = currentKey;
       acquisitionService.budget.monthlyBytesUsed = Math.max(0, Number(saved.monthlyBytesUsed));
     }
@@ -186,6 +215,8 @@ function persistAcquisitionQuota() {
       currentMonthKey: stats.currentMonthKey,
       monthlyBytesUsed: stats.monthlyBytesUsed,
       maxMonthlyBytes: stats.maxMonthlyBytes,
+      periodStart: stats.periodStart,
+      periodDays: stats.periodDays,
       updatedAt: new Date().toISOString(),
     };
     fs.writeFileSync(ACQUISITION_QUOTA_FILE, JSON.stringify(payload, null, 2), 'utf8');
@@ -2874,6 +2905,36 @@ async function judgeLiveWindow(cues, windowStart) {
 
 const remoteLiveMode = process.env.VIRACUT_LIVE_MODE || (process.env.RENDER === 'true' ? 'off' : '');
 const workerMode = remoteLiveMode === 'worker';
+// December upper limits (infra mission P3): the live budget env may set
+// lower caps, never higher ones. A missing/invalid value passes through
+// untouched so createLiveBudget keeps failing loudly on misconfiguration.
+function clampLiveCap(raw, max, name) {
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > max) {
+    console.warn(`[live] ${name} exceeds the approved ${max} maximum; clamped.`);
+    return max;
+  }
+  return n;
+}
+const LIVE_CAPS = {
+  maxSeconds: clampLiveCap(process.env.VIRACUT_LIVE_BUDGET_SECONDS, DECEMBER_CAPS.liveSeconds, 'VIRACUT_LIVE_BUDGET_SECONDS'),
+  maxBytes: clampLiveCap(process.env.VIRACUT_LIVE_BUDGET_BYTES, DECEMBER_CAPS.liveBytes, 'VIRACUT_LIVE_BUDGET_BYTES'),
+};
+// Shared account-wide resource accounting (infra mission P3): rolls the
+// Render bandwidth meter and every Freestyle worker ledger into one
+// founder-visible summary (GET /api/admin/resources). All getters are
+// cheap/cached; an unreachable worker reports null, never a fake zero.
+const resourceAccounting = createResourceAccounting({
+  getRenderBandwidth: () => bandwidth.status(),
+  getAcquisitionApp: () => acquisitionService.budget.getStats(),
+  getAcquisitionWorker: () => getAcquisitionWorkerStatus(),
+  getRenderWorker: () => getRenderWorkerStatus(),
+  getLiveLedger: () => readJsonFile(path.join(DATA_DIR, 'live-usage.json'), null),
+  liveCaps: {
+    maxSeconds: Number.isFinite(LIVE_CAPS.maxSeconds) ? LIVE_CAPS.maxSeconds : DECEMBER_CAPS.liveSeconds,
+    maxBytes: Number.isFinite(LIVE_CAPS.maxBytes) ? LIVE_CAPS.maxBytes : DECEMBER_CAPS.liveBytes,
+  },
+});
 if (workerMode && (process.env.VIRACUT_LIVE_NETWORK_ISOLATED !== '1' || !/^[\w.-]{1,32}$/.test(process.env.VIRACUT_LIVE_NETWORK_INTERFACE || ''))) {
   throw new Error('Remote live worker requires verified private-network egress isolation.');
 }
@@ -2908,8 +2969,8 @@ const liveBounds = workerMode ? {
   ...createLiveBudget({
     file: path.join(DATA_DIR, 'live-usage.json'),
     period: process.env.VIRACUT_LIVE_BILLING_PERIOD,
-    maxSeconds: Number(process.env.VIRACUT_LIVE_BUDGET_SECONDS),
-    maxBytes: Number(process.env.VIRACUT_LIVE_BUDGET_BYTES),
+    maxSeconds: LIVE_CAPS.maxSeconds,
+    maxBytes: LIVE_CAPS.maxBytes,
     requireExisting: true,
   }),
 } : null;
@@ -3352,6 +3413,16 @@ const server = http.createServer((req, res) => {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
     sendJson(res, 200, { ok: true, bandwidth: bandwidth.status() });
+    return;
+  }
+  // Shared resource accounting (infra mission P3): every provider
+  // allowance in one view — Render outbound plus the three Freestyle
+  // worker ledgers against the shared account envelope, with B2 shown
+  // as not-yet-configured. Founder-only, like the bandwidth status.
+  if (url.pathname === '/api/admin/resources' && req.method === 'GET') {
+    const me = auth.getSessionUser(req);
+    if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
+    sendJson(res, 200, { ok: true, resources: resourceAccounting.summary() });
     return;
   }
   // The legacy /api/admin/grant-credits route was removed in the V2 quality
