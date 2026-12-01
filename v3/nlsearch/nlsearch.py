@@ -146,7 +146,7 @@ def segment_energy(video, seg, cache):
         return None
 
 
-def score_segments(prompt, segments, energies=None):
+def score_segments(prompt, segments, energies=None, audio_feats=None):
     """Returns (cls, ranked list of dicts). Deterministic: ties broken by start."""
     cls = classify(prompt)
     docs = [tokenize(s["text"]) + tokenize(" ".join(expand(tokenize(s["text"]))))[:0] for s in segments]
@@ -182,6 +182,11 @@ def score_segments(prompt, segments, energies=None):
             if hits: bonus += 0.35 * hits; fired.append(f"laugh_lexicon x{hits}")
             if e_norm is not None: bonus += 0.20 * e_norm; fired.append(f"energy={e_norm:.2f}")
             if len(tokenize(s["text"])) <= 9: bonus += 0.05; fired.append("short_banter")
+            # P7(b): audio-event proxies — laughter-shaped bursts / applause.
+            if audio_feats is not None:
+                af = audio_feats[i]
+                if af["laugh_score"] > 0: bonus += 0.30 * af["laugh_score"]; fired.append(f"laugh_audio={af['laugh_score']:.2f}")
+                if af["applause_score"] > 0: bonus += 0.15 * af["applause_score"]; fired.append(f"applause_audio={af['applause_score']:.2f}")
         elif cls == "advice":
             hits = sum(w in text for w in ADVICE_WORDS)
             if hits: bonus += 0.22 * hits; fired.append(f"advice_lexicon x{hits}")
@@ -193,6 +198,9 @@ def score_segments(prompt, segments, energies=None):
             hits = sum(w in text for w in EXCITE_WORDS)
             if hits: bonus += 0.22 * hits; fired.append(f"excite_lexicon x{hits}")
             if e_norm is not None: bonus += 0.20 * e_norm; fired.append(f"energy={e_norm:.2f}")
+            if audio_feats is not None and audio_feats[i]["burst_rate"] > 0:
+                bonus += 0.10 * min(1.0, audio_feats[i]["burst_rate"] / 3.0)
+                fired.append(f"bursts={audio_feats[i]['burst_rate']:.2f}/s")
         elif cls == "product_demo":
             hits = sum(w in text for w in DEMO_WORDS)
             if hits: bonus += 0.18 * hits; fired.append(f"demo_lexicon x{hits}")
@@ -216,10 +224,17 @@ def search(prompt, segments, video=None, top_k=3, energy_cache=None, use_energy=
         return {"status": "unsupported", "class": "visual_only", "prompt": prompt,
                 "reason": VISUAL_ONLY_HINT, "results": []}
     energies = None
+    audio_feats = None
     if use_energy and video:
         cache = energy_cache if energy_cache is not None else {}
         energies = [segment_energy(video, s, cache) for s in segments]
-    cls, ranked = score_segments(prompt, segments, energies)
+        try:  # P7(b) audio events; failure must never break search
+            from audio_events import AudioEvents
+            ev = AudioEvents(video)
+            audio_feats = [ev.span(s["start"], s["end"]) for s in segments]
+        except Exception:
+            audio_feats = None
+    cls, ranked = score_segments(prompt, segments, energies, audio_feats)
     return {"status": "ok", "class": cls, "prompt": prompt,
             "method": "tfidf+synonyms+signal priors (lexical fallback; no embedding model obtainable in sandbox)",
             "results": ranked[:top_k], "all_scores": ranked}

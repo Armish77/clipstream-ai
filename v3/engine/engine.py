@@ -146,7 +146,7 @@ def refine(c, sents, duration, max_s=48):
         i -= 1
     return {"start": sents[i]["start"], "end": min(sents[j]["end"], duration), "i": i, "j": j}
 
-def run(cues, duration, loud, vis, arch="A", genre=None, topk=None):
+def run(cues, duration, loud, vis, arch="A", genre=None, topk=None, event_fn=None):
     sents = sentences(cues)
     if not sents: return {"genre": genre or "explainer", "clips": [], "n_sentences": 0}
     g, sig = detect_genre(sents, vis if arch == "B" else None)
@@ -164,6 +164,13 @@ def run(cues, duration, loud, vis, arch="A", genre=None, topk=None):
         d = c["end"] - c["start"]
         fit = math.exp(-0.5 * ((d - prof["win"]) / (prof["win"] * 0.55)) ** 2)
         score = sum(w[k] * f[k] for k in w) * (0.55 + 0.45 * fit) * (1.0 - 0.35 * f["dangle"])
+        if event_fn is not None:
+            # P7(b)->(a): optional audio-event bonus (laughter/applause/burst
+            # proxy 0..1 supplied by the caller). Off by default; the D1
+            # benchmark numbers were produced with event_fn=None.
+            evt = float(event_fn(c["start"], c["end"]))
+            f["evt"] = round(evt, 4)
+            score += 0.10 * evt * (0.55 + 0.45 * fit)
         scored.append({**c, "feats": f, "score": round(score, 5)})
     scored.sort(key=lambda x: (-x["score"], x["start"], x["end"]))
     if topk is None:
