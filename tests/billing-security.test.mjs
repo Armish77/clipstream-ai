@@ -31,8 +31,12 @@ test('recovery code cannot replay spent credits (C1)', () => {
   // never resurrect the code's signed balance (13).
   const restored = billing.restoreWallet(codeAt13);
   assert.equal(restored.credits, 12);
-  const restoredAgain = billing.restoreWallet(codeAt13);
-  assert.equal(restoredAgain.credits, 12);
+  // P1b nonce hardening supersedes the old idempotent-replay expectation:
+  // a stale (pre-rotation) code is accepted exactly ONCE and then burned,
+  // so a second presentation is a replay and is refused — and still
+  // never touches the stored balance. The holder's recovery path is the
+  // fresh code returned by the first restore / current wallet state.
+  assert.throws(() => billing.restoreWallet(codeAt13), /already been used/);
   assert.equal(billing.getOrCreateWallet('victim-wallet').credits, 12);
 });
 
