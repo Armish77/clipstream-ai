@@ -2,8 +2,21 @@ import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
 import pg from 'pg';
+import { validateWalletSnapshot } from './billing.js';
 
 const { Pool } = pg;
+
+export function postgresOptions(connectionString) {
+  let url;
+  try { url = new URL(connectionString); }
+  catch { throw new Error('Invalid PostgreSQL configuration.'); }
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname) throw new Error('Invalid PostgreSQL configuration.');
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const ssl = loopback && url.searchParams.get('sslmode') === 'disable' ? false : { rejectUnauthorized: true };
+  // The pg URL parser otherwise replaces the supplied SSL object.
+  for (const key of ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert', 'uselibpqcompat', 'channel_binding', 'host', 'hostaddr']) url.searchParams.delete(key);
+  return { connectionString: url.href, ssl, enableChannelBinding: Boolean(ssl) };
+}
 
 // Durability notes (MM-1201/1202 audit):
 // - Local JSON files are the primary store; Neon (viracut_state) is a
@@ -28,21 +41,41 @@ export function createPersister(dataDir, options = {}) {
   const dbUrl = String(process.env.DATABASE_URL || '').trim();
   let pool = options.pool || null;
   let ready = false;
+  const unavailable = new Set();
+  const hydrated = new Set();
+  const walletMarker = path.join(dataDir, 'wallets.pending-sync');
+
+  function beginWalletWrite() {
+    if (!pool) return null;
+    const version = randomBytes(16).toString('hex');
+    const temporary = walletMarker + '.' + version;
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(temporary, version, { mode: 0o600, flag: 'wx', flush: true });
+      fs.renameSync(temporary, walletMarker);
+      return version;
+    } finally { fs.rmSync(temporary, { force: true }); }
+  }
 
   if (!pool && dbUrl) {
-    const disableSsl = /sslmode=disable/i.test(dbUrl) || /localhost|127\.0\.0\.1/.test(dbUrl);
     pool = new Pool({
-      connectionString: dbUrl,
-      ssl: disableSsl ? false : { rejectUnauthorized: false },
+      ...postgresOptions(dbUrl),
       max: 3,
       idleTimeoutMillis: 30000,
     });
-    pool.on('error', (err) => console.warn('Postgres pool warning:', err.message));
+    pool.on('error', () => console.warn('Postgres pool connection error.'));
   }
 
   async function init(files = []) {
     if (!pool) return false;
     try {
+      if (files.includes('wallets.json')) {
+        try {
+          fs.lstatSync(walletMarker);
+          unavailable.add('wallets.json');
+          console.warn('Wallet mirror has an unconfirmed local write. Reconcile before enabling wallet operations.');
+        } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
       await pool.query(`
         CREATE TABLE IF NOT EXISTS viracut_state (
           k TEXT PRIMARY KEY,
@@ -55,33 +88,49 @@ export function createPersister(dataDir, options = {}) {
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
       for (const file of files) {
+        if (unavailable.has(file)) continue;
         const target = path.join(dataDir, file);
         if (byKey.has(file)) {
           const val = byKey.get(file);
+          if (file === 'wallets.json') {
+            try { validateWalletSnapshot(val); }
+            catch {
+              unavailable.add(file);
+              console.warn('Wallet mirror snapshot is invalid. Local wallet state was preserved.');
+              continue;
+            }
+          }
           const content = file.endsWith('.key')
             ? String(val?.secret || '')
             : JSON.stringify(val, null, 2);
           if (content) {
             const tmp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
-            fs.writeFileSync(tmp, content, 'utf8');
-            fs.renameSync(tmp, target);
+            try {
+              fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+              fs.renameSync(tmp, target);
+            } finally { fs.rmSync(tmp, { force: true }); }
+            hydrated.add(file);
           }
         } else if (fs.existsSync(target)) {
           try {
             const raw = fs.readFileSync(target, 'utf8');
             const payload = file.endsWith('.key') ? { secret: raw.trim() } : JSON.parse(raw);
+            if (file === 'wallets.json') validateWalletSnapshot(payload);
             await pool.query(
               'INSERT INTO viracut_state (k, v) VALUES ($1, $2::jsonb) ON CONFLICT (k) DO NOTHING',
               [file, JSON.stringify(payload)]
             );
-          } catch {}
+            hydrated.add(file);
+          } catch (error) {
+            if (file === 'wallets.json') throw error;
+          }
         }
       }
       ready = true;
       console.log('🗄️  Postgres persistence active (viracut_state hydrated)');
       return true;
     } catch (err) {
-      console.warn('Postgres persistence unavailable (using local disk):', err.message);
+      console.warn('Postgres persistence unavailable. Configured wallet storage is paused.');
       return false;
     }
   }
@@ -93,18 +142,25 @@ export function createPersister(dataDir, options = {}) {
   const chains = new Map();
   const pending = new Set();
 
-  function sync(file, value) {
-    if (!pool || !ready) return;
+  function sync(file, value, walletVersion = null) {
+    if (!pool || !ready || unavailable.has(file)) return;
+    hydrated.add(file);
     const payload = file.endsWith('.key') ? { secret: String(value || '').trim() } : value;
     const prev = chains.get(file) || Promise.resolve();
-    const run = prev
-      .then(() =>
-        pool.query(
-          'INSERT INTO viracut_state (k, v, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = NOW()',
-          [file, JSON.stringify(payload)]
-        )
-      )
-      .catch((err) => console.warn(`Persist sync (${file}):`, err.message));
+    const run = prev.then(() => {
+      if (unavailable.has(file)) return;
+      return pool.query(
+        'INSERT INTO viracut_state (k, v, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = NOW()',
+        [file, JSON.stringify(payload)]
+      ).then(() => {
+        if (file === 'wallets.json' && walletVersion && fs.readFileSync(walletMarker, 'utf8') === walletVersion) {
+          fs.unlinkSync(walletMarker);
+        }
+      });
+    }).catch(() => {
+      if (file === 'wallets.json') unavailable.add(file);
+      console.warn('Persist sync failed for', file);
+    });
     chains.set(file, run);
     pending.add(run);
     run.finally(() => pending.delete(run));
@@ -117,5 +173,10 @@ export function createPersister(dataDir, options = {}) {
     if (pool) await pool.end().catch(() => {});
   }
 
-  return { init, sync, close, isEnabled: () => Boolean(pool && ready) };
+  return {
+    init, sync, close, beginWalletWrite, isEnabled: () => Boolean(pool && ready),
+    isConfigured: () => Boolean(pool),
+    fileAvailable: file => !pool || (ready && !unavailable.has(file)),
+    hasSnapshot: file => hydrated.has(file),
+  };
 }

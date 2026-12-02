@@ -14,7 +14,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, createHmac, randomBytes, scryptSync } from 'node:crypto';
+import { createHash, randomBytes, scryptSync } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -27,11 +27,6 @@ const { createBillingManager } = await import('../server/billing.js');
 
 // Mint codes/tokens in-process with the same secret the child server gets.
 const mintBilling = createBillingManager(fs.mkdtempSync(path.join(os.tmpdir(), 'wg-prod-mint-')));
-function adToken() {
-  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + 30 * 60 * 1000, n: randomBytes(6).toString('hex') })).toString('base64url');
-  const sig = createHmac('sha256', process.env.BILLING_SECRET).update(payload).digest('base64url').slice(0, 24);
-  return `${payload}.${sig}`;
-}
 
 describe('account-wallet guard: restore / referral / ad routes (real server)', () => {
   const ROOT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,6 +53,24 @@ describe('account-wallet guard: restore / referral / ad routes (real server)', (
     headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  let earnedTokens;
+  async function adToken() {
+    if (!earnedTokens) {
+      const ids = await Promise.all([1, 2].map(async () => {
+        const r = await req('POST', '/api/ad-start');
+        assert.equal(r.status, 200);
+        return r.json();
+      }));
+      await new Promise(resolve => setTimeout(resolve, Math.max(...ids.map(i => i.waitMs)) + 50));
+      earnedTokens = await Promise.all(ids.map(async ({ challengeId }) => {
+        const r = await req('POST', '/api/ad-unlock', { body: { challengeId } });
+        const result = await r.json();
+        assert.equal(r.status, 200, result.error || 'ad unlock failed');
+        return result.adToken;
+      }));
+    }
+    return earnedTokens.shift();
+  }
   async function login(email) {
     const res = await req('POST', '/api/auth/login', { body: { email, password: PASSWORD } });
     assert.equal(res.status, 200, `login ${email}`);
@@ -169,18 +182,23 @@ describe('account-wallet guard: restore / referral / ad routes (real server)', (
   });
 
   test('ad reward: anonymous claim naming an account wallet is refused', async () => {
-    const res = await req('POST', '/api/ad-reward-credit', { body: { adToken: adToken(), walletId: WALLET_A } });
+    const res = await req('POST', '/api/ad-reward-credit', { body: { adToken: await adToken(), walletId: WALLET_A } });
     const j = await res.json().catch(() => ({}));
     assert.equal(res.status, 400);
     assert.match(j.error || '', /Sign in to claim ad credits/);
   });
 
   test('ad reward: anonymous guest claim keeps working', async () => {
-    const res = await req('POST', '/api/ad-reward-credit', { body: { adToken: adToken(), walletId: 'vc_adguest' } });
+    const body = { adToken: await adToken(), walletId: 'vc_adguest' };
+    const res = await req('POST', '/api/ad-reward-credit', { body });
     const j = await res.json();
     assert.equal(res.status, 200);
     assert.equal(j.ok, true);
     assert.equal(j.credits, 4); // 3 starter + 1 ad credit
+    const replay = await req('POST', '/api/ad-reward-credit', { body });
+    assert.equal(replay.status, 400);
+    const wallet = await req('GET', '/api/billing/wallet?id=vc_adguest');
+    assert.equal((await wallet.json()).credits, 4);
   });
 
   test('isolation: after all anonymous attacks the account balance is untouched', async () => {

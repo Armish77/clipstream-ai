@@ -1,3 +1,4 @@
+import { createAdRewards } from './ad-rewards.js';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -3189,6 +3190,7 @@ const remoteLive = createLiveTransport({
   live, auth, billing, exportsDir: EXPORTS_DIR, sendJson, entitlements: liveEntitlements,
   reserveTransfer: workerMode ? bytes => liveBounds.reserve({ seconds: 0, bytes }) : null,
 });
+const adRewards = createAdRewards();
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Bandwidth accounting: count every byte this response carries (plus a
@@ -3665,32 +3667,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-const adChallenges = new Map();
-const usedAdTokens = new Set();
-const AD_WAIT_MS = 15000;
-function getAdSecret() {
-  return process.env.AUTH_SECRET || process.env.BILLING_SECRET || process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || 'viracut-ad-secret';
-}
-function signAdToken() {
-  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + 30 * 60 * 1000, n: randomBytes(6).toString('hex') })).toString('base64url');
-  const sig = createHmac('sha256', getAdSecret()).update(payload).digest('base64url').slice(0, 24);
-  return `${payload}.${sig}`;
-}
-function verifyAdToken(token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return false;
-  const [payload, sig] = token.split('.');
-  if (!payload || !sig) return false;
-  const expected = createHmac('sha256', getAdSecret()).update(payload).digest('base64url').slice(0, 24);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
-  try {
-    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return Date.now() <= Number(data?.exp || 0);
-  } catch {
-    return false;
-  }
-}
 function formatAssTime(sec) {
   const s = Math.max(0, Number(sec) || 0);
   const h = Math.floor(s / 3600);
@@ -3706,25 +3682,17 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // ── Rewarded Ad Unlock (Watermark Removal) ────────────────────────────────
   if (url.pathname === '/api/ad-start' && req.method === 'POST') {
-    const now = Date.now();
-    for (const [k, v] of adChallenges.entries()) {
-      if (now - v > 10 * 60 * 1000) adChallenges.delete(k);
+    try {
+      sendJson(res, 200, { challengeId: adRewards.start(), waitMs: 15000 });
+    } catch {
+      sendJson(res, 503, { error: 'Ad rewards are temporarily unavailable.' });
     }
-    const challengeId = randomBytes(12).toString('hex');
-    adChallenges.set(challengeId, now);
-    sendJson(res, 200, { challengeId, waitMs: AD_WAIT_MS });
     return;
   }
   if (url.pathname === '/api/ad-unlock' && req.method === 'POST') {
     readJsonBody(req).then(payload => {
       const id = String(payload?.challengeId || '');
-      const startedAt = adChallenges.get(id);
-      if (!startedAt) throw new Error('Ad session expired. Please watch the ad again.');
-      if (Date.now() - startedAt < AD_WAIT_MS - 1200) {
-        throw new Error('Please finish watching the 15s ad before unlocking.');
-      }
-      adChallenges.delete(id);
-      const adToken = signAdToken();
+      const adToken = adRewards.unlock(id);
       sendJson(res, 200, { ok: true, adToken, expiresInSec: 1800 });
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -3732,11 +3700,8 @@ function appendWatermarkToAss(assText, durationSec) {
   if (url.pathname === '/api/ad-reward-credit' && req.method === 'POST') {
     readJsonBody(req).then(payload => {
       const adToken = String(payload?.adToken || '').trim();
-      if (!verifyAdToken(adToken)) {
+      if (!adRewards.valid(adToken)) {
         throw new Error('Invalid or expired ad token. Please watch the 15s ad again.');
-      }
-      if (usedAdTokens.has(adToken)) {
-        throw new Error('This ad reward has already been claimed.');
       }
       const sessUser = auth.getSessionUser(req);
       const effectiveWalletId = sessUser?.walletId || payload?.walletId;
@@ -3744,8 +3709,7 @@ function appendWatermarkToAss(assText, durationSec) {
         throw new Error('Sign in to claim ad credits on an account wallet.');
       }
       const updated = billing.grantAdCredit(effectiveWalletId);
-      if (usedAdTokens.size > 5000) { let trim = 1000; for (const t of usedAdTokens) { usedAdTokens.delete(t); if (--trim <= 0) break; } }
-      usedAdTokens.add(adToken);
+      adRewards.consume(adToken);
       sendJson(res, 200, { ok: true, ...withoutRecoveryCode(updated) });
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
@@ -4991,8 +4955,7 @@ function appendWatermarkToAss(assText, durationSec) {
         }
         const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
         const adTokenStr = String(p.adToken || '');
-        let adUnlocked = Boolean(p.removeWatermark && adTokenStr && verifyAdToken(adTokenStr) && !usedAdTokens.has(adTokenStr));
-        if (adUnlocked) usedAdTokens.add(adTokenStr);
+        const adUnlocked = Boolean(!previewOnly && !isPaidUser && p.removeWatermark && adRewards.valid(adTokenStr));
         if (!previewOnly && p.removeWatermark && !isPaidUser && !adUnlocked) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the Clipvoro watermark.', code: 'WATERMARK_AD_REQUIRED' }));
@@ -5017,6 +4980,7 @@ function appendWatermarkToAss(assText, durationSec) {
 
         const jobId = randomBytes(16).toString('hex');
         const jobToken = sessUser2 ? null : randomBytes(32).toString('hex');
+        if (adUnlocked) adRewards.consume(adTokenStr);
         job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
         hdExports.set(jobId, job);
         hdExportActive = true;
@@ -5307,14 +5271,18 @@ function appendWatermarkToAss(assText, durationSec) {
   }
 
   // Static file serving
-  let safePath = path.normalize(url.pathname).replace(/^(\.\.[\\/\\\\])+/, '');
+  // URL policy always uses slash-separated paths, including on Windows.
+  let safePath = path.posix.normalize(url.pathname);
+  if (process.platform === 'win32' && safePath.split('/').some(part => /[:\\]|[. ]$/.test(part))) {
+    return sendJson(res, 400, { error: 'Invalid file path.' });
+  }
   // Private user media is never public-by-filename, and a session alone
   // no longer opens every file (audit S-7): files under /downloads and
   // /exports require the local owner's loopback app, an expiring signed
   // URL bound to the file's current owner, or a session the media
   // registry authorizes for this exact file. Anonymous visitors still
   // get 401; a signed-in user reaching for someone else's file gets 403.
-  if (/^\/(downloads|exports)\//.test(safePath)) {
+  if (/^\/(downloads|exports)\//i.test(safePath)) {
     const sessionUser = auth.getSessionUser(req);
     const signedOk = auth.verifyMediaAccess(
       safePath, url.searchParams.get('exp'), url.searchParams.get('sig'),

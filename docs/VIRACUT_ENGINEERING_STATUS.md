@@ -961,3 +961,87 @@ junction. The affected checks passed under normal approved localhost execution
 with workspace dependencies. Accessibility checks were static. CodeRabbit CLI
 was unavailable and its installer endpoint could not resolve in the shell.
 No cloud preview, production deploy, or GitHub mutation was performed.
+
+## V2 release hardening and final verification
+
+**Ad rewards.** The predictable signing fallback affected both watermark
+removal and the credit claim route. More importantly, the old challenge
+and consumed-token stores were instantiated per HTTP request. They could
+not enforce the earn flow or remember consumption across requests. The
+replacement has one bounded process-local registry, random opaque values,
+a 15-second wait, expiration and single-use consumption. Failure to obtain
+entropy or fit another entry prevents issuance. A failed credit mutation
+does not burn a reward. Tokens are lost on restart. The wait still does
+not attest to ad playback. The HTTP wallet fixture now earns credits
+through normal routes and verifies a repeat claim leaves credits unchanged.
+
+**Billing persistence.** The wallet reader now separates a genuinely
+missing first store from I/O, parse, structural validation and post-load
+disappearance errors. Wallet maps are free of inherited prototype entries.
+Storage errors cannot trigger starter-credit creation, payment deduplication
+resets or replacement of the existing file. Atomic writes flush local
+content first. Windows sharing violations retry within a bounded interval.
+A configured database blocks wallet operations until hydration succeeds
+and after a mirror failure. A durable local pending-write marker protects
+retained local data from stale hydration after a restart. Invalid cloud
+snapshots cannot overwrite the local ledger. Operator remediation is to
+pause billing and reconcile the retained local and remote records before
+clearing a marker. Never delete a marker merely to restore availability.
+Local-only signed recovery retains its previous explicit restore path.
+
+**TLS.** Remote PostgreSQL always verifies the certificate chain and server
+identity and enables channel binding where supported by the server. URL
+SSL overrides are removed so node-postgres cannot replace the strict TLS
+configuration. Plaintext requires an explicit disable setting on a literal
+loopback host. The default certificates used by Neon are compatible with
+Node trust roots by design. A real node-postgres SSLRequest on loopback
+accepted the test certificate with the correct name and rejected both an
+untrusted certificate and the wrong name. No production database was used.
+Confirm a test-only Neon connection before releasing.
+
+**Other security review.** Auth/account-wallet guards, signed recovery
+and nonce burning, referral limits, raw-body payment webhook verification
+and payment deduplication were inspected, with isolated regression coverage.
+Media HTTP tests revealed a confirmed Windows bug: native pathname
+normalization changed slash semantics before the owner gate, skipping it.
+Static URL normalization now uses POSIX semantics with case-insensitive
+private namespaces and rejects Windows aliases with trailing dots/spaces
+or colons. Authorization and range tests passed after the correction.
+Path containment and process argument handling were inspected in media
+and acquisition paths. Those subprocesses use fixed executables and
+argument arrays. No command injection or traversal beyond the media
+authorization bug was confirmed. DNS prevalidation alone does not prove
+every downstream redirect or DNS response is pinned, so SSRF protection
+still needs an egress-policy review. An empty auth signing-key file is an
+additional fail-closed gap identified statically. Neither condition was
+tested against production. No real credentials were opened or changed.
+
+**Remaining accounting risk.** The database mirror is asynchronous. Losing
+the whole local disk before the final mirror acknowledgement can lose
+both wallet changes and the pending marker. The patch protects retained
+local data and stops writes after a detected outage. It cannot provide
+cross-instance transactions or durable synchronous settlement on an
+ephemeral host. Keep one instance and require a durable transaction
+design or a verified persistence guarantee before a paid public rollout.
+
+**Evidence.** Final V2 suite: 486 passed, 10 failed, 13 skipped, 0 cancelled
+(509 total). Failures cover acquisition fixture delivery, ASR identity
+fixtures, Camera Director fixtures and VOD export quality wiring.
+Two live YouTube download tests were excluded for lack of authorization;
+the other skips were reported by existing harnesses. Podcast stack render,
+live duration/audio/loudness, render-slot wait, authenticated media,
+billing/ad authorization, accessibility and contrast checks passed.
+Nine exact production security suites from 334171b passed 46/46.
+The loopback preview served Clipvoro HTML and CSS (200), demo MP4 range
+(206), and reported live startup disabled. It used isolated files with
+empty database settings and no live, payment, worker or production
+credentials. No cloud preview was attempted.
+
+**Integration plan.** Preserve both disconnected histories using a local
+commit with verified production main first parent and audited V2 second
+parent, with the audited V2 tree exactly. The rollback is a child of the
+integration with the exact production tree, preserving every existing
+production patch. Exact-tree inspection found that V2 omits the current
+production Dockerfile, Render manifest and workflows. An integration object
+is a reproducible review artifact only. Resolve the deployment manifest,
+test failures and database risks before approval to release.

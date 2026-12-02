@@ -10,6 +10,20 @@ export const CREDIT_PACKS = [
 
 const FREE_STARTER_CREDITS = Math.max(1, Number(process.env.FREE_STARTER_CREDITS) || 3);
 
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const ownRecords = value => Object.assign(Object.create(null), value);
+const mapFields = ['wallets', 'usedPayments', 'adminTx', 'burnedRecoveryNonces', 'webhookEvents', 'refundTx'];
+const listFields = ['adminLedger', 'refunds'];
+
+export function validateWalletSnapshot(parsed) {
+  if (!isRecord(parsed) || !isRecord(parsed.wallets) ||
+          mapFields.some(key => Object.hasOwn(parsed, key) && !isRecord(parsed[key])) ||
+          listFields.some(key => Object.hasOwn(parsed, key) && !Array.isArray(parsed[key])) ||
+          Object.values(parsed.wallets).some(wallet => !isRecord(wallet) ||
+            !Number.isSafeInteger(wallet.credits) || wallet.credits < 0)) throw new Error("Invalid wallet snapshot.");
+  return parsed;
+}
+
 export function createBillingManager(dataDir, persister = null) {
   const walletsFile = path.join(dataDir, 'wallets.json');
   const secretSeedFile = path.join(dataDir, 'billing-secret.key');
@@ -45,33 +59,49 @@ export function createBillingManager(dataDir, persister = null) {
     }
   }
 
-  function loadStore() {
+  let storeSeen = false;
+  const storeUnavailable = () => Object.assign(new Error('Wallet storage is temporarily unavailable.'), { code: 'BILLING_STORE_UNAVAILABLE', status: 503 });
+
+
+  function loadStore({ allowLocalRestore = false } = {}) {
+    if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
+    let raw;
     try {
-      if (fs.existsSync(walletsFile)) {
-        const parsed = JSON.parse(fs.readFileSync(walletsFile, 'utf8'));
-        if (parsed && typeof parsed === 'object') {
-          return {
-            wallets: parsed.wallets || {},
-            usedPayments: parsed.usedPayments || {},
-            adminLedger: Array.isArray(parsed.adminLedger) ? parsed.adminLedger : [],
-            adminTx: (parsed.adminTx && typeof parsed.adminTx === 'object') ? parsed.adminTx : {},
-            burnedRecoveryNonces: (parsed.burnedRecoveryNonces && typeof parsed.burnedRecoveryNonces === 'object') ? parsed.burnedRecoveryNonces : {},
-            webhookEvents: (parsed.webhookEvents && typeof parsed.webhookEvents === 'object') ? parsed.webhookEvents : {},
-            refunds: Array.isArray(parsed.refunds) ? parsed.refunds : [],
-            refundTx: (parsed.refundTx && typeof parsed.refundTx === 'object') ? parsed.refundTx : {},
-          };
-        }
-      }
-    } catch {}
-    return { wallets: {}, usedPayments: {}, adminLedger: [], adminTx: {}, burnedRecoveryNonces: {}, webhookEvents: {}, refunds: [], refundTx: {} };
+      raw = fs.readFileSync(walletsFile, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT' || persister?.hasSnapshot?.('wallets.json') ||
+          (storeSeen && (!allowLocalRestore || persister?.isConfigured?.() || process.env.RENDER))) throw storeUnavailable();
+      return Object.fromEntries([...mapFields.map(key => [key, ownRecords()]), ...listFields.map(key => [key, []])]);
+    }
+    storeSeen = true;
+    try {
+      const parsed = validateWalletSnapshot(JSON.parse(raw));
+      return {
+        ...Object.fromEntries(mapFields.map(key => [key, ownRecords(parsed[key])])),
+        ...Object.fromEntries(listFields.map(key => [key, parsed[key] || []])),
+      };
+    } catch { throw storeUnavailable(); }
   }
 
   function saveStore(store) {
-    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-    const tmp = `${walletsFile}.${randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-    fs.renameSync(tmp, walletsFile);
-    persister?.sync('wallets.json', store);
+    if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
+    const tmp = walletsFile + '.' + randomBytes(8).toString('hex') + '.tmp';
+    let walletVersion;
+    try {
+      walletVersion = persister?.beginWalletWrite?.();
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx', flush: true });
+      for (let attempt = 0; ; attempt++) {
+        try { fs.renameSync(tmp, walletsFile); break; }
+        catch (error) {
+          if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt === 3) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+        }
+      }
+      storeSeen = true;
+    } catch { throw storeUnavailable(); }
+    finally { try { fs.rmSync(tmp, { force: true }); } catch {} }
+    persister?.sync('wallets.json', store, walletVersion);
   }
 
   function sanitizeWalletId(raw) {
@@ -213,7 +243,7 @@ export function createBillingManager(dataDir, persister = null) {
 
   function restoreWallet(code) {
     const parsed = verifyRecoveryCode(code);
-    const store = loadStore();
+    const store = loadStore({ allowLocalRestore: true });
     if (isNonceBurned(store, parsed.walletId, parsed.nonce)) {
       throw new Error('This recovery code has already been used and can no longer be replayed. Use the latest recovery code for this wallet.');
     }
