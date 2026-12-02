@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import { resolveExportProfile, defaultExportProfile } from '../server/export-profiles.js';
 
-const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('VOD export payload sends an explicit HD quality', () => {
   // IMP-3: the caption editor's Export quality selector stores the choice

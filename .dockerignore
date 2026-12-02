@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+node_modules
+scratch
+data
+caption-samples
+downloads
+public/downloads
+public/exports
+public/uploads
+public/assets/gameplay.mp4
+**/__pycache__
+**/*.log

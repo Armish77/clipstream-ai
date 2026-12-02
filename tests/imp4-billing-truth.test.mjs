@@ -239,7 +239,7 @@ describe('HTTP: wallet truth, config gating, recovery reveal (gateway unconfigur
 describe('HTTP: configured gateway still delivers checkout config', () => {
   let child, req; const cookies = {};
   before(async () => {
-    ({ child, req } = await bootServer({ RAZORPAY_KEY_ID: 'rzp_test_imp4_only', RAZORPAY_KEY_SECRET: '<redacted>' }));
+    ({ child, req } = await bootServer({ AUTH_SECRET: randomBytes(32).toString('hex'), RAZORPAY_KEY_ID: 'rzp_test_imp4_only', RAZORPAY_KEY_SECRET: '<redacted>' }));
     cookies.founder = (await login(req, FOUNDER)).cookie;
   });
   after(() => { child?.kill('SIGKILL'); });

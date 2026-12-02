@@ -1045,3 +1045,100 @@ production patch. Exact-tree inspection found that V2 omits the current
 production Dockerfile, Render manifest and workflows. An integration object
 is a reproducible review artifact only. Resolve the deployment manifest,
 test failures and database risks before approval to release.
+
+## Release-blocker resolution after c053adc
+
+Release verdict: NO-GO. The restored Render manifest sets
+CLIPVORO_WALLET_READ_ONLY=1 and VIRACUT_LIVE_MODE=off. This is containment,
+not durable PostgreSQL wallet settlement. Existing wallet reads work when
+the store is available. New wallets, reserve-and-spend, grants, purchases,
+and webhook settlement fail closed in read-only mode. No production change.
+
+Durability gap: synchronous billing call sites still mutate the local store
+with an asynchronous mirror when read-only mode is off. Configure a
+database-authoritative transaction with an atomic ledger/balance update and
+a unique operation key before allowing writes on ephemeral hosting. Verify
+death before commit, death after commit before response, an empty-disk
+restart, retries, network loss and concurrent mutations against an
+isolated real database. Those tests were not claimed here. Local tests
+proved malformed/stale stores are blocked, existing balances remain
+readable in containment mode and local concurrent requests stay bounded.
+
+Auth signing rejects empty, short, known public-default or otherwise
+invalid key material. Existing valid configured and stored keys remain
+compatible. Fresh local/no-database setups write a random restricted key
+atomically. Configured database mode requires valid existing signing
+material. A baseline reproduction of the new empty-key assertion failed
+with "Missing expected exception"; the corrected tests passed.
+
+Ad credits now return 503 until server-side playback attestation exists.
+Timer-only tokens are still single-use and scoped to watermark removal,
+with no wallet issuance through the ad-credit endpoint. No ad traffic was
+generated. SSRF remains an open gate: prevalidation sanitizes entry URLs,
+but downstream yt-dlp redirects and DNS/egress enforcement have not been
+verified end-to-end. PostgreSQL TLS verification was retained. No authorized
+isolated Neon URL was available. Validate with a separate test database and
+no production credentials.
+
+Deployment parity against 334171b:
+- Dockerfile restored the Node 22 Debian runtime, Python, FFmpeg, fonts,
+  yt-dlp, port 7860 and Node entrypoint. Lockfile install is strict and the
+  V2 source build validator runs before image startup. Docker is unavailable
+  here, so a real image build remains pending.
+- .dockerignore excludes local secrets and mutable media/state, preserves
+  the tracked demo media required by V2. .env.example has empty secrets
+  and documents runtime/worker contracts.
+- render.yaml keeps the existing service name/runtime/plan, port, health
+  route, low-memory and Drive callback and adds live-off and wallet-read-only.
+- scripts/build-web.mjs restored validation, treats JSON-LD as data. Node
+  serves the canonical public directory, not the dist HTML-only artifact.
+  npm run build and package/lockfile consistency passed.
+- V2 acquisition and render workers, PostgreSQL persistence, V2 assets and
+  runtime deps were retained. The old VM provisioning scripts, sync tools
+  and GitHub workflows were not blindly restored. Reconcile their runtime
+  contracts and reintroduce approved CI before a hosted rollout.
+- Isolated startup using the manifest flags passed /healthz, live off,
+  a read-only wallet read, disabled ad credits and demo video byte ranges.
+
+Original ten regression failures, one line per case:
+1. "healthz exposes the ledger; a delivered job settles at 2x the file size":
+   502 != 200. Windows could not execute the fixture's POSIX shebang.
+   Test-only native Node dispatch preserved the actual acquisition and
+   transfer accounting path. Passed 4/4 worker tests.
+2. "(a) fallback ON then OFF": spawn stub-python ENOENT. Windows fixture
+   interpreter issue. Real Python now executes a stub worker inside the
+   isolated server copy. Passed.
+3. "(a-reverse) fallback OFF then ON": same ENOENT and same fix. Passed.
+4. "(b) backend switch": same ENOENT and same fix. Passed.
+5. "(c) pre-fix caption-v3 sidecar is never served": same ENOENT and fix. Passed.
+6. "(d) cache still works": same ENOENT and fix. Passed. These six ASR
+   identity cases, including the pre-existing resolver matrix, passed.
+7. "auto: landscape two-subject footage engages the Camera Director":
+   expected director mode, got center fallback. Out-of-tree genuine ISS
+   video fixture is missing. Assertion retained and test still fails.
+8. "default (no style argument) is auto: landscape multi engages the
+   Director": same fallback and missing fixture. Assertion retained.
+9. "explicit choices are untouched by the gate": explicit director must
+   engage, got center fallback. Same missing fixture. Assertion retained.
+   Obtain the original authorized fixtures and supported OpenCV runtime.
+10. "VOD export payload sends an explicit HD quality": substring assertion
+    failed on CRLF despite the correct fields. Normalize line endings in
+    the test before its existing assertions. Passed.
+
+Muse reported 499 total, 497 pass and 2 skip. That result has not been
+reproduced on this checkout. The previous Codex 509-count run included
+added security checks, Windows portability failures, missing out-of-tree
+fixtures and additional environment-dependent skips. Two external YouTube
+downloads remain excluded for lack of explicit authorization. No failing
+Camera Director test was skipped or weakened.
+
+NASA loopback verification used reference cues and the approved fixture.
+Download/FFmpeg full decode passed at 360x640 preview and 1080x1920 HD.
+Exactly one local fixture credit was spent across both requests. This
+does not establish PostgreSQL durability or remote worker delivery.
+
+Final blocker suite: 495 passed, 3 failed, 13 skipped and 0 cancelled
+(511 total). Only the three missing Camera Director fixture cases failed.
+The suite passed owner-gated media and wallet routes, podcast stack
+rendering, live render length/audio, slot contention, ad-credit denial,
+auth signing tests, billing containment, and accessibility validations.

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createAdRewards } from '../server/ad-rewards.js';
+import { createAuthManager } from '../server/auth.js';
 import { createBillingManager } from '../server/billing.js';
 import { createPersister, postgresOptions } from '../server/persist.js';
 import pg from 'pg';
@@ -13,6 +14,43 @@ function temp(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('empty or public-default auth keys cannot issue or verify media grants', t => {
+  const dir = temp(t);
+  const file = path.join(dir, 'auth-secret.key');
+  for (const value of ['', 'viracut-auth-secret']) {
+    fs.writeFileSync(file, value);
+    const auth = createAuthManager(dir);
+    assert.throws(() => auth.signMediaAccess('/exports/sample.mp4'), /signing is temporarily unavailable/);
+    assert.equal(auth.verifyMediaAccess('/exports/sample.mp4', Date.now() + 1000, 'invalid'), false);
+    assert.equal(fs.readFileSync(file, 'utf8'), value);
+  }
+});
+
+test('valid persisted auth keys keep signed media grants working across instances', t => {
+  const dir = temp(t);
+  fs.writeFileSync(path.join(dir, 'auth-secret.key'), 'fixture-key-existing-stable');
+  const grant = createAuthManager(dir).signMediaAccess('/exports/sample.mp4');
+  assert.equal(createAuthManager(dir).verifyMediaAccess('/exports/sample.mp4', grant.exp, grant.sig), true);
+});
+
+test('read-only release containment preserves existing balances and refuses mutations', async t => {
+  const dir = temp(t);
+  const b = createBillingManager(dir);
+  const wallet = b.getOrCreateWallet('guest-test');
+  const before = fs.readFileSync(path.join(dir, 'wallets.json'), 'utf8');
+  const saved = process.env.CLIPVORO_WALLET_READ_ONLY;
+  process.env.CLIPVORO_WALLET_READ_ONLY = '1';
+  t.after(() => {
+    if (saved === undefined) delete process.env.CLIPVORO_WALLET_READ_ONLY;
+    else process.env.CLIPVORO_WALLET_READ_ONLY = saved;
+  });
+  assert.equal(b.getOrCreateWallet('guest-test').credits, wallet.credits);
+  assert.throws(() => b.grantCredits('guest-test', 1), { code: 'BILLING_STORE_UNAVAILABLE' });
+  assert.throws(() => b.getOrCreateWallet('new-guest'), { code: 'BILLING_STORE_UNAVAILABLE' });
+  await assert.rejects(b.createOrder('starter', 'guest-test'), { code: 'BILLING_STORE_UNAVAILABLE' });
+  assert.equal(fs.readFileSync(path.join(dir, 'wallets.json'), 'utf8'), before);
+});
 
 test('ad capabilities must be issued, mature, and consumed once', () => {
   let now = 0;

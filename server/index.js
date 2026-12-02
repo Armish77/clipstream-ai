@@ -3681,6 +3681,9 @@ function appendWatermarkToAss(assText, durationSec) {
 }
 
   // ── Rewarded Ad Unlock (Watermark Removal) ────────────────────────────────
+  if (url.pathname === '/api/ad-reward-credit' && req.method === 'POST') {
+    return sendJson(res, 503, { error: 'Ad credits are unavailable until ad completion can be verified.' });
+  }
   if (url.pathname === '/api/ad-start' && req.method === 'POST') {
     try {
       sendJson(res, 200, { challengeId: adRewards.start(), waitMs: 15000 });
@@ -3694,23 +3697,6 @@ function appendWatermarkToAss(assText, durationSec) {
       const id = String(payload?.challengeId || '');
       const adToken = adRewards.unlock(id);
       sendJson(res, 200, { ok: true, adToken, expiresInSec: 1800 });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
-    return;
-  }
-  if (url.pathname === '/api/ad-reward-credit' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
-      const adToken = String(payload?.adToken || '').trim();
-      if (!adRewards.valid(adToken)) {
-        throw new Error('Invalid or expired ad token. Please watch the 15s ad again.');
-      }
-      const sessUser = auth.getSessionUser(req);
-      const effectiveWalletId = sessUser?.walletId || payload?.walletId;
-      if (!sessUser && billing.isAccountWalletId(effectiveWalletId)) {
-        throw new Error('Sign in to claim ad credits on an account wallet.');
-      }
-      const updated = billing.grantAdCredit(effectiveWalletId);
-      adRewards.consume(adToken);
-      sendJson(res, 200, { ok: true, ...withoutRecoveryCode(updated) });
     }).catch(err => sendJson(res, 400, { error: err.message }));
     return;
   }

@@ -10,34 +10,41 @@ export function createAuthManager(dataDir, persister = null) {
   const secretFile = path.join(dataDir, 'auth-secret.key');
 
   let cachedSecret = null;
+  const usableKey = value => typeof value === 'string' && value.trim() === value &&
+    Buffer.byteLength(value) >= 16 && new Set(value).size > 1 &&
+    !/^(?:viracut(?:-[a-z]+)*-secret|change[-_ ]?me|default[-_ ]?secret)$/i.test(value);
   function getSecret() {
+    const configured = process.env.AUTH_SECRET || process.env.BILLING_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    if (configured) return usableKey(configured) ? configured : null;
     if (cachedSecret) return cachedSecret;
-    if (process.env.AUTH_SECRET) return (cachedSecret = process.env.AUTH_SECRET);
-    if (process.env.BILLING_SECRET) return (cachedSecret = process.env.BILLING_SECRET);
-    if (process.env.RAZORPAY_KEY_SECRET) return (cachedSecret = process.env.RAZORPAY_KEY_SECRET);
     try {
-      if (fs.existsSync(secretFile)) return (cachedSecret = fs.readFileSync(secretFile, 'utf8').trim());
-      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
-      const gen = envSeed
-        ? createHash('sha256').update(`viracut-auth:${envSeed}`).digest('hex')
-        : randomBytes(32).toString('hex');
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(secretFile, gen, 'utf8');
-      persister?.sync('auth-secret.key', gen);
-      return (cachedSecret = gen);
-    } catch {
-      // Degraded mode (no env secret, data dir unusable): NEVER fall back
-      // to a constant string — anyone who has read the source could forge
-      // a session for any account, including the owner. Derive from an
-      // env secret when one exists; otherwise use a per-process random
-      // secret: logins then last only until the next restart, but they
-      // cannot be forged.
-      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
-      cachedSecret = envSeed
-        ? createHash('sha256').update(`viracut-auth:${envSeed}`).digest('hex')
-        : randomBytes(32).toString('hex');
-      return cachedSecret;
+      const stored = fs.readFileSync(secretFile, 'utf8').trim();
+      return usableKey(stored) ? (cachedSecret = stored) : null;
+    } catch (error) {
+      if (error.code !== 'ENOENT' || process.env.DATABASE_URL) return null;
     }
+    const temporary = secretFile + '.' + randomBytes(8).toString('hex') + '.tmp';
+    try {
+      const generated = randomBytes(32).toString('hex');
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(temporary, generated, { mode: 0o600, flag: 'wx', flush: true });
+      fs.linkSync(temporary, secretFile);
+      return (cachedSecret = generated);
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        try {
+          const stored = fs.readFileSync(secretFile, 'utf8').trim();
+          return usableKey(stored) ? (cachedSecret = stored) : null;
+        } catch {}
+      }
+      return null;
+    } finally { try { fs.rmSync(temporary, { force: true }); } catch {} }
+  }
+
+  function signingSecret() {
+    const key = getSecret();
+    if (!key) throw new Error('Authentication signing is temporarily unavailable.');
+    return key;
   }
 
   function loadUsers() {
@@ -51,6 +58,7 @@ export function createAuthManager(dataDir, persister = null) {
   }
 
   function saveUsers(users) {
+    if (!fs.existsSync(usersFile)) getSecret();
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
     const tmp = `${usersFile}.${randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(users, null, 2), 'utf8');
@@ -168,7 +176,7 @@ export function createAuthManager(dataDir, persister = null) {
       iat: Date.now(),
       exp: Date.now() + 30 * 24 * 3600 * 1000,
     })).toString('base64url');
-    const sig = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const sig = createHmac('sha256', signingSecret()).update(payload).digest('base64url').slice(0, 32);
     return `${payload}.${sig}`;
   }
 
@@ -183,7 +191,7 @@ export function createAuthManager(dataDir, persister = null) {
   function signMediaAccess(pathname, ttlMs = 60 * 60 * 1000, bind = null) {
     const exp = Date.now() + ttlMs;
     const payload = bind == null ? `media:${pathname}:${exp}` : `media:${pathname}:${bind}:${exp}`;
-    const sig = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const sig = createHmac('sha256', signingSecret()).update(payload).digest('base64url').slice(0, 32);
     return { exp, sig };
   }
 
@@ -191,7 +199,9 @@ export function createAuthManager(dataDir, persister = null) {
     const e = Number(exp || 0);
     if (!e || Date.now() > e || !sig) return false;
     const payload = bind == null ? `media:${pathname}:${e}` : `media:${pathname}:${bind}:${e}`;
-    const expected = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const key = getSecret();
+    if (!key) return false;
+    const expected = createHmac('sha256', key).update(payload).digest('base64url').slice(0, 32);
     const a = Buffer.from(String(sig));
     const b = Buffer.from(expected);
     return a.length === b.length && timingSafeEqual(a, b);
@@ -215,7 +225,9 @@ export function createAuthManager(dataDir, persister = null) {
     if (!token || !token.includes('.')) return null;
     const [payload, sig] = token.split('.');
     if (!payload || !sig) return null;
-    const expected = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const key = getSecret();
+    if (!key) return null;
+    const expected = createHmac('sha256', key).update(payload).digest('base64url').slice(0, 32);
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null;

@@ -61,6 +61,9 @@ export function createBillingManager(dataDir, persister = null) {
 
   let storeSeen = false;
   const storeUnavailable = () => Object.assign(new Error('Wallet storage is temporarily unavailable.'), { code: 'BILLING_STORE_UNAVAILABLE', status: 503 });
+  function requireWalletWrites() {
+    if (process.env.CLIPVORO_WALLET_READ_ONLY === '1') throw storeUnavailable();
+  }
 
 
   function loadStore({ allowLocalRestore = false } = {}) {
@@ -84,6 +87,7 @@ export function createBillingManager(dataDir, persister = null) {
   }
 
   function saveStore(store) {
+    requireWalletWrites();
     if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
     const tmp = walletsFile + '.' + randomBytes(8).toString('hex') + '.tmp';
     let walletVersion;
@@ -319,6 +323,7 @@ export function createBillingManager(dataDir, persister = null) {
   }
 
   async function createOrder(packId, rawWalletId) {
+    requireWalletWrites();
     if (!isGatewayConfigured()) {
       // Generic buyer-facing copy ONLY (Defect 13): env-var names and
       // hosting setup detail belong in the founder-gated config channel,
@@ -433,6 +438,7 @@ export function createBillingManager(dataDir, persister = null) {
   }
 
   async function handleWebhook({ rawBody, signature, eventId = null }) {
+    requireWalletWrites();
     if (!verifyWebhookSignature(rawBody, signature)) {
       throw new Error('Webhook signature verification failed.');
     }
@@ -546,6 +552,7 @@ export function createBillingManager(dataDir, persister = null) {
   }
 
   async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
+    requireWalletWrites();
     if (!isGatewayConfigured()) throw new Error('Payments are not available right now — please check back soon.');
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       throw new Error('Missing Razorpay payment confirmation fields.');
@@ -578,6 +585,7 @@ export function createBillingManager(dataDir, persister = null) {
   const holds = new Map();
   function reserveExport(rawId, reason) {
     if (!isEnforced()) return { release() {}, commit: () => ({ credits: null }) };
+    requireWalletWrites();
     const { walletId, credits } = getOrCreateWallet(rawId);
     const count = holds.get(walletId) || 0;
     if (credits <= count) return null;
