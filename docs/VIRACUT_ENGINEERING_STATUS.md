@@ -903,3 +903,61 @@ any repeat URL failed. Fix: both variables are declared at function
 scope, and the cache-hit path now probes the cached file so the
 result still reports its real height and size. Included in the FM5
 batch.
+
+## Corrected Clipvoro V2 independent audit
+
+Imported the complete corrected December 2 bundle into an isolated local
+clone. The named head is 1b2698af44ebf063a61af24c3704ce5912b301f2.
+`git bundle verify` and `git fsck --strict --no-reflogs` passed. SHA-256
+computed locally was
+`7f80e39d9ad41581a8058f469c3260c37e86d099e7cac10d5fdb15e7a5c9fc54`.
+No independently published checksum was found. GitHub V2 was 4e4b026
+and the separate Editor Studio bundle declared 4b5da9e. Editor Studio was
+inspected as metadata only. GitHub production/main was 334171b when fetched.
+The imported V2 and exact production main have different root commits
+and git merge-base found no common ancestor.
+
+Billing recovery used a public constant when storage access failed.
+The patch disables signing, reveal and restore when a valid key is
+unavailable. Wallet balances, summaries and credit spending remain
+available. Valid existing keys and VC1 signatures remain compatible.
+Fresh local installs create a restricted, randomly generated key
+atomically. Hosted installs require an existing hydrated or configured
+key. Codes signed with the predictable key cannot be trusted or migrated
+as ownership proof. No production credentials or wallet state were used.
+
+Separate risks for follow-up are the ad token's predictable fallback
+(server/index.js), the billing store treating read and parse errors as
+empty state (server/billing.js), and unauthenticated database TLS when
+rejectUnauthorized is false (server/persist.js). These paths were reviewed
+statically. No exploit or production probe was run.
+
+Preview plan: run the approved code from this isolated clone on a local
+loopback preview or a separately approved free service with test-only
+storage. Never copy production environment variables, databases or
+worker credentials. Keep billing, scheduler, live and external worker
+features off unless intentionally testing them. Render PR previews copy
+base service settings, and full preview environments require Pro, so
+do not use production as the preview template. If execution approval is
+blocked, stop and request the supported approval instead of changing
+the execution route. No preview was deployed.
+
+Integration plan: keep both source histories untouched. After approval,
+start a dedicated integration branch from exact production main and
+reapply reviewed V2 changes with provenance (`git cherry-pick -x` where
+clean, explicit reviewed ports elsewhere). Keep the imported V2 and
+security refs available. Verify production owner gates, recovery with
+the existing key, billing, acquisition, and the four V2 fixes in isolated
+staging. Use a reviewed merge commit to integrate the resulting branch.
+Never force-push, replace production history, or include Editor Studio
+or V3. Rollback is a reviewed revert of that integration merge.
+
+Verification: 42 distinct checks passed across billing and nonce recovery,
+guest capabilities and owner-gated HTTP routes, quota accounting, podcast
+filler rendering, live duration and loudness, automatic render-slot waiting,
+accessibility labels/touch targets and contrast. The initial sandbox run could
+not ingest the loopback fixture and could not set up the temp dependency
+junction. The affected checks passed under normal approved localhost execution
+with workspace dependencies. Accessibility checks were static. CodeRabbit CLI
+was unavailable and its installer endpoint could not resolve in the shell.
+No cloud preview, production deploy, or GitHub mutation was performed.

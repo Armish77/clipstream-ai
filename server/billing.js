@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
 export const CREDIT_PACKS = [
   { id: 'starter', name: 'Starter Pack', credits: 25, amountPaise: 9900, priceInr: 99, badge: null, desc: '25 HD vertical clip exports · Live Studio 30 min/mo' },
@@ -13,22 +13,35 @@ const FREE_STARTER_CREDITS = Math.max(1, Number(process.env.FREE_STARTER_CREDITS
 export function createBillingManager(dataDir, persister = null) {
   const walletsFile = path.join(dataDir, 'wallets.json');
   const secretSeedFile = path.join(dataDir, 'billing-secret.key');
+  const usableSigningSecret = value => typeof value === 'string' &&
+    Buffer.byteLength(value) >= 16 && value.trim().length > 0 && value.trim() !== 'viracut-ephemeral-secret';
 
   function getSigningSecret() {
-    if (process.env.BILLING_SECRET) return process.env.BILLING_SECRET;
-    if (process.env.RAZORPAY_KEY_SECRET) return process.env.RAZORPAY_KEY_SECRET;
+    const configured = process.env.BILLING_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    if (configured) return usableSigningSecret(configured) ? configured : null;
     try {
-      if (fs.existsSync(secretSeedFile)) return fs.readFileSync(secretSeedFile, 'utf8').trim();
-      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
-      const generated = envSeed
-        ? createHash('sha256').update(`viracut-billing:${envSeed}`).digest('hex')
-        : randomBytes(32).toString('hex');
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(secretSeedFile, generated, 'utf8');
-      persister?.sync('billing-secret.key', generated);
+      const stored = fs.readFileSync(secretSeedFile, 'utf8').trim();
+      return usableSigningSecret(stored) ? stored : null;
+    } catch (error) {
+      if (error.code !== 'ENOENT' || process.env.RENDER || process.env.DATABASE_URL || fs.existsSync(walletsFile)) return null;
+    }
+    const generated = randomBytes(32).toString('hex');
+    const temporary = `${secretSeedFile}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(temporary, generated, { mode: 0o600, flag: 'wx' });
+      fs.linkSync(temporary, secretSeedFile);
       return generated;
-    } catch {
-      return 'viracut-ephemeral-secret';
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        try {
+          const stored = fs.readFileSync(secretSeedFile, 'utf8').trim();
+          return usableSigningSecret(stored) ? stored : null;
+        } catch {}
+      }
+      return null;
+    } finally {
+      try { fs.rmSync(temporary, { force: true }); } catch {}
     }
   }
 
@@ -67,8 +80,10 @@ export function createBillingManager(dataDir, persister = null) {
   }
 
   function signRecoveryCode(walletId, credits, nonce) {
+    const secret = getSigningSecret();
+    if (!secret) return null;
     const payload = Buffer.from(JSON.stringify({ w: walletId, c: credits, n: nonce })).toString('base64url');
-    const sig = createHmac('sha256', getSigningSecret()).update(payload).digest('base64url').slice(0, 24);
+    const sig = createHmac('sha256', secret).update(payload).digest('base64url').slice(0, 24);
     return `VC1.${payload}.${sig}`;
   }
 
@@ -76,7 +91,9 @@ export function createBillingManager(dataDir, persister = null) {
     const parts = String(code || '').trim().split('.');
     if (parts.length !== 3 || parts[0] !== 'VC1') throw new Error('Invalid recovery code format.');
     const [, payload, sig] = parts;
-    const expected = createHmac('sha256', getSigningSecret()).update(payload).digest('base64url').slice(0, 24);
+    const secret = getSigningSecret();
+    if (!secret) throw new Error('Wallet recovery is temporarily unavailable.');
+    const expected = createHmac('sha256', secret).update(payload).digest('base64url').slice(0, 24);
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error('Recovery code signature is invalid.');
@@ -111,6 +128,7 @@ export function createBillingManager(dataDir, persister = null) {
   // wallet. Callers (HTTP layer) must apply the wallet-access guard first.
   function revealRecoveryCode(rawId) {
     const w = getOrCreateWallet(rawId);
+    if (!w.recoveryCode) throw new Error('Wallet recovery is temporarily unavailable.');
     return { walletId: w.walletId, recoveryCode: w.recoveryCode };
   }
 
@@ -132,6 +150,7 @@ export function createBillingManager(dataDir, persister = null) {
     const walletId = sanitizeWalletId(rawId);
     const store = loadStore();
     if (!store.wallets[walletId]) {
+      if (!fs.existsSync(walletsFile)) getSigningSecret();
       store.wallets[walletId] = {
         credits: FREE_STARTER_CREDITS,
         nonce: randomBytes(4).toString('hex'),
