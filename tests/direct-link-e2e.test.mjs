@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -63,6 +64,7 @@ test('E2E co-located URL-to-direct-export: audio-first -> section mediaRef -> 0-
       ACQUISITION_LEDGER_PATH: path.join(dir, 'acq-ledger.json'),
       WORKER_SHARED_DIR: sharedDir,
       WORKER_MEDIA_REF_SECRET: secret,
+      WORKER_MEDIA_REFS_ENABLED: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -71,10 +73,13 @@ test('E2E co-located URL-to-direct-export: audio-first -> section mediaRef -> 0-
       ...process.env,
       PORT: String(rndPort),
       RENDER_SERVICE_TOKEN: token,
+      RENDER_DIRECT_DL_ENABLED: '1',
+      RENDER_DIRECT_DL_SECRET: token,
       RENDER_TMP_DIR: path.join(dir, 'rnd-tmp'),
       RENDER_LEDGER_PATH: path.join(dir, 'rnd-ledger.json'),
       WORKER_SHARED_DIR: sharedDir,
       WORKER_MEDIA_REF_SECRET: secret,
+      WORKER_MEDIA_REFS_ENABLED: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -162,4 +167,63 @@ test('E2E co-located URL-to-direct-export: audio-first -> section mediaRef -> 0-
     rndProc.kill('SIGKILL');
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+test('isolated worker enforces media owner, one pending job, replay, and download authorization', { timeout: 30_000 }, async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipvoro-worker-security-'));
+  const asset = await fs.readFile(new URL('./fixtures/director/single.mp4', import.meta.url));
+  await fs.writeFile(path.join(dir, 'fixture.mp4'), asset);
+  const hash = createHash('sha256').update(asset).digest('hex');
+  const port = 23000 + Math.floor(Math.random() * 1000);
+  const token = 'test-only-worker-access-0123456789abcdef';
+  const secret = 'test-only-ref-signature-0123456789abcdef';
+  const child = spawn(process.execPath, ['scripts/render-service.mjs'], {
+    env: {
+      ...process.env, PORT: String(port), RENDER_SERVICE_TOKEN: token,
+      RENDER_TMP_DIR: path.join(dir, 'render'), RENDER_LEDGER_PATH: path.join(dir, 'ledger.json'),
+      WORKER_SHARED_DIR: dir, WORKER_MEDIA_REF_SECRET: secret, WORKER_MEDIA_REFS_ENABLED: '1',
+      RENDER_DIRECT_DL_SECRET: token, RENDER_DIRECT_DL_ENABLED: '1',
+    }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(async () => {
+    const stopped = child.exitCode !== null || child.signalCode !== null ? null : new Promise(resolve => child.once('exit', resolve));
+    if (stopped) { child.kill(); await stopped; }
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await waitForPort(child, /listening on/);
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const request = (route, body) => fetch(base + route, { method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const mediaRef = signWorkerMediaRef({ secret, ownerId: 'owner', jobId: 'source', filePath: 'fixture.mp4', sha256: hash });
+  const body = {
+    ownerId: 'owner',
+    files: [{ name: 'in0.mp4', size: asset.length, hash, mediaRef, refJobId: 'source' }],
+    args: ['-y', '-i', 'in0.mp4', '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast', 'out.mp4'],
+  };
+  assert.equal((await request('/jobs', { ...body, ownerId: 'other' })).status, 400);
+  assert.equal((await request('/jobs', { ...body, files: [{ ...body.files[0], refJobId: 'other' }] })).status, 400);
+  const accepted = await request('/jobs', body);
+  assert.equal(accepted.status, 201);
+  const job = await accepted.json();
+  assert.deepEqual(job.needUpload, []);
+  assert.equal((await request('/jobs', body)).status, 429);
+  assert.equal((await request(`/jobs/${job.id}/run`, {})).status, 202);
+  let state;
+  for (let i = 0; i < 40; i++) {
+    state = await (await request(`/jobs/${job.id}`)).json();
+    if (state.status === 'done' || state.status === 'error') break;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  assert.equal(state.status, 'done');
+  assert.equal((await request('/jobs', body)).status, 400);
+  const mint = `/jobs/${job.id}/sign-download`;
+  assert.equal((await request(mint, { ownerId: 'other' })).status, 403);
+  const signed = await request(mint, { ownerId: 'owner' });
+  assert.equal(signed.status, 200);
+  const { path: download } = await signed.json();
+  assert.equal((await fetch(base + download + 'a')).status, 403);
+  const file = await fetch(base + download, { headers: { Range: 'bytes=0-31' } });
+  assert.equal(file.status, 206);
+  assert.equal(file.headers.get('cache-control'), 'private, no-store');
+  assert.equal((await file.arrayBuffer()).byteLength, 32);
 });

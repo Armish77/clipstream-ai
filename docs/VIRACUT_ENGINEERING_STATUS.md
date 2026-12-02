@@ -1142,3 +1142,70 @@ Final blocker suite: 495 passed, 3 failed, 13 skipped and 0 cancelled
 The suite passed owner-gated media and wallet routes, podcast stack
 rendering, live render length/audio, slot contention, ad-credit denial,
 auth signing tests, billing containment, and accessibility validations.
+
+## Consolidated V2 and direct-link checkpoint
+
+- Verified every listed handoff SHA-256. Both bundles passed Git bundle verification.
+  Freebuff f6c40ae descends from the prior Codex audit f8d3d88. Infrastructure
+  26bd4c2 directly descends from Freebuff. The consolidated branch builds on both.
+- New URL audio/segment endpoints require explicit opt-in and a session.
+  New worker media references and direct downloads require separate opt-ins.
+  References require the authenticated service plus explicit owner, job, digest
+  and live replay checks. Invalid references never fall through to cached media.
+  Direct links require an independent signing key, exact owner and completed
+  job. One pending or running job is allowed. Unstarted jobs expire. The
+  acquisition subprocess receives the egress guard proxy and environment.
+  Payment verification requires a wallet ID in the gateway's order notes.
+- Full local Node run (585): 565 passed, 1 failed, 4 cancelled, 15 skipped.
+  The bandwidth suite hook failed because the clean checkout did not yet have
+  media directories. Its four checks were cancelled. The fix creates both
+  directories before seeding. Targeted rerun: 18 passed, 0 failed/cancelled/skipped
+  across bandwidth and wallet suites. No second complete run was made.
+- The 15 skips were two Windows-incompatible POSIX shims and 13 real PostgreSQL
+  tests without REAL_PG_DATABASE_URL. The three live-media downloads were
+  excluded by test-name filters because those sources were outside the
+  authorized media scope. Inherited Freebuff logs record 564 passing
+  regressions, 13 real PostgreSQL tests and nine egress checks on its candidate.
+  Local consolidated real OpenCV Director and isolated render-worker tests
+  passed. A source download was not involved in the isolated worker test.
+
+### Direct-link capacity
+
+Use the user's last verified 25 GB Freestyle allowance as the conservative
+planning baseline until the account dashboard verifies any higher value.
+750 exports implies 4 MB of combined render transfer per clip under the 3 GB
+render envelope, or 3.4 MB at its 85% admission threshold. A 30-second output
+averaging 8–12 Mbps would be 30–45 MB, allowing approximately 56–85 deliveries
+at 85% even before upload or repeated download bytes. At a 3.5 MB Render
+estimate, 750 exports would account for 2.625 GB of Render outbound, excluding
+ordinary app traffic. Neither estimate is a measured forecast for the workload.
+
+Single-token Range/download retries, failed transfers and discarded clips,
+audio-first requests without exports, fragmented and sequential upstream
+reads, ASR billed seconds and retries, database egress, cache/disk, VM idle time,
+and shared quota lag must all be measured. The free-access status route does
+not persist or reserve per-user entitlements. The control plane does not yet
+use co-located worker references or direct downloads for normal exports.
+Replay consumption is process-local. Rendering accounts for an output once,
+not every direct delivery. Do not advertise six exports or enable this path.
+
+### Release checklist
+
+1. Obtain owner approval for the isolated review PR and check GitHub rulesets
+   for main and V3 and WarpFix bypass rights in the authenticated settings.
+   Keep automatic repair disabled.
+2. Build the Docker image on an approved Linux runner. Re-run full regressions
+   including the corrected bandwidth setup and real PostgreSQL tests using a
+   disposable TLS database only. Check capture confirmation on the browser
+   payment path and rehearsal of wallet snapshot reconciliation and rollback.
+3. Use an approved isolated preview with live off. Verify worker firewall
+   egress, permitted paste-only acquisition, provider meter deltas, direct
+   delivery credit settlement and actual-range accounting, concurrency,
+   restart/replay behavior and hosted browser playback before enabling flags.
+4. Recheck production head before use. The prepared integration uses the
+   recorded production head as first parent and the reviewed V2 head as second
+   parent. Verify exact tree equality. The prepared rollback is a child of
+   integration and restores the production tree. Only use that fast-forward
+   rollback while integration is still the head. If a later commit landed,
+   review a revert of the integration merge with mainline parent 1. Preserve
+   current database state throughout and never restore a stale wallet snapshot.

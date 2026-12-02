@@ -90,7 +90,9 @@ const CACHE_DIR = process.env.RENDER_CACHE_DIR || path.join(TMP_DIR, 'cache');
 const CACHE_MAX_BYTES = Number(process.env.RENDER_CACHE_MAX_BYTES || 2_000_000_000);
 const SHARED_DIR = process.env.WORKER_SHARED_DIR || '';
 const MEDIA_REF_SECRET = process.env.WORKER_MEDIA_REF_SECRET || '';
-const DIRECT_DL_SECRET = process.env.RENDER_DIRECT_DL_SECRET || MEDIA_REF_SECRET || TOKEN;
+const DIRECT_DL_SECRET = process.env.RENDER_DIRECT_DL_SECRET || '';
+const DIRECT_DL_ENABLED = process.env.RENDER_DIRECT_DL_ENABLED === '1' && DIRECT_DL_SECRET.length >= 32;
+const MEDIA_REFS_ENABLED = process.env.WORKER_MEDIA_REFS_ENABLED === '1' && MEDIA_REF_SECRET.length >= 32;
 const refReplayGuard = createReplayGuard();
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 const cacheIndexPath = path.join(CACHE_DIR, 'index.json');
@@ -369,7 +371,7 @@ function runJob(job) {
 setInterval(() => {
   const now = Date.now();
   for (const [id, job] of jobs) {
-    if (job.finishedAt && now - job.finishedAt > JOB_TTL_MS) {
+    if ((job.finishedAt && now - job.finishedAt > JOB_TTL_MS) || (job.status === 'created' && now - job.createdAt > JOB_TTL_MS)) {
       fs.rmSync(job.dir, { recursive: true, force: true });
       jobs.delete(id);
     }
@@ -395,11 +397,12 @@ const server = http.createServer(async (req, res) => {
     }
     const dlMatch = /^\/dl\/([A-Za-z0-9_.-]+)$/.exec(url.pathname);
     if (dlMatch && req.method === 'GET') {
+      if (!DIRECT_DL_ENABLED) return json(res, 404, { error: 'Direct download is unavailable.' });
       const claims = verifyDirectDownload(dlMatch[1], { secret: DIRECT_DL_SECRET });
       if (!claims) return json(res, 403, { error: 'Download link expired or invalid.' });
       const job = jobs.get(claims.jobId);
       if (!job || job.status !== 'done') return json(res, 404, { error: 'Export not found or not ready.' });
-      if (job.ownerId && claims.ownerId !== job.ownerId) return json(res, 403, { error: 'Forbidden.' });
+      if (!job.ownerId || claims.ownerId !== job.ownerId) return json(res, 403, { error: 'Forbidden.' });
       const target = path.join(job.dir, 'out.mp4');
       if (!fs.existsSync(target)) return json(res, 404, { error: 'Export file missing.' });
       const stat = fs.statSync(target);
@@ -419,6 +422,8 @@ const server = http.createServer(async (req, res) => {
           'Accept-Ranges': 'bytes',
           'Content-Disposition': `inline; filename="${claims.filename}"`,
           'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'private, no-store',
+          'Referrer-Policy': 'no-referrer',
         });
         fs.createReadStream(target, { start, end }).pipe(res);
         return;
@@ -429,6 +434,8 @@ const server = http.createServer(async (req, res) => {
         'Accept-Ranges': 'bytes',
         'Content-Disposition': `inline; filename="${claims.filename}"`,
         'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'private, no-store',
+          'Referrer-Policy': 'no-referrer',
       });
       fs.createReadStream(target).pipe(res);
       return;
@@ -436,7 +443,7 @@ const server = http.createServer(async (req, res) => {
     if (!authorized(req)) return json(res, 401, { error: 'Unauthorized.' });
 
     if (url.pathname === '/jobs' && req.method === 'POST') {
-      if (runningJob) return json(res, 429, { error: 'Another render is already running.' });
+      if (runningJob || [...jobs.values()].some(job => job.status === 'created')) return json(res, 429, { error: 'Another render is pending.' });
       const body = JSON.parse((await readBody(req, 1024 * 1024)).toString('utf8') || '{}');
       const files = Array.isArray(body.files) ? body.files : [];
       if (!files.length || files.length > 12) return json(res, 400, { error: 'Invalid file list.' });
@@ -466,28 +473,32 @@ const server = http.createServer(async (req, res) => {
       if (!quotaAvailable(worstCaseReservation(total))) {
         return json(res, 429, { error: 'Monthly render quota exhausted.' });
       }
+      if (runningJob || [...jobs.values()].some(job => job.status === 'created')) return json(res, 429, { error: 'Another render is pending.' });
+      if ([...declared.values()].some(file => file.mediaRef && (!MEDIA_REFS_ENABLED || !body.ownerId || !file.refJobId))) {
+        return json(res, 400, { error: 'Media references require an enabled owner- and job-bound handoff.' });
+      }
       const id = randomBytes(16).toString('hex');
       const dir = path.join(TMP_DIR, id);
       fs.mkdirSync(dir, { recursive: true });
-      const job = { id, dir, ownerId: body.ownerId ? String(body.ownerId) : null, files: [...declared.values()], args: body.args, status: 'created', outTimeUs: 0 };
+      const job = { id, dir, ownerId: body.ownerId ? String(body.ownerId) : null, files: [...declared.values()], args: body.args, status: 'created', createdAt: Date.now(), outTimeUs: 0 };
       jobs.set(id, job);
       // Materialize any input from co-located shared storage (worker-media-ref)
       // or content cache and tell the app which files still need upload.
       const needUpload = [];
       let touchedCache = false;
       for (const file of job.files) {
-        if (file.mediaRef && SHARED_DIR && MEDIA_REF_SECRET.length >= 16) {
+        if (file.mediaRef) {
           const verified = verifyWorkerMediaRef(file.mediaRef, {
             secret: MEDIA_REF_SECRET,
             sharedDir: SHARED_DIR,
-            expectedJobId: file.refJobId || undefined,
-            expectedOwnerId: job.ownerId || undefined,
+            expectedJobId: file.refJobId,
+            expectedOwnerId: job.ownerId,
             replayGuard: refReplayGuard,
           });
-          if (verified && fs.existsSync(verified.filePath)) {
+          if (verified && fs.lstatSync(verified.filePath, { throwIfNoEntry: false })?.isFile()) {
             const actualHash = await sha256File(verified.filePath).catch(() => null);
             const stat = fs.statSync(verified.filePath);
-            if (actualHash === verified.sha256 && stat.size === file.size) {
+            if (actualHash === verified.sha256 && (!file.hash || file.hash === actualHash) && stat.size === file.size) {
               const target = path.join(dir, file.name);
               try { fs.linkSync(verified.filePath, target); } catch { fs.copyFileSync(verified.filePath, target); }
               file.received = file.size;
@@ -496,6 +507,9 @@ const server = http.createServer(async (req, res) => {
               continue;
             }
           }
+          fs.rmSync(dir, { recursive: true, force: true });
+          jobs.delete(id);
+          return json(res, 400, { error: 'Media reference is invalid or has already been consumed.' });
         }
         const hit = file.hash ? cacheLookup(file.hash) : null;
         if (hit && hit.size === file.size) {
@@ -558,10 +572,11 @@ const server = http.createServer(async (req, res) => {
       if (!job) return json(res, 404, { error: 'Job not found.' });
       const action = jobMatch[2] || '';
       if (action === '/sign-download' && req.method === 'POST') {
+        if (!DIRECT_DL_ENABLED) return json(res, 404, { error: 'Direct download is unavailable.' });
         if (job.status !== 'done') return json(res, 409, { error: 'Render is not finished.' });
         const body = JSON.parse((await readBody(req, 16 * 1024)).toString('utf8') || '{}');
-        const ownerId = String(body.ownerId || job.ownerId || 'anon');
-        if (job.ownerId && ownerId !== job.ownerId) return json(res, 403, { error: 'Owner mismatch.' });
+        const ownerId = String(body.ownerId || '');
+        if (!job.ownerId || ownerId !== job.ownerId) return json(res, 403, { error: 'Owner mismatch.' });
         const ttlMs = Math.min(3600_000, Math.max(60_000, Number(body.ttlMs) || 15 * 60_000));
         const token = signDirectDownload({
           secret: DIRECT_DL_SECRET,

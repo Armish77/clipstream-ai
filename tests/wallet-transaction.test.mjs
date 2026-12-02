@@ -120,6 +120,29 @@ test('transactional wallets serialize writers, acknowledge only commits and fail
   assert.deepEqual(payments.map(payment => payment.credited).sort(), [false, true]);
   assert.equal((await a.getOrCreateWallet('wallet-test')).credits, base + 26);
 
+  const oldKeyId = process.env.RAZORPAY_KEY_ID;
+  const oldKeySecret = process.env.RAZORPAY_KEY_SECRET;
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_fixture';
+  process.env.RAZORPAY_KEY_SECRET = gatewaySecret;
+  t.after(() => {
+    if (oldKeyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+    else process.env.RAZORPAY_KEY_ID = oldKeyId;
+    if (oldKeySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+    else process.env.RAZORPAY_KEY_SECRET = oldKeySecret;
+  });
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => ({ id: 'order_unbound_fixture', amount: 9900, currency: 'INR', notes: { packId: 'starter' } }),
+  }));
+  await assert.rejects(a.verifyAndCredit({
+    walletId: 'wallet-test',
+    razorpay_order_id: 'order_unbound_fixture',
+    razorpay_payment_id: 'payment_fixture',
+    razorpay_signature: createHmac('sha256', gatewaySecret)
+      .update('order_unbound_fixture|payment_fixture').digest('hex'),
+  }), /does not record a wallet/);
+  assert.equal((await a.getOrCreateWallet('wallet-test')).credits, base + 26);
+
   failCommit = true;
   await assert.rejects(b.grantCredits('wallet-test', 8), { code: 'BILLING_STORE_UNAVAILABLE' });
   failCommit = false;

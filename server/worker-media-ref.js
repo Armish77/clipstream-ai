@@ -23,10 +23,7 @@ export function createReplayGuard({ maxEntries = 10_000, now = Date.now } = {}) 
         if (exp <= t) seen.delete(k);
       }
       if (!jti || seen.has(jti)) return false;
-      if (seen.size >= maxEntries) {
-        const oldest = seen.keys().next().value;
-        if (oldest) seen.delete(oldest);
-      }
+      if (seen.size >= maxEntries) return false;
       seen.set(jti, expiresAt);
       return true;
     },

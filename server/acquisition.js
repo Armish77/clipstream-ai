@@ -1,3 +1,4 @@
+import { childEgressEnv, resolveProxyUrl } from './egress-guard.js';
 import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
@@ -709,7 +710,7 @@ export class YtdlpProvider {
     this.ytdlpPath = options.ytdlpPath || 'yt-dlp';
     this.timeoutMs = options.timeoutMs ?? 120_000;
     this.poToken = options.poToken || process.env.YTDLP_PO_TOKEN || null;
-    this.proxyUrl = options.proxyUrl || process.env.YTDLP_PROXY_URL || null;
+    this.proxyUrl = options.proxyUrl || resolveProxyUrl();
     // Ask YouTube for H.264 (AVC1) video directly instead of its AV1/VP9
     // default. AV1 is often offered in an MP4 container with the highest
     // bitrate, so a plain `[ext=mp4]` selector silently picks it and
@@ -730,6 +731,7 @@ export class YtdlpProvider {
 
   buildArgs({ sourceUrl, outputTemplate, maxFileSizeBytes, poToken, proxyUrl, formatSelector, section }) {
     const args = [
+      '--ignore-config',
       '--no-playlist',
       '--no-warnings',
       '--no-exec',
@@ -801,6 +803,7 @@ export class YtdlpProvider {
       const res = await this.execFileFn(this.ytdlpPath, args, {
         timeout: Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, this.timeoutMs) : this.timeoutMs,
         signal,
+        env: childEgressEnv(),
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
       });

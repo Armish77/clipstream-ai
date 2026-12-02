@@ -157,6 +157,7 @@ describe('server integration: accounting accuracy + ladder over HTTP', () => {
   }
 
   before(async () => {
+    for (const file of [srcFile, previewFile, exportFile]) fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(srcFile, Buffer.alloc(700_000, 3));
     fs.writeFileSync(previewFile, Buffer.alloc(50_000, 4));
     fs.writeFileSync(exportFile, Buffer.alloc(50_000, 5));

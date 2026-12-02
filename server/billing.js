@@ -592,7 +592,7 @@ export function createBillingManager(dataDir, persister = null) {
   // `runCredit` wraps ONLY the crediting write. The signature check and the
   // order lookup happen before it, so the wallet row lock is never held across
   // the gateway round trip.
-  async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }, runCredit = fn => fn()) {
+  async function verifyAndCredit({ packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }, runCredit = fn => fn()) {
     requireWalletWrites();
     if (!isGatewayConfigured()) throw new Error('Payments are not available right now — please check back soon.');
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
@@ -617,8 +617,7 @@ export function createBillingManager(dataDir, persister = null) {
     const pack = CREDIT_PACKS.find(p => p.id === notes.packId);
     if (!pack) throw new Error('This order does not record a valid credit pack.');
     if (packId && packId !== pack.id) throw new Error('Credit pack does not match the paid order.');
-    const effectiveOrder = notes.walletId ? order : { ...order, notes: { ...notes, walletId: rawWalletId } };
-    return runCredit(() => applyOrderCredit({ order: effectiveOrder, paymentId: razorpay_payment_id, source: 'verify' }));
+    return runCredit(() => applyOrderCredit({ order, paymentId: razorpay_payment_id, source: 'verify' }));
   }
 
   // Holds exist only while this server process is rendering. A restart drops

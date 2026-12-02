@@ -52,6 +52,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { createReadStream } from 'node:fs';
+import { startEgressGuard } from '../server/egress-guard.js';
 
 import {
   ERROR_CODES,
@@ -85,6 +87,9 @@ if (!TOKEN && !ALLOW_ANONYMOUS) {
 }
 
 const validator = new SourceValidator();
+const workerEgress = await startEgressGuard();
+if (workerEgress?.url) process.env.YTDLP_PROXY_URL = workerEgress.url;
+if (workerEgress?.unavailable) process.env.VIRACUT_EGRESS_BLOCKED = '1';
 const provider = new YtdlpProvider({
   ytdlpPath: process.env.YTDLP_PATH || 'yt-dlp',
   timeoutMs: Number(process.env.ACQUISITION_TIMEOUT_MS || 300000) || 300000,
@@ -277,14 +282,19 @@ const server = http.createServer(async (req, res) => {
         const stat = await fs.stat(result.filePath);
         probedBytes = stat.size;
         const readyAt = Date.now();
-        if (payload.returnMediaRef && SHARED_DIR && MEDIA_REF_SECRET.length >= 16) {
+        if (payload.returnMediaRef) {
+          if (process.env.WORKER_MEDIA_REFS_ENABLED !== '1' || !SHARED_DIR || MEDIA_REF_SECRET.length < 32) {
+            return json(res, 409, { error: 'Co-located media handoff is unavailable.' });
+          }
+          if (!payload.ownerId || !payload.refJobId) return json(res, 400, { error: 'Owner and job binding are required.' });
           await enforceSharedQuota();
           const ext = path.extname(result.filePath) || '.mp4';
           const sharedName = `${jobId}${ext}`;
           const sharedPath = path.join(SHARED_DIR, sharedName);
           await fs.copyFile(result.filePath, sharedPath);
-          const buf = await fs.readFile(sharedPath);
-          const sha256 = createHash('sha256').update(buf).digest('hex');
+          const digest = createHash('sha256');
+          for await (const block of createReadStream(sharedPath)) digest.update(block);
+          const sha256 = digest.digest('hex');
           const refJobId = String(payload.refJobId || jobId);
           const mediaRef = signWorkerMediaRef({
             secret: MEDIA_REF_SECRET,

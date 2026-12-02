@@ -4855,6 +4855,10 @@ function appendWatermarkToAss(assText, durationSec) {
   // Audio-first URL acquisition: validates URL (SSRF-safe), acquires audio-only
   // stream (quality='audio'), runs ASR + highlight scoring, and deletes temp audio.
   if (url.pathname === '/api/url-audio-process' && req.method === 'POST') {
+    if (process.env.CLIPVORO_EXPERIMENTAL_DIRECT_LINK !== '1') {
+      return sendJson(res, 404, { error: 'This import workflow is unavailable.' });
+    }
+    if (!auth.getSessionUser(req)) return sendJson(res, 401, { error: 'Sign in to import media.' });
     let body = '';
     req.on('data', c => { body += c; if (body.length > 64 * 1024) req.destroy(); });
     req.on('end', async () => {
@@ -4907,6 +4911,10 @@ function appendWatermarkToAss(assText, durationSec) {
   // On-demand URL video segment acquisition: fetches ONLY [startSec, endSec]
   // for preview or browser-side rendering, with owner-bound signed URL delivery.
   if (url.pathname === '/api/url-segment-fetch' && req.method === 'POST') {
+    if (process.env.CLIPVORO_EXPERIMENTAL_DIRECT_LINK !== '1') {
+      return sendJson(res, 404, { error: 'This import workflow is unavailable.' });
+    }
+    if (!auth.getSessionUser(req)) return sendJson(res, 401, { error: 'Sign in to import media.' });
     let body = '';
     req.on('data', c => { body += c; if (body.length > 64 * 1024) req.destroy(); });
     req.on('end', async () => {
