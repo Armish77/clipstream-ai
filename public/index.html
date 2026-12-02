@@ -765,16 +765,17 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
         <button type="button" class="cv-btn cv3-sheet-close" style="min-height:36px" onclick="cv3CloseSheet()">Close</button>
       </div>
       <div class="cv3-stage" id="home-stage">
-        <img id="home-stage-img" src="/img-poster-sample.jpg" alt="Sample frame with caption style preview">
-        <video id="home-stage-video" class="hidden" playsinline controls preload="none" aria-label="Selected clip preview"></video>
-        <div class="cv3-capline" id="home-stage-capline"><span id="home-stage-caption">yeh moment sabko hasa dega, pakka</span></div>
+        <img id="home-stage-img" class="hidden" src="/img-poster-sample.jpg" alt="Sample frame with caption style preview">
+        <video id="home-stage-video" src="/sample-clip.mp4" poster="/img-poster-sample.jpg" playsinline autoplay muted loop preload="metadata" aria-label="Sample clip — a real Clipvoro clip with captions burned in"></video>
+        <div class="cv3-capline" id="home-stage-capline" style="display:none"><span id="home-stage-caption">yeh moment sabko hasa dega, pakka</span></div>
       </div>
       <div class="cv3-styleswitch" role="group" aria-label="Caption style preview" id="home-stage-styles">
-        <button type="button" data-stage-style="classic" class="on" onclick="cv3StageStyle('classic',this)">Classic</button>
+        <button type="button" id="home-stage-sample-btn" class="on" onclick="cv3ShowSample()">Sample clip</button>
+        <button type="button" data-stage-style="classic" onclick="cv3StageStyle('classic',this)">Classic</button>
         <button type="button" data-stage-style="karaoke" onclick="cv3StageStyle('karaoke',this)">Bold pop</button>
         <button type="button" data-stage-style="minimal" onclick="cv3StageStyle('minimal',this)">Minimal</button>
       </div>
-      <p class="text-xs cv-dim" style="margin-top:8px">Caption style preview on a sample frame. When your clips are ready, pick one on the left and it plays here at full 9:16.</p>
+      <p class="text-xs cv-dim" style="margin-top:8px">A real sample clip made by Clipvoro, playing with its captions burned in. Pick a caption style to preview that style on a still frame — or pick one of your own clips and it plays here at full 9:16.</p>
     </section>
     <section class="cv3-ctx" id="home-ctx" aria-live="polite">
       <h3 id="home-ctx-title">Nothing selected yet</h3>
@@ -2266,9 +2267,36 @@ let cv3SelectedClip = -1;
 function cv3StageStyle(style, btn) {
   const cap = document.getElementById('home-stage-capline');
   const txt = document.getElementById('home-stage-caption');
-  if (cap) cap.className = 'cv3-capline' + (style === 'classic' ? '' : ' ' + style);
+  const img = document.getElementById('home-stage-img');
+  const vid = document.getElementById('home-stage-video');
+  // Style demo: the sample clip's captions are burned in, so styles are
+  // demonstrated the original way — pause the video and show the poster
+  // frame with the overlay caption restyled. "Sample clip" resumes video.
+  if (vid) { if (vid.pause) vid.pause(); vid.classList.add('hidden'); }
+  if (img) img.classList.remove('hidden');
+  if (cap) {
+    cap.style.display = '';
+    cap.className = 'cv3-capline' + (style === 'classic' ? '' : ' ' + style);
+  }
   if (txt) txt.innerHTML = style === 'karaoke' ? 'yeh moment <b>sabko</b> hasa dega' : 'yeh moment sabko hasa dega, pakka';
   document.querySelectorAll('#home-stage-styles button').forEach(b => b.classList.toggle('on', b === btn));
+}
+function cv3ShowSample() {
+  const img = document.getElementById('home-stage-img');
+  const vid = document.getElementById('home-stage-video');
+  const cap = document.getElementById('home-stage-capline');
+  if (!vid) return;
+  if (img) img.classList.add('hidden');
+  if (cap) cap.style.display = 'none';
+  vid.classList.remove('hidden');
+  vid.controls = false;
+  vid.muted = true;
+  vid.loop = true;
+  if (vid.getAttribute('src') !== '/sample-clip.mp4') vid.src = '/sample-clip.mp4';
+  if (vid.play) vid.play().catch(() => {});
+  document.querySelectorAll('#home-stage-styles button').forEach(b => b.classList.toggle('on', b.id === 'home-stage-sample-btn'));
+  const title = document.getElementById('home-stage-title');
+  if (title) title.textContent = 'Preview — your captions will look like this';
 }
 function cv3SetStageVideo(src) {
   const img = document.getElementById('home-stage-img');
@@ -2278,16 +2306,14 @@ function cv3SetStageVideo(src) {
   if (src) {
     if (img) img.classList.add('hidden');
     vid.classList.remove('hidden');
+    vid.controls = true;
+    vid.loop = false;
     if (cap) cap.style.display = 'none';
     if (vid.getAttribute('src') !== src) vid.src = src;
     if (vid.play) vid.play().catch(() => {});
   } else {
-    if (vid.pause) vid.pause();
-    vid.removeAttribute('src');
-    if (vid.load) vid.load();
-    vid.classList.add('hidden');
-    if (img) img.classList.remove('hidden');
-    if (cap) cap.style.display = '';
+    // No clip selected: the stage returns to the sample clip state.
+    cv3ShowSample();
   }
 }
 function cv3SelectClip(idx, opts) {
