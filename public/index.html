@@ -291,7 +291,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       </button>
       <button type="button" onclick="cv2ToggleTheme()" class="cv-btn cv2-theme-toggle" style="padding:7px 8px;min-height:36px" aria-label="Toggle theme" aria-pressed="false"><i data-lucide="sun-moon" class="w-4 h-4"></i></button>
       <div style="position:relative">
-        <button type="button" id="mobile-account-btn" class="cv3-avatar" style="width:36px;height:36px;font-size:12px;border:none;cursor:pointer" onclick="toggleMobileAccountMenu()" aria-label="Account" aria-haspopup="menu" aria-expanded="false">?</button>
+        <button type="button" id="mobile-account-btn" class="cv3-avatar" style="font-size:12px;border:none;cursor:pointer" onclick="toggleMobileAccountMenu()" aria-label="Account" aria-haspopup="menu" aria-expanded="false">?</button>
         <div id="mobile-account-menu" class="cv3-acctmenu hidden" role="menu">
           <div style="padding:6px 10px;min-width:0">
             <div id="mobile-menu-name" class="font-semibold text-sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Not signed in</div>
@@ -989,7 +989,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <div class="flex flex-col sm:flex-row items-stretch gap-2.5 pt-1 live-connect-row">
       <div class="flex-1 flex items-center bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 focus-within:border-red-500/80 transition">
         <i data-lucide="link-2" class="w-4 h-4 text-zinc-400 mr-2.5 shrink-0"></i>
-        <input id="live-url" style="min-width:0" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL..." class="flex-1 bg-transparent text-sm text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none">
+        <input id="live-url" aria-label="Live stream URL (YouTube, Twitch or Kick)" style="min-width:0" type="text" onkeydown="if(event.key==='Enter')startLive()" placeholder="Paste a live YouTube, Twitch, or Kick URL..." class="flex-1 bg-transparent text-sm text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none">
       </div>
       <button id="live-stop-btn" onclick="stopLive()" class="hidden bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-sm px-5 py-2.5 rounded-xl border border-zinc-700 transition items-center justify-center gap-2 shrink-0">
         <i data-lucide="square" class="w-4 h-4 text-red-400"></i>
@@ -1148,7 +1148,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         <summary class="text-xs font-bold text-zinc-300 uppercase tracking-wider cursor-pointer select-none">Advanced settings</summary>
         <div class="space-y-3 pt-3">
         <div class="flex items-center justify-between text-xs">
-          <span class="font-bold text-zinc-300 uppercase tracking-wider">Peak Sensitivity</span>
+          <label for="live-sensitivity" class="font-bold text-zinc-300 uppercase tracking-wider">Peak Sensitivity</label>
           <span id="live-sens-val" class="font-mono text-red-400 font-bold">60</span>
         </div>
         <input id="live-sensitivity" type="range" min="0" max="100" value="60" oninput="document.getElementById('live-sens-val').textContent=this.value" class="w-full accent-red-500">
@@ -1156,14 +1156,14 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 
         <div class="grid grid-cols-2 gap-2 text-xs">
           <div>
-            <span class="text-[10px] uppercase font-bold text-zinc-400 block mb-1">Judges Rule</span>
+            <label for="live-decidemode" class="text-[10px] uppercase font-bold text-zinc-400 block mb-1">Judges Rule</label>
             <select id="live-decidemode" class="w-full bg-[#1F1C27] border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none">
               <option value="both" selected>Both agree</option>
               <option value="either">Either judge</option>
             </select>
           </div>
           <div>
-            <span class="text-[10px] uppercase font-bold text-zinc-400 block mb-1">Clip Duration</span>
+            <label for="live-clip-seconds" class="text-[10px] uppercase font-bold text-zinc-400 block mb-1">Clip Duration</label>
             <select id="live-clip-seconds" class="w-full bg-[#1F1C27] border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none">
               <option value="30">30 seconds</option>
               <option value="45" selected>45 seconds</option>
@@ -1266,8 +1266,8 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     </div>
 
     <div class="flex flex-col sm:flex-row gap-2 pt-1 live-stack-row">
-      <input id="creator-name" type="text" placeholder="Streamer Name (e.g. CarryMinati, Shroud)" class="sm:w-56 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
-      <input id="creator-url" style="min-width:0" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+      <input id="creator-name" aria-label="Streamer name" type="text" placeholder="Streamer Name (e.g. CarryMinati, Shroud)" class="sm:w-56 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+      <input id="creator-url" aria-label="Channel link (YouTube, Twitch or Kick)" style="min-width:0" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
       <button onclick="addCreator()" class="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-5 py-2 rounded-xl transition shrink-0">+ Add Streamer</button>
     </div>
 
@@ -1279,7 +1279,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
       <h4 class="text-xs font-extrabold text-white uppercase tracking-wider">Watch a channel link</h4>
       <p class="text-xs text-zinc-500">Watching checks the channel about once a minute while this app is running; recording starts by itself when it goes live.</p>
       <div class="flex flex-col sm:flex-row gap-2 live-stack-row">
-        <input id="watch-url" style="min-width:0" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
+        <input id="watch-url" aria-label="Channel link to watch (YouTube, Twitch or Kick)" style="min-width:0" type="text" placeholder="Channel link (YouTube, Twitch, or Kick URL)..." class="flex-1 bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono placeholder:font-sans placeholder:text-zinc-500 focus:outline-none focus:border-red-500">
         <button onclick="addWatchChannel()" class="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-5 py-2 rounded-xl transition shrink-0">+ Watch channel</button>
       </div>
       <div id="watch-list" class="space-y-2">
@@ -1301,7 +1301,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   </div>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-zinc-50">Brand kit</h3>
+    <h2 class="text-sm font-bold text-zinc-50">Brand kit</h2>
     <div class="grid md:grid-cols-3 gap-3">
       <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Brand name</span><input id="brand-name" type="text" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm" placeholder="e.g. Juned Clips"></label>
       <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Brand colour (hook box)</span><input id="brand-color" type="color" value="#0d9488" class="mt-1 w-full h-[38px] bg-brand-bg border border-brand-border rounded-xl px-1 py-1"></label>
@@ -1315,12 +1315,12 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-zinc-50">Exported clips — share &amp; schedule</h3>
+    <h2 class="text-sm font-bold text-zinc-50">Exported clips — share &amp; schedule</h2>
     <div id="exports-list" class="space-y-2"><p class="text-xs text-zinc-500">Loading…</p></div>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-zinc-50">Scheduled posts</h3>
+    <h2 class="text-sm font-bold text-zinc-50">Scheduled posts</h2>
     <p class="text-[11px] text-zinc-500">YouTube uploads automatically at the scheduled time when Google is connected with the YouTube permission — reconnect Google from the sidebar once after this update to grant it, and enable the YouTube Data API in your Google Cloud project. Until Google verifies the app, YouTube may keep its uploads private. Instagram and TikTok can't be auto-posted by any local app (their posting APIs sit behind platform app reviews — ScaleReach's own TikTok posting has never completed), so those become due reminders here. <span id="yt-status" class="font-semibold text-zinc-400"></span></p>
     <div id="sched-form" class="hidden bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
       <div class="text-[11px] text-zinc-400">Scheduling: <span id="sched-file-label" class="font-mono font-semibold text-zinc-200"></span></div>
@@ -1335,17 +1335,17 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-zinc-50">Workspaces</h3>
+    <h2 class="text-sm font-bold text-zinc-50">Workspaces</h2>
     <div id="ws-list" class="flex flex-wrap gap-2"></div>
     <div class="flex gap-2">
-      <input id="ws-name" type="text" placeholder="New workspace name" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm">
+      <input id="ws-name" aria-label="New workspace name" type="text" placeholder="New workspace name" class="flex-1 bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm">
       <button onclick="addWorkspace()" class="bg-brand hover:bg-brand-press text-brand-ink text-xs font-bold px-4 py-2 rounded-lg">Add workspace</button>
     </div>
     <p class="text-[11px] text-zinc-500">Workspaces organise your work on this PC. Team member accounts arrive when Clipvoro is published — they need sign-in, which comes with the payment gateway at publish time.</p>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h3 class="text-sm font-bold text-zinc-50">Storage — smart auto cleanup</h3>
+    <h2 class="text-sm font-bold text-zinc-50">Storage — smart auto cleanup</h2>
     <div id="storage-stats" class="text-xs text-zinc-400">Loading…</div>
     <div class="grid md:grid-cols-4 gap-3">
       <label class="block"><span class="text-[11px] font-semibold text-zinc-400">Keep source videos (hours)</span><input id="clean-source-hours" type="number" min="0" class="mt-1 w-full bg-brand-bg border border-brand-border rounded-xl px-3 py-2 text-sm"></label>
@@ -1363,7 +1363,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-3">
-    <h3 class="text-sm font-bold text-zinc-50">MCP access</h3>
+    <h2 class="text-sm font-bold text-zinc-50">MCP access</h2>
     <p class="text-[11px] text-zinc-500">Drive Clipvoro from Claude, ChatGPT or Cursor. Add this MCP server (the app must be running, from this project folder):</p>
     <pre class="bg-brand-bg border border-brand-border rounded-xl p-3 text-[11px] overflow-x-auto">{ "mcpServers": { "clipstream": { "command": "node", "args": ["server/mcp.js"] } } }</pre>
     <p class="text-[11px] text-zinc-500">Tools: process_video, export_clip, share_clip, live_status, start_live, stop_live, clip_now, list_schedule, schedule_post, list_exports.</p>
@@ -1391,7 +1391,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <p id="campaign-feed-note" class="vc-feed-note" role="status" aria-live="polite"></p>
   </div>
   <div id="tab-campaigns-view"><div id="campaigns-grid" class="vc-campaign-grid"></div></div>
-  <dialog id="campaign-detail" class="vc-campaign-dialog" aria-labelledby="campaign-detail-title"><div id="campaign-detail-body"></div></dialog>
+  <dialog id="campaign-detail" class="vc-campaign-dialog"><div id="campaign-detail-body"></div></dialog>
 
   <!-- TAB 2: MY RENDERED CLIPS & EXPORT LIBRARY -->
   <div id="tab-exports-view" class="space-y-6 hidden">
@@ -1536,7 +1536,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   <!-- Clean SaaS Footer (Terms, Privacy, Refund, Contact for Razorpay Compliance) -->
   <footer class="max-w-6xl mx-auto mt-12 pt-6 flex flex-wrap items-center justify-between gap-3 text-xs" style="border-top:1px solid var(--border);color:var(--faint)">
     <span>© 2026 Clipvoro · AI Video Clipper &amp; Live Stream Engine</span>
-    <div class="flex flex-wrap items-center gap-4">
+    <div class="cv-footnav flex flex-wrap items-center gap-4">
       <button type="button" onclick="openPolicyModal('pricing')" class="hover:text-[#18161E] font-medium">Pricing</button>
       <button type="button" onclick="openPolicyModal('terms')" class="hover:text-[#18161E] font-medium">Terms</button>
       <button type="button" onclick="openPolicyModal('privacy')" class="hover:text-[#18161E] font-medium">Privacy</button>
@@ -1637,9 +1637,9 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
           <input id="auth-email" type="email" required placeholder="you@example.com" class="bg-[#FBF6EA] focus:bg-[#FFFDF8] border border-[#E7D9BE] focus:border-[#B98A56] focus:ring-2 focus:ring-[#B98A56]/20 outline-none rounded-xl px-3.5 py-2.5 text-sm text-[#2E2115] placeholder:text-[#8D7960] transition">
         </label>
         <div class="auth-field-label flex flex-col gap-1 font-semibold">
-          <span>Password</span>
+          <span id="auth-password-label">Password</span>
           <div class="relative">
-            <input id="auth-password" type="password" required minlength="6" oninput="updateAuthPasswordStrength()" placeholder="Min 6 characters" class="w-full bg-[#FBF6EA] focus:bg-[#FFFDF8] border border-[#E7D9BE] focus:border-[#B98A56] focus:ring-2 focus:ring-[#B98A56]/20 outline-none rounded-xl px-3.5 py-2.5 pr-14 text-sm text-[#2E2115] placeholder:text-[#8D7960] transition">
+            <input id="auth-password" aria-labelledby="auth-password-label" type="password" required minlength="6" oninput="updateAuthPasswordStrength()" placeholder="Min 6 characters" class="w-full bg-[#FBF6EA] focus:bg-[#FFFDF8] border border-[#E7D9BE] focus:border-[#B98A56] focus:ring-2 focus:ring-[#B98A56]/20 outline-none rounded-xl px-3.5 py-2.5 pr-14 text-sm text-[#2E2115] placeholder:text-[#8D7960] transition">
             <button type="button" id="auth-pw-toggle" onclick="toggleAuthPassword()" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[#8A6535] hover:text-[#2E2115] hover:bg-[#F3EAD9] px-2 py-0.5 rounded-md transition">Show</button>
           </div>
           <div id="auth-pw-strength-wrap" class="hidden space-y-1 pt-1">
@@ -5208,6 +5208,7 @@ function openCampaignDetail(id) {
   const c=findCampaign(id); if(!c) return;
   const saved=savedCampaigns().find(x=>x.id===id), dialog=document.getElementById('campaign-detail'), link=safeCampaignUrl(c.url);
   document.getElementById('campaign-detail-body').innerHTML=`<div class="vc-detail-top"><span class="vc-eyebrow">CAMPAIGN BRIEF</span><button class="vc-button" onclick="document.getElementById('campaign-detail').close()" aria-label="Close campaign brief">✕</button></div><h2 id="campaign-detail-title">${escapeHtml(c.title)}</h2><p class="vc-detail-brand">${escapeHtml(c.brand)} · ${c.pool ? campaignMoney(c.budget)+' prize pool' : campaignMoney(c.rate)+' per 1K views'}</p><div class="vc-detail-brief">${escapeHtml(c.about || 'Read the complete brief on Content Rewards.')}</div><p class="vc-feed-note">Campaign eligibility, remaining budget and rules can change. Confirm the full brief before clipping. Rewards are set and paid by Content Rewards — Clipvoro never handles campaign payouts.</p>${link ? `<a class="vc-button vc-primary" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${c.apply ? 'Apply on' : 'Open'} Content Rewards ↗</a>` : ''}<hr><label class="vc-detail-label">Your brief notes<textarea id="campaign-notes" maxlength="4000" rows="3" placeholder="Required hashtags, approved footage, submission instructions…">${escapeHtml(saved?.notes || '')}</textarea></label><button class="vc-button" id="campaign-save-notes">Save notes in this browser</button><p id="campaign-note-status" role="status"></p><hr><label class="vc-detail-label">Approved video or stream link<input id="campaign-source-url" type="url" placeholder="Paste an approved YouTube, Twitch or Kick link"></label><div class="vc-card-actions"><button class="vc-button vc-primary" id="campaign-use-vod">Clip a video</button><button class="vc-button" id="campaign-use-live">Clip a live stream</button>${saved ? '<button class="vc-button" id="campaign-remove">Remove saved</button>' : ''}</div><p class="vc-feed-note">Notes are a reference checklist. Clipvoro does not automatically submit clips or apply campaign rules.</p>`;
+  dialog.setAttribute('aria-labelledby','campaign-detail-title');
   document.getElementById('campaign-save-notes').onclick=()=>{
     const list=savedCampaigns().filter(x=>x.id!==id); list.push({...c,notes:document.getElementById('campaign-notes').value});
     try { localStorage.setItem(campaignStorageKey(),JSON.stringify(list)); document.getElementById('campaign-note-status').textContent='Notes saved.'; filterCampaigns(); } catch { document.getElementById('campaign-note-status').textContent='Could not save. Browser storage is unavailable.'; }
