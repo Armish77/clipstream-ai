@@ -89,6 +89,14 @@ export function isBlockedIpv6(ip) {
   if ((h[0] & 0xfe00) === 0xfc00) return true;                      // fc00::/7 unique-local
   if ((h[0] & 0xffc0) === 0xfe80) return true;                      // fe80::/10 link-local
   if ((h[0] & 0xff00) === 0xff00) return true;                      // ff00::/8 multicast
+  // IPv6 transition prefixes that EMBED an IPv4 address. Each can carry
+  // 127.0.0.1 or 169.254.169.254 past a check that only understands the v4
+  // dotted form, so they are refused whole rather than decoded.
+  if (h[0] === 0x2002) return true;                                 // 2002::/16 6to4
+  if (h[0] === 0x0064 && h[1] === 0xff9b) return true;              // 64:ff9b::/96 NAT64
+  if (h[0] === 0x2001 && h[1] === 0x0000) return true;              // 2001::/32 Teredo
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return true;              // 2001:db8::/32 documentation
+  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // 100::/64 discard-only
   // IPv4-mapped ::ffff:0:0/96 and IPv4-compatible ::/96
   if (h.slice(0, 5).every(n => n === 0) && (h[5] === 0xffff || h[5] === 0)) {
     const reconstructed = `${(h[6] >> 8) & 0xff}.${h[6] & 0xff}.${(h[7] >> 8) & 0xff}.${h[7] & 0xff}`;

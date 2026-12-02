@@ -10,6 +10,7 @@ export const CREDIT_PACKS = [
 ];
 
 const FREE_STARTER_CREDITS = Math.max(1, Number(process.env.FREE_STARTER_CREDITS) || 3);
+const GATEWAY_UNAVAILABLE = 'Payments are not available right now — please check back soon.';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const ownRecords = value => Object.assign(Object.create(null), value);
@@ -337,7 +338,10 @@ export function createBillingManager(dataDir, persister = null) {
     return isGatewayConfigured();
   }
 
-  async function createOrder(packId, rawWalletId) {
+  // `preparedWallet` is supplied by the transactional wrapper, which resolves
+  // the wallet inside the wallet transaction and then makes the gateway call
+  // OUTSIDE it (see the wrapper at the bottom of this module).
+  async function createOrder(packId, rawWalletId, preparedWallet = null) {
     requireWalletWrites();
     if (!isGatewayConfigured()) {
       // Generic buyer-facing copy ONLY (Defect 13): env-var names and
@@ -347,7 +351,7 @@ export function createBillingManager(dataDir, persister = null) {
     }
     const pack = CREDIT_PACKS.find(p => p.id === packId);
     if (!pack) throw new Error('Invalid credit pack selected.');
-    const wallet = getOrCreateWallet(rawWalletId);
+    const wallet = preparedWallet || getOrCreateWallet(rawWalletId);
     const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
     const res = await fetch('https://api.razorpay.com/v1/orders', {
       signal: AbortSignal.timeout(8000),
@@ -454,7 +458,7 @@ export function createBillingManager(dataDir, persister = null) {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  async function handleWebhook({ rawBody, signature, eventId = null }) {
+  async function handleWebhook({ rawBody, signature, eventId = null }, runTx = fn => fn()) {
     requireWalletWrites();
     if (!verifyWebhookSignature(rawBody, signature)) {
       throw new Error('Webhook signature verification failed.');
@@ -462,12 +466,11 @@ export function createBillingManager(dataDir, persister = null) {
     let payload;
     try { payload = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody)); }
     catch { throw new Error('Webhook payload is not valid JSON.'); }
-    const store = loadStore();
     const dedupeKey = eventId ? String(eventId).slice(0, 128) : null;
-    if (dedupeKey && store.webhookEvents[dedupeKey]) {
-      return { ok: true, duplicate: true, credited: false };
-    }
-    const record = (entry) => {
+    // `writeEvent` runs INSIDE an already-open wallet transaction; `record`
+    // performs the same write from outside one. Keeping them apart is what
+    // lets the order lookup below happen without the wallet row lock held.
+    const writeEvent = (entry) => {
       if (!dedupeKey) return;
       const fresh = loadStore();
       fresh.webhookEvents[dedupeKey] = { at: new Date().toISOString(), ...entry };
@@ -479,16 +482,21 @@ export function createBillingManager(dataDir, persister = null) {
       }
       saveStore(fresh);
     };
+    const record = entry => (dedupeKey ? runTx(() => writeEvent(entry)) : Promise.resolve());
+    if (dedupeKey) {
+      const seen = await runTx(() => Boolean(loadStore().webhookEvents[dedupeKey]));
+      if (seen) return { ok: true, duplicate: true, credited: false };
+    }
     const event = String(payload?.event || '');
     if (event !== 'payment.captured') {
-      record({ event, result: 'ignored' });
+      await record({ event, result: 'ignored' });
       return { ok: true, ignored: true, credited: false, event };
     }
     const entity = payload?.payload?.payment?.entity || {};
     const paymentId = String(entity.id || '');
     const orderId = String(entity.order_id || '');
     if (!paymentId || !orderId || entity.status !== 'captured') {
-      record({ event, paymentId: paymentId || null, result: 'unresolved' });
+      await record({ event, paymentId: paymentId || null, result: 'unresolved' });
       return { ok: true, unresolved: true, credited: false };
     }
     let order;
@@ -496,17 +504,30 @@ export function createBillingManager(dataDir, persister = null) {
     catch {
       // Unknown/unfetchable order: never credit, never throw at the
       // webhook — record it so the founder can reconcile manually.
-      record({ event, paymentId, result: 'unresolved' });
+      await record({ event, paymentId, result: 'unresolved' });
       return { ok: true, unresolved: true, credited: false };
     }
-    try {
-      const result = applyOrderCredit({ order, paymentId, source: 'webhook' });
-      record({ event, paymentId, result: result.duplicate ? 'duplicate' : 'credited' });
-      return { ok: true, credited: !result.duplicate, duplicate: Boolean(result.duplicate), walletId: result.walletId, credits: result.credits };
-    } catch (err) {
-      record({ event, paymentId, result: 'rejected', error: err.message });
-      return { ok: true, unresolved: true, credited: false, error: err.message };
+    // The credit and its event record commit in ONE transaction, opened only
+    // now that the gateway lookup is done.
+    let rejection = null;
+    const outcome = await runTx((tx) => {
+      try {
+        const result = applyOrderCredit({ order, paymentId, source: 'webhook' });
+        writeEvent({ event, paymentId, result: result.duplicate ? 'duplicate' : 'credited' });
+        return { ok: true, credited: !result.duplicate, duplicate: Boolean(result.duplicate), walletId: result.walletId, credits: result.credits };
+      } catch (err) {
+        // A rejected order must not commit a partially mutated snapshot: the
+        // dirty flag is the only thing that decides whether an UPDATE is sent.
+        if (tx) tx.dirty = false;
+        rejection = err;
+        return null;
+      }
+    });
+    if (rejection) {
+      await record({ event, paymentId, result: 'rejected', error: rejection.message });
+      return { ok: true, unresolved: true, credited: false, error: rejection.message };
     }
+    return outcome;
   }
 
   // ── Refund records (P2/MM-1002) ─────────────────────────────────────────
@@ -568,7 +589,10 @@ export function createBillingManager(dataDir, persister = null) {
     return { total: all.length, entries: all.slice(safeOffset, safeOffset + safeLimit) };
   }
 
-  async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
+  // `runCredit` wraps ONLY the crediting write. The signature check and the
+  // order lookup happen before it, so the wallet row lock is never held across
+  // the gateway round trip.
+  async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }, runCredit = fn => fn()) {
     requireWalletWrites();
     if (!isGatewayConfigured()) throw new Error('Payments are not available right now — please check back soon.');
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
@@ -594,7 +618,7 @@ export function createBillingManager(dataDir, persister = null) {
     if (!pack) throw new Error('This order does not record a valid credit pack.');
     if (packId && packId !== pack.id) throw new Error('Credit pack does not match the paid order.');
     const effectiveOrder = notes.walletId ? order : { ...order, notes: { ...notes, walletId: rawWalletId } };
-    return applyOrderCredit({ order: effectiveOrder, paymentId: razorpay_payment_id, source: 'verify' });
+    return runCredit(() => applyOrderCredit({ order: effectiveOrder, paymentId: razorpay_payment_id, source: 'verify' }));
   }
 
   // Holds exist only while this server process is rendering. A restart drops
@@ -885,15 +909,27 @@ export function createBillingManager(dataDir, persister = null) {
   };
   if (!persister?.walletTransaction) return manager;
   const transact = operation => persister.walletTransaction(tx => walletContext.run(tx, operation));
+  // Payment entry points are NOT wrapped here: each of them calls the payment
+  // gateway, and holding the wallet row lock across that call serialised every
+  // wallet operation in the deployment behind Razorpay's latency (past
+  // lock_timeout it turned concurrent checkouts into 503s). They are wired
+  // explicitly below so only the write is transactional.
   for (const name of [
     'getOrCreateWallet', 'getWalletSummary', 'revealRecoveryCode', 'adminPaymentSummary',
-    'recentTransactions', 'isPaidWallet', 'restoreWallet', 'createOrder', 'verifyAndCredit',
-    'grantCredits', 'applyAdminCredits', 'listAdminCreditLedger', 'handleWebhook',
+    'recentTransactions', 'isPaidWallet', 'restoreWallet',
+    'grantCredits', 'applyAdminCredits', 'listAdminCreditLedger',
     'recordRefund', 'updateRefundStatus', 'listRefunds', 'grantAdCredit', 'claimReferral',
   ]) {
     const method = manager[name];
     manager[name] = (...args) => transact(() => method(...args));
   }
+  manager.createOrder = async (packId, rawWalletId) => {
+    if (!isGatewayConfigured()) throw new Error(GATEWAY_UNAVAILABLE);
+    const wallet = await transact(() => getOrCreateWallet(rawWalletId));
+    return createOrder(packId, rawWalletId, wallet);
+  };
+  manager.verifyAndCredit = confirmation => verifyAndCredit(confirmation, fn => transact(fn));
+  manager.handleWebhook = webhook => handleWebhook(webhook, fn => transact(fn));
   manager.reserveExport = async (...args) => {
     let hold;
     try { await transact(() => { hold = reserveExport(...args); }); }

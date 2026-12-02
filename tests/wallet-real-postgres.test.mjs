@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
+import { createHmac } from 'node:crypto';
 import { createBillingManager } from '../server/billing.js';
 import { createPersister, postgresOptions } from '../server/persist.js';
 
@@ -214,5 +215,199 @@ test('legacy wallets.json migrates whole and rollback hydrates it back', { skip:
     assert.equal(hydrated.wallets['w-legacy'].credits, 9, 'rollback sees the committed balance');
     assert.ok(hydrated.usedPayments.pay_legacy);
     await persister.close();
+  });
+});
+
+// ── Payment settlement ──────────────────────────────────────────────────────
+// These exercise the real SQL path with a stubbed gateway, which is the only
+// way to test settlement without calling Razorpay. Every case below is either
+// a duplicate/concurrent/replay attack that could have granted credits twice,
+// or an availability failure that could have 503'd a paid checkout.
+const GATEWAY_ENV = {
+  ...transactionalEnv,
+  RAZORPAY_KEY_ID: 'rzp_test_release',
+  RAZORPAY_KEY_SECRET: 'rzp_test_secret_for_release_audit',
+  RAZORPAY_WEBHOOK_SECRET: 'whsec_release_audit_secret',
+};
+const CREATOR = { id: 'creator', credits: 100, amountPaise: 29900 };
+
+function stubFetch(t, handler) {
+  const original = globalThis.fetch;
+  globalThis.fetch = handler;
+  t.after(() => { globalThis.fetch = original; });
+}
+
+const gatewayOrder = (notes, overrides = {}) => ({
+  id: 'order_release', amount: CREATOR.amountPaise, currency: 'INR', status: 'created', notes,
+  ...overrides,
+});
+
+function orderFetch(order, delayMs = 0) {
+  return async () => {
+    if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+    return new Response(JSON.stringify(order), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+}
+
+const webhookBody = (paymentId, orderId = 'order_release') => JSON.stringify({
+  event: 'payment.captured',
+  payload: { payment: { entity: { id: paymentId, order_id: orderId, status: 'captured', amount: CREATOR.amountPaise } } },
+});
+
+const webhookSig = body => createHmac('sha256', GATEWAY_ENV.RAZORPAY_WEBHOOK_SECRET).update(body).digest('hex');
+const verifySig = (orderId, paymentId) => createHmac('sha256', GATEWAY_ENV.RAZORPAY_KEY_SECRET)
+  .update(`${orderId}|${paymentId}`).digest('hex');
+
+test('duplicate webhook deliveries credit exactly once (distinct event ids)', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'webhook-dupe');
+  await withEnv(t, GATEWAY_ENV, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    await billing.getOrCreateWallet('w-pay');
+    stubFetch(t, orderFetch(gatewayOrder({ walletId: 'w-pay', packId: 'creator', credits: '100' })));
+    const body = webhookBody('pay_dupe_1');
+    const first = await billing.handleWebhook({ rawBody: body, signature: webhookSig(body), eventId: 'evt_1' });
+    const second = await billing.handleWebhook({ rawBody: body, signature: webhookSig(body), eventId: 'evt_2' });
+    assert.equal(first.credited, true, 'first delivery credits');
+    assert.equal(second.credited, false, 'second delivery is a no-op');
+    assert.equal(second.duplicate, true);
+    assert.equal((await billing.getOrCreateWallet('w-pay')).credits, STARTER + CREATOR.credits, 'credited once');
+    await persister.close();
+  });
+});
+
+test('concurrent verify and webhook settlement of one payment credits once', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'webhook-race');
+  await withEnv(t, GATEWAY_ENV, async () => {
+    const a = await manager(dir);
+    const b = await manager(dir);
+    await a.manager.getOrCreateWallet('w-race');
+    stubFetch(t, orderFetch(gatewayOrder({ walletId: 'w-race', packId: 'creator', credits: '100' })));
+    const body = webhookBody('pay_race_1');
+    const signature = webhookSig(body);
+    const calls = Array.from({ length: 10 }, (_, i) => (i % 2 ? a : b).manager.handleWebhook({
+      rawBody: body, signature, eventId: `evt_race_${i}`,
+    }));
+    const verifies = Array.from({ length: 10 }, (_, i) => (i % 2 ? a : b).manager.verifyAndCredit({
+      walletId: 'w-race', packId: 'creator', razorpay_order_id: 'order_release',
+      razorpay_payment_id: 'pay_race_1', razorpay_signature: verifySig('order_release', 'pay_race_1'),
+    }));
+    const results = await Promise.all([...calls, ...verifies]);
+    const granted = results.filter(r => r.credited === true || r.duplicate === false).length;
+    assert.equal(granted, 1, 'exactly one settlement granted credits across 20 concurrent deliveries');
+    assert.equal((await b.manager.getOrCreateWallet('w-race')).credits, STARTER + CREATOR.credits);
+    await a.persister.close();
+    await b.persister.close();
+  });
+});
+
+test('a credited payment id replayed against a cheaper order cannot re-credit', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'webhook-replay');
+  await withEnv(t, GATEWAY_ENV, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    await billing.getOrCreateWallet('w-replay');
+    stubFetch(t, orderFetch(gatewayOrder({ walletId: 'w-replay', packId: 'creator', credits: '100' })));
+    const body = webhookBody('pay_replay_1');
+    assert.equal((await billing.handleWebhook({ rawBody: body, signature: webhookSig(body), eventId: 'evt_r1' })).credited, true);
+    // Same payment id, different (cheaper) order: the idempotency record wins.
+    stubFetch(t, orderFetch(gatewayOrder({ walletId: 'w-replay', packId: 'starter', credits: '25' }, { id: 'order_cheap', amount: 9900 })));
+    const replay = await billing.handleWebhook({ rawBody: body, signature: webhookSig(body), eventId: 'evt_r2' });
+    assert.equal(replay.credited, false, 'replay grants nothing');
+    assert.equal(replay.duplicate, true, 'recognised as an already-settled payment');
+    assert.equal((await billing.getOrCreateWallet('w-replay')).credits, STARTER + CREATOR.credits, 'balance untouched by the replay');
+    await persister.close();
+  });
+});
+
+test('an order whose amount disagrees with its pack is never credited', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'webhook-amount');
+  await withEnv(t, GATEWAY_ENV, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    await billing.getOrCreateWallet('w-amount');
+    // Notes claim the 100-credit pack but the order was only paid at ₹99.
+    stubFetch(t, orderFetch(gatewayOrder({ walletId: 'w-amount', packId: 'creator', credits: '100' }, { amount: 9900 })));
+    const body = webhookBody('pay_amount_1');
+    const result = await billing.handleWebhook({ rawBody: body, signature: webhookSig(body), eventId: 'evt_a1' });
+    assert.equal(result.credited, false);
+    assert.equal(result.unresolved, true);
+    assert.match(result.error, /amount does not match/i);
+    assert.equal((await billing.getOrCreateWallet('w-amount')).credits, STARTER, 'no credits moved');
+    await persister.close();
+  });
+});
+
+test('a gateway call never holds the wallet row lock', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'gateway-lock');
+  await withEnv(t, GATEWAY_ENV, async () => {
+    const a = await manager(dir);
+    const b = await manager(dir);
+    await a.manager.getOrCreateWallet('w-gw');
+    await a.manager.getOrCreateWallet('w-other');
+    // Longer than the 5s lock_timeout: the old code held the row lock here, so
+    // this unrelated wallet write failed with a 503 after five seconds.
+    stubFetch(t, orderFetch({ id: 'order_slow', amount: CREATOR.amountPaise, currency: 'INR' }, 6000));
+    const order = a.manager.createOrder('creator', 'w-gw');
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const started = Date.now();
+    const grant = await b.manager.applyAdminCredits({ walletId: 'w-other', delta: 4, txId: 'during-gateway-01' });
+    const elapsed = Date.now() - started;
+    assert.equal(grant.credits, STARTER + 4, 'the unrelated wallet write succeeded');
+    assert.ok(elapsed < 2000, `wallet writes are not serialised behind the gateway call (took ${elapsed}ms)`);
+    const placed = await order;
+    assert.equal(placed.orderId, 'order_slow');
+    await a.persister.close();
+    await b.persister.close();
+  });
+});
+
+test('a lost database connection fails wallet writes closed', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'outage');
+  await withEnv(t, transactionalEnv, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    await billing.getOrCreateWallet('w-outage');
+    await persister.close();
+    await assert.rejects(
+      () => billing.applyAdminCredits({ walletId: 'w-outage', delta: 10, txId: 'outage-01' }),
+      error => error.code === 'BILLING_STORE_UNAVAILABLE',
+    );
+  });
+});
+
+test('read-only containment refuses wallet writes and persists nothing', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const client = await resetDatabase(t);
+  const dir = tempDir(t, 'read-only');
+  await withEnv(t, { ...transactionalEnv, CLIPVORO_WALLET_READ_ONLY: '1' }, async () => {
+    const a = await manager(dir);
+    // The read-only gate must hold even though the database is healthy.
+    // `walletMode` resolves read-only to a non-transactional, fail-closed
+    // persister, so this throws synchronously rather than rejecting.
+    let refusal = null;
+    try { await a.manager.getOrCreateWallet('w-ro'); } catch (error) { refusal = error; }
+    assert.equal(refusal?.code, 'BILLING_STORE_UNAVAILABLE', 'a read-only deployment refuses the write');
+    assert.equal(refusal?.status, 503);
+    // Read-only mode is not transactional, so the row may not exist at all:
+    // either shape proves no wallet was written.
+    const row = await client.query('SELECT v FROM viracut_state WHERE k = $1', ['wallets.json']);
+    assert.equal(row.rows[0]?.v?.wallets?.['w-ro'], undefined, 'no wallet was written');
+    await a.persister.close();
   });
 });
