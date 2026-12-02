@@ -290,6 +290,18 @@ html[data-theme="dark"] .cv4-layoutthumb .spk{color:var(--accent)}
 #page-studio input[type="text"],#page-studio input[type="number"],#page-studio select,#page-studio input[type="datetime-local"]{background:var(--surface-2);border-color:var(--border-strong);color:var(--ink)}
 #page-studio pre{background:var(--surface-2);border-color:var(--border);color:var(--ink-2)}
 
+/* — Live page: helper text contrast (R5 fix) —
+   Live helper text used raw zinc-500 (#71717A), which measures only
+   3.52:1–4.35:1 on the Live surfaces — below WCAG AA for small text.
+   The Live cards stay dark in both themes, so the text is re-pointed at
+   zinc-400 (#A1A1AA, the colour the Live page already uses for its field
+   labels): 6.65:1 on the card surface, 7.21:1 on the page background,
+   7.24:1 on the stage, 8.19:1 on black. The Twitch panel text sits on
+   the themed page background instead, so it takes the design system's
+   faint ink token (--ink-3): 5.75:1 dark / 4.65:1 light. */
+#page-live .text-zinc-500{color:#A1A1AA}
+#page-live #twitch-body .text-zinc-500{color:var(--ink-3)}
+
 /* .cv-btn's display must never beat the hidden state (same trap as the
    nav-admin bonus defect): the gameplay reset + link start hidden. */
 #podcast-gameplay-reset.hidden{display:none!important}
@@ -320,5 +332,11 @@ html[data-theme="dark"] .cv4-layoutthumb .spk{color:var(--accent)}
 @media (max-width:767px){
   #mobile-account-btn{width:44px;height:44px}
   #vod-quick-lang,#vod-quick-style,#vod-quick-layout{min-height:44px}
+  /* R6 residual: footer links (were 16px tall) and the secondary
+     chips/buttons inside dialogs (were 30–41px) meet the 44px target. */
+  .cv-footnav button{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px}
+  [role="dialog"] button,dialog button,#caption-modal button,#credits-modal button,#policy-modal button{min-height:44px!important;min-width:44px!important}
+  [role="dialog"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  [role="dialog"] select,#credits-modal input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]){min-height:44px}
 }
 @media (max-width:1100px){ #page-live .live-stack-row{flex-direction:column} #page-live .live-stack-row input{width:100%} }
