@@ -271,6 +271,52 @@ async function segmentDuration(filePath) {
   } catch { return SEGMENT_SECONDS; }
 }
 
+// Probed container duration in seconds, or null when the probe itself
+// fails (callers must not treat a failed probe as a measured duration).
+export async function probeDurationSec(filePath) {
+  try {
+    const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
+      '-of', 'default=noprint_wrappers=1:nokey=1', filePath], 30000);
+    const d = Number(stdout.trim());
+    return Number.isFinite(d) && d > 0 ? d : null;
+  } catch { return null; }
+}
+
+// Delivered-duration contract for live clips: the file handed to the user
+// must match the requested length within CLIP_DURATION_TOLERANCE_SEC.
+// The trim in exportWindowClip bounds the window with input -ss/-t, which
+// operate in the assembled file's timestamp space: when the stream-copy
+// concatenation of .ts segments carries a timestamp offset or stretch
+// (broadcaster A/V offsets survive -c copy), the encoded file can come
+// out materially longer than requested (field report: 30s requested,
+// 58.4s delivered). So the finished render is measured, and an
+// out-of-tolerance file gets ONE corrective re-encode bounded by an
+// output-side -t (output timestamps, which start at zero on a finished
+// file). If it is still out of tolerance — or far too short, which no
+// trim can invent content for — this throws and the clip fails honestly
+// instead of silently delivering the wrong length.
+export const CLIP_DURATION_TOLERANCE_SEC = 1.5;
+export async function correctClipDuration(outputPath, durationSec, toleranceSec = CLIP_DURATION_TOLERANCE_SEC) {
+  const actual = await probeDurationSec(outputPath);
+  if (actual === null) return null; // probe failed: nothing truthful to enforce against
+  if (Math.abs(actual - durationSec) <= toleranceSec) return actual;
+  if (actual < durationSec - toleranceSec) {
+    throw new Error(`Rendered clip is ${actual.toFixed(1)}s but ${durationSec}s was requested.`);
+  }
+  const fixedPath = outputPath.replace(/\.mp4$/, '.duration-fixed.mp4');
+  await execFileP('ffmpeg', ['-y', '-i', outputPath, '-t', String(durationSec),
+    '-vf', 'setpts=PTS-STARTPTS', '-af', 'asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0',
+    ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100',
+    '-movflags', '+faststart', fixedPath], 600000);
+  const corrected = await probeDurationSec(fixedPath);
+  if (corrected === null || Math.abs(corrected - durationSec) > toleranceSec) {
+    try { fs.rmSync(fixedPath, { force: true }); } catch { /* best effort */ }
+    throw new Error(`Rendered clip is ${actual.toFixed(1)}s but ${durationSec}s was requested, and the duration correction did not converge (${corrected === null ? 'unprobeable' : corrected.toFixed(1)}s).`);
+  }
+  fs.renameSync(fixedPath, outputPath);
+  return corrected;
+}
+
 // PeakCut-style jump check: the last few seconds against the trailing
 // baseline (which leaves out the most recent seconds). Works on plain
 // amplitudes so a percentage means something. Returns the jump ratio or null
@@ -597,7 +643,7 @@ export function createLiveManager(deps) {
         await execFileP('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', assembled], 300000, undefined, signal);
         const relStart = startSec - segStartAt(s, chosen[0].index);
         const trimmed = path.join(workDir, 'clip-source.mp4');
-        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000, undefined, signal);
+        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, '-t', String(durationSec), ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000, undefined, signal);
 
         // Real captions only: transcribe this window with the VOD ASR worker.
         let asr = { segments: [] };
@@ -638,6 +684,11 @@ export function createLiveManager(deps) {
         }
         args.push('-af', 'aresample=async=1:first_pts=0,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
         await execFileP('ffmpeg', args, 600000, undefined, signal);
+        signal?.throwIfAborted();
+        // Enforce the requested duration on the finished file (see
+        // correctClipDuration): a wrong-length render fails here with an
+        // explicit error rather than being delivered as-is.
+        await correctClipDuration(outputPath, durationSec);
         signal?.throwIfAborted();
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;
@@ -887,6 +938,23 @@ export function createLiveManager(deps) {
     fs.writeFileSync(filePath, Buffer.concat([header, pcm]));
   }
 
+  // Flush the audio-pipe loudness bucket into s.loudnessHistory as one
+  // per-segment aggregate entry (mean-power RMS + peak), mirroring the
+  // entries analyzeSegment pushes on the fallback path.
+  function flushLoudnessBucket(s) {
+    const bucket = s.loudnessBucket;
+    s.loudnessBucket = null;
+    if (!bucket?.dbs.length) return;
+    const meanPower = bucket.dbs.reduce((a, db) => a + Math.pow(10, db / 10), 0) / bucket.dbs.length;
+    s.loudnessHistory.push({
+      segment: `seg-${String(Math.floor(bucket.start / SEGMENT_SECONDS)).padStart(5, '0')}.ts`,
+      at: bucket.start,
+      rmsDb: Number((10 * Math.log10(Math.max(meanPower, 1e-9))).toFixed(2)),
+      peakDb: Number(Math.max(...bucket.dbs).toFixed(2)),
+    });
+    if (s.loudnessHistory.length > 600) s.loudnessHistory.splice(0, s.loudnessHistory.length - 600);
+  }
+
   function feedAudio(s, chunk) {
     if (!chunk?.length || s.status !== 'recording') return;
     s.audioPipeSeen = true;
@@ -907,6 +975,15 @@ export function createLiveManager(deps) {
       while (s.levelsDb.length < secIndex) s.levelsDb.push(-70);
       s.levelsDb[secIndex] = Number(db.toFixed(1));
       s.audioLevelSec += 1;
+      // Keep the per-segment loudness aggregates (loudnessHistory /
+      // lastLoudness in the status payload) populated on this primary
+      // path too: they were previously only filled by the per-segment
+      // fallback analyser, so on the audio-pipe path they stayed empty
+      // and the client's dB readout never showed a value. Same entry
+      // shape and ~one-entry-per-segment cadence as analyzeSegment.
+      if (!s.loudnessBucket) s.loudnessBucket = { start: secIndex, dbs: [] };
+      s.loudnessBucket.dbs.push(db);
+      if (s.loudnessBucket.dbs.length >= SEGMENT_SECONDS) flushLoudnessBucket(s);
     }
     if (s.levelsDb.length) {
       const last = s.levelsDb[s.levelsDb.length - 1];
