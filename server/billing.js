@@ -75,6 +75,10 @@ export function createBillingManager(dataDir, persister = null) {
   function loadStore({ allowLocalRestore = false } = {}) {
     const transaction = walletContext.getStore();
     if (transaction) return normalizeStore(structuredClone(transaction.snapshot));
+    // V-2: when the database is authoritative, a read outside a transaction is
+    // a defect, not a reason to serve the local file. Refuse instead of
+    // silently reading state that may be stale or ephemeral.
+    if (persister?.walletMode?.mode === 'transactional') throw storeUnavailable();
     if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
     let raw;
     try {

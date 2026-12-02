@@ -13,13 +13,20 @@ test('transactional wallets serialize writers, acknowledge only commits and fail
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const previous = process.env.CLIPVORO_TRANSACTIONAL_WALLETS;
   const previousEnforcement = process.env.CREDIT_ENFORCEMENT;
+  const previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.CLIPVORO_TRANSACTIONAL_WALLETS = '1';
   process.env.CREDIT_ENFORCEMENT = '1';
+  // Transactional mode now requires DATABASE_URL (server/wallet-mode.js):
+  // without it the configuration is invalid and the transactional path is not
+  // constructed at all. The pool seam below is still the only connection used.
+  process.env.DATABASE_URL = 'postgres://wallet-test@127.0.0.1:5432/wallet-test';
   t.after(() => {
     if (previous === undefined) delete process.env.CLIPVORO_TRANSACTIONAL_WALLETS;
     else process.env.CLIPVORO_TRANSACTIONAL_WALLETS = previous;
     if (previousEnforcement === undefined) delete process.env.CREDIT_ENFORCEMENT;
     else process.env.CREDIT_ENFORCEMENT = previousEnforcement;
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
   });
 
   let stored = { wallets: {} };

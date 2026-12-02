@@ -21,10 +21,13 @@ import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, fr
 import { createTwitchAutoClipper } from './twitch-auto.js';
 import { eventsubConfig, createEventSubHandler, createCreatorStateStore } from './eventsub.js';
 import { createPersister } from './persist.js';
+import { resolveWalletMode } from './wallet-mode.js';
+import { pythonExecutablePath } from './python-runtime.js';
 import { createMediaOwnership } from './media-ownership.js';
 import { createGuestCapabilityManager } from './guest-capability.js';
 import { createBandwidthMeter, setDefaultBandwidthMeter, recordEgress } from './bandwidth.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
+import { startEgressGuard } from './egress-guard.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider, getAcquisitionWorkerStatus } from './acquisition.js';
 import { createResourceAccounting, DECEMBER_CAPS } from './resource-accounting.js';
 import { planExportsRetention } from './retention.js';
@@ -94,6 +97,14 @@ try {
     fs.writeFileSync(path.join(DATA_DIR, 'cookies.txt'), envCookies, 'utf8');
   }
 } catch {}
+// V-1: refuse to boot a self-contradicting or incomplete wallet mode instead
+// of serving a deployment whose writes all fail closed by accident.
+const WALLET_MODE = resolveWalletMode(process.env);
+if (WALLET_MODE.mode === 'invalid') {
+  for (const err of WALLET_MODE.errors) console.error(`❌ Wallet configuration: ${err.code} — ${err.message}`);
+  console.error('❌ Refusing to start with an invalid wallet mode.');
+  process.exit(1);
+}
 const persister = createPersister(DATA_DIR);
 const billing = createBillingManager(DATA_DIR, persister);
 const auth = createAuthManager(DATA_DIR, persister);
@@ -156,6 +167,12 @@ if (ACQUISITION_BUDGET_CAP.clamped) {
   console.warn(`[acquisition] ACQUISITION_MAX_MONTHLY_BYTES exceeds the approved ${DECEMBER_CAPS.acquisitionBytes}-byte maximum; clamped.`);
 }
 const ACQUISITION_PERIOD_DAYS = Math.max(1, Math.floor(Number(process.env.ACQUISITION_PERIOD_DAYS || 30) || 30));
+// P4: every downstream acquisition connection (including yt-dlp redirects and
+// fragment fetches) passes through the egress guard, which resolves and pins the
+// address. Started before the providers are constructed so --proxy is wired.
+const egressGuard = process.env.VIRACUT_NO_LISTEN === '1' ? null : await startEgressGuard();
+if (egressGuard?.url) process.env.YTDLP_PROXY_URL = egressGuard.url;
+
 const acquisitionService = new VideoAcquisitionService({
   storageOptions: {
     baseDir: path.join(DATA_DIR, 'tmp-acquisition'),
@@ -477,8 +494,7 @@ if (fs.existsSync(envFile)) {
   }
 }
 
-const PYTHON_EXE = process.env.CLIPSTREAM_PYTHON ||
-  (fs.existsSync('C:\\clipper\\.venv\\Scripts\\python.exe') ? 'C:\\clipper\\.venv\\Scripts\\python.exe' : 'python');
+const PYTHON_EXE = pythonExecutablePath();
 function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
   return new Promise((resolve, reject) => {
     const cp = execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
@@ -2294,8 +2310,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
   const remoteMode = USE_ACQUISITION_SERVICE
     && (process.env.ACQUISITION_PROVIDER || '').trim().toLowerCase() === 'remote'
     && Boolean(acquisitionService.providers.get('remote'));
-  const defaultVenvPython = 'C:\\clipper\\.venv\\Scripts\\python.exe';
-  const pythonExecutable = fs.existsSync(defaultVenvPython) ? defaultVenvPython : (process.env.CLIPSTREAM_PYTHON || 'python');
+  const pythonExecutable = PYTHON_EXE;
   const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
   const cookieArgs = (!remoteMode && fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
@@ -5457,6 +5472,13 @@ await persister.init([
   'live-usage-accounts.json',
   'live-usage.json',
 ]);
+// V-2: transactional wallets promise database-authoritative settlement. If the
+// pool could not be initialised, starting anyway would silently write to
+// ephemeral disk, so the process fails closed instead.
+if (WALLET_MODE.mode === 'transactional' && !persister.isEnabled()) {
+  console.error('❌ CLIPVORO_TRANSACTIONAL_WALLETS=1 but PostgreSQL is unavailable; refusing to start.');
+  process.exit(1);
+}
 loadAcquisitionQuota();
 
 // VIRACUT_NO_LISTEN=1 imports this module for tests without booting services.

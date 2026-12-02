@@ -1,0 +1,104 @@
+name: CI
+
+# Zero additional cost: standard GitHub-hosted runners only (free for public
+# repositories), no paid services, no external database, no deployment step.
+on:
+  push:
+    branches: [main, master, 'release/**', 'freebuff/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Regression suite (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 is the Docker runtime; 24 is the current local development runtime.
+        # Both are exercised so the image runtime cannot drift unnoticed.
+        node: ['22', '24']
+    env:
+      # Media workers need numpy + OpenCV; CI points the app at the system
+      # interpreter (the repo no longer hard-codes a workstation venv path).
+      CLIPSTREAM_PYTHON: python3
+      # Keep the suite hermetic: no database, containment wallet mode.
+      DATABASE_URL: ''
+      CLIPVORO_WALLET_READ_ONLY: '1'
+      CLIPVORO_TRANSACTIONAL_WALLETS: '0'
+      RATE_LIMIT: 'off'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install media toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip
+          python3 -m pip install --break-system-packages --no-cache-dir \
+            "numpy==2.5.4" "opencv-python-headless==4.14.0.94"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Web build
+        run: npm run build
+
+      - name: Full regression suite
+        run: node --test --test-concurrency=1 tests/*.test.mjs
+
+  security:
+    name: Security regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLIPSTREAM_PYTHON: python3
+      DATABASE_URL: ''
+      CLIPVORO_WALLET_READ_ONLY: '1'
+      CLIPVORO_TRANSACTIONAL_WALLETS: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install media toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip
+          python3 -m pip install --break-system-packages --no-cache-dir \
+            "numpy==2.5.4" "opencv-python-headless==4.14.0.94"
+      - run: npm ci
+      - name: Wallet, auth, media and SSRF regressions
+        run: |
+          node --test --test-concurrency=1 \
+            tests/release-security.test.mjs \
+            tests/p1b-security.test.mjs \
+            tests/wallet-modes.test.mjs \
+            tests/wallet-recovery.test.mjs \
+            tests/wallet-transaction.test.mjs \
+            tests/wallet-transaction-bootstrap.test.mjs \
+            tests/wallet-guard.test.mjs \
+            tests/wallet-guard-prod.test.mjs \
+            tests/billing-security.test.mjs \
+            tests/billing-concurrency.test.mjs \
+            tests/payment-webhook.test.mjs \
+            tests/payment-verify.test.mjs \
+            tests/rate-limit.test.mjs \
+            tests/session-revocation.test.mjs \
+            tests/media-access.test.mjs \
+            tests/media-ownership.test.mjs \
+            tests/exports-storage-owner-gate.test.mjs \
+            tests/studio-owner-gate.test.mjs \
+            tests/egress-guard.test.mjs

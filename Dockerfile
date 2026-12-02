@@ -3,11 +3,12 @@ FROM node:22-bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
+# OpenCV comes from the pinned wheel below. The distro package was also
+# installed here, which duplicated ~90 MB and could shadow the wheel's ABI.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     python3 \
     python3-pip \
-    python3-opencv \
     ca-certificates \
     fonts-noto-core \
     fonts-dejavu-core \
@@ -16,11 +17,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV CLIPSTREAM_PYTHON=/usr/bin/python3
 
-RUN pip3 install --no-cache-dir --break-system-packages --upgrade --pre \
-    "yt-dlp[default]" \
-    yt-dlp-ejs \
-    numpy \
-    opencv-python-headless
+# Pinned acquisition stack. The previous `--pre` (nightly) line made every image
+# build unreproducible: an unrelated nightly could change extraction behaviour
+# with no code change or review. Bump deliberately, with an acquisition run.
+ARG YT_DLP_VERSION=2026.11.23
+ARG YT_DLP_EJS_VERSION=0.8.0
+ARG OPENCV_VERSION=4.14.0.94
+ARG NUMPY_VERSION=2.5.4
+
+RUN pip3 install --no-cache-dir --break-system-packages \
+    "yt-dlp[default]==${YT_DLP_VERSION}" \
+    "yt-dlp-ejs==${YT_DLP_EJS_VERSION}" \
+    "numpy==${NUMPY_VERSION}" \
+    "opencv-python-headless==${OPENCV_VERSION}"
 
 WORKDIR /app
 
@@ -28,6 +37,8 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 COPY . .
+# The web build validates public/index.html and writes dist/; it needs no
+# devDependencies, so prod-only installs are sufficient here.
 RUN npm run build
 
 RUN mkdir -p /app/data /app/public/exports /app/downloads

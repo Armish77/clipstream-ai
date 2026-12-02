@@ -4,4 +4,21 @@ node_modules/
 data/
 public/downloads/
 public/exports/
+public/uploads/
 *.log
+
+# Build output (npm run build regenerates dist/index.html from public/)
+dist/
+
+# Python caches and virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local recovery audits (contain wallet balances; never commit)
+data/wallet-recovery-*.json
+
+.DS_Store
+Thumbs.db

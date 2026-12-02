@@ -3,6 +3,7 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import pg from 'pg';
 import { validateWalletSnapshot } from './billing.js';
+import { resolveWalletMode } from './wallet-mode.js';
 
 const { Pool } = pg;
 
@@ -45,7 +46,11 @@ export function createPersister(dataDir, options = {}) {
   const hydrated = new Set();
   const walletMarker = path.join(dataDir, 'wallets.pending-sync');
 
-  const transactionalWallets = process.env.CLIPVORO_TRANSACTIONAL_WALLETS === '1';
+  // V-1: the mode is resolved once, explicitly. An invalid combination is not
+  // "transactional but blocked" — it is a configuration error the caller must
+  // surface and refuse to serve with.
+  const walletMode = resolveWalletMode(process.env);
+  const transactionalWallets = walletMode.mode === 'transactional';
   const walletUnavailable = () => Object.assign(new Error('Wallet storage is temporarily unavailable.'), {
     code: 'BILLING_STORE_UNAVAILABLE', status: 503,
   });
@@ -65,6 +70,14 @@ export function createPersister(dataDir, options = {}) {
       await query('BEGIN');
       await query('SET LOCAL synchronous_commit = on');
       await query("SET LOCAL lock_timeout = '5s'");
+      // V-5 (found only against real PostgreSQL): a brand-new database has no
+      // wallet row, and validateWalletSnapshot(undefined) used to make every
+      // wallet operation fail closed forever. Seed the empty snapshot without
+      // ever overwriting an existing one, then lock the authoritative row.
+      await query(
+        'INSERT INTO viracut_state (k, v) VALUES ($1, $2::jsonb) ON CONFLICT (k) DO NOTHING',
+        ['wallets.json', JSON.stringify({ wallets: {} })],
+      );
       const result = await query('SELECT v FROM viracut_state WHERE k = $1 FOR UPDATE', ['wallets.json']);
       let snapshot;
       try { snapshot = validateWalletSnapshot(result.rows[0]?.v); }
@@ -111,6 +124,8 @@ export function createPersister(dataDir, options = {}) {
   }
 
   async function init(files = []) {
+    // V-2: a transactional deployment without a working pool must never look
+    // initialised — otherwise billing would fall back to ephemeral storage.
     if (!pool) return false;
     try {
       if (files.includes('wallets.json')) {
@@ -219,7 +234,7 @@ export function createPersister(dataDir, options = {}) {
   }
 
   return {
-    init, sync, close, beginWalletWrite, walletTransaction: transactionalWallets ? walletTransaction : null, isEnabled: () => Boolean(pool && ready),
+    init, sync, close, beginWalletWrite, walletMode, walletTransaction: transactionalWallets ? walletTransaction : null, isEnabled: () => Boolean(pool && ready),
     isConfigured: () => Boolean(pool),
     fileAvailable: file => !pool || (ready && !unavailable.has(file)),
     hasSnapshot: file => hydrated.has(file),

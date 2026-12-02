@@ -11,10 +11,18 @@ services:
         value: "1"
       - key: VIRACUT_LIVE_MODE
         value: "off"
-      - key: CLIPVORO_TRANSACTIONAL_WALLETS
-        value: "1"
+      # V-1: read-only containment is the correct shipped posture until an
+      # isolated-PostgreSQL verification passes. Transactional wallets are
+      # deliberately NOT enabled here: the two flags are mutually exclusive
+      # (the read-only gate rejects writes before the transaction runs), and
+      # enabling them together made every wallet write fail with 503.
+      # Switch to CLIPVORO_TRANSACTIONAL_WALLETS=1 ONLY after that verification,
+      # and remove CLIPVORO_WALLET_READ_ONLY in the same change. DATABASE_URL
+      # must then be present (it is a dashboard secret, never a manifest value).
       - key: CLIPVORO_WALLET_READ_ONLY
         value: "1"
+      - key: CLIPVORO_TRANSACTIONAL_WALLETS
+        value: "0"
       - key: GOOGLE_REDIRECT_URI
         value: "https://viracut.dpdns.org/drive/callback"
       - key: GROQ_API_KEY
