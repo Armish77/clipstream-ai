@@ -612,6 +612,7 @@ export class MediaValidator {
   constructor(options = {}) {
     this.ffprobePath = options.ffprobePath || 'ffprobe';
     this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.requireVideo = options.requireVideo ?? true;
     this.requireAudio = options.requireAudio ?? true;
     this.execFileFn = options.execFile || execFile;
   }
@@ -666,7 +667,7 @@ export class MediaValidator {
     const videoStream = streams.find((s) => s.codec_type === 'video');
     const audioStream = streams.find((s) => s.codec_type === 'audio');
 
-    if (!videoStream) {
+    if (this.requireVideo && !videoStream) {
       throw new AcquisitionError(
         ERROR_CODES.FFPROBE_FAILED,
         `ffprobe validation failed: no video stream found in ${filePath}`,
@@ -680,7 +681,7 @@ export class MediaValidator {
       );
     }
 
-    const rawDuration = probe?.format?.duration ?? videoStream.duration;
+    const rawDuration = probe?.format?.duration ?? videoStream?.duration ?? audioStream?.duration;
     const durationSec = Number(rawDuration);
     if (!Number.isFinite(durationSec) || durationSec <= 0) {
       throw new AcquisitionError(
@@ -691,11 +692,11 @@ export class MediaValidator {
 
     return {
       durationSec,
-      width: Number(videoStream.width) || 0,
-      height: Number(videoStream.height) || 0,
+      width: Number(videoStream?.width) || 0,
+      height: Number(videoStream?.height) || 0,
       hasAudio: Boolean(audioStream),
       sizeBytes: stat.size,
-      videoCodec: videoStream.codec_name || null,
+      videoCodec: videoStream?.codec_name || null,
       audioCodec: audioStream?.codec_name || null,
       formatName: probe?.format?.format_name || null,
     };
@@ -727,7 +728,7 @@ export class YtdlpProvider {
     return true;
   }
 
-  buildArgs({ sourceUrl, outputTemplate, maxFileSizeBytes, poToken, proxyUrl, formatSelector }) {
+  buildArgs({ sourceUrl, outputTemplate, maxFileSizeBytes, poToken, proxyUrl, formatSelector, section }) {
     const args = [
       '--no-playlist',
       '--no-warnings',
@@ -755,6 +756,12 @@ export class YtdlpProvider {
       outputTemplate,
     ];
 
+    if (section && Number.isFinite(section.startSec) && Number.isFinite(section.endSec) && section.endSec > section.startSec) {
+      const s = Math.max(0, Number(section.startSec)).toFixed(2);
+      const e = Math.max(Number(s) + 1, Number(section.endSec)).toFixed(2);
+      args.push('--download-sections', `*${s}-${e}`);
+    }
+
     if (maxFileSizeBytes) {
       args.push('--max-filesize', String(maxFileSizeBytes));
     }
@@ -773,7 +780,7 @@ export class YtdlpProvider {
     return args;
   }
 
-  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl, timeoutMs, signal, formatSelector }) {
+  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl, timeoutMs, signal, formatSelector, section }) {
     const outputTemplate = path.join(jobDir, 'source.%(ext)s');
     const args = this.buildArgs({
       sourceUrl,
@@ -782,6 +789,7 @@ export class YtdlpProvider {
       poToken,
       proxyUrl,
       formatSelector,
+      section,
     });
 
     const effectiveProxy = Boolean(proxyUrl ?? this.proxyUrl);

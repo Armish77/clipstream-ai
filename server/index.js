@@ -4852,6 +4852,96 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
 
+  // Audio-first URL acquisition: validates URL (SSRF-safe), acquires audio-only
+  // stream (quality='audio'), runs ASR + highlight scoring, and deletes temp audio.
+  if (url.pathname === '/api/url-audio-process' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 64 * 1024) req.destroy(); });
+    req.on('end', async () => {
+      let slotHeld = false;
+      let acqResult = null;
+      try {
+        const p = JSON.parse(body || '{}');
+        const sourceUrl = String(p.url || '').trim();
+        const captionLang = ['english', 'hi'].includes(p.captionLang) ? p.captionLang : 'hinglish';
+        const captionStyle = p.captionStyle || 'hormozi';
+        await acquisitionService.validator.validate(sourceUrl);
+        if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
+        await acquireHeavySlot(); slotHeld = true;
+        acqResult = await acquisitionService.acquire(sourceUrl, {
+          jobId: `aud_${randomBytes(6).toString('hex')}`,
+          quality: 'audio',
+          provider: process.env.ACQUISITION_PROVIDER || undefined,
+        });
+        persistAcquisitionQuota();
+        const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [acqResult.filePath, captionLang], 60 * 60 * 1000);
+        await noteAsrEgress(acqResult.filePath, captionLang);
+        const rawCues = asr.segments || [];
+        if (!rawCues.length) throw new Error('Whisper could not detect speech in this audio.');
+        const clips = await generateSmartClips({
+          id: acqResult.jobId,
+          title: acqResult.title || 'URL Video',
+          duration: acqResult.durationSec || await probeDurationSeconds(acqResult.filePath),
+          rawCues,
+          localPath: acqResult.filePath,
+          audioOnly: true,
+        }, captionLang, captionStyle, 'auto');
+        sendJson(res, 200, {
+          success: true,
+          audioBytes: acqResult.sizeBytes,
+          totalDuration: acqResult.durationSec,
+          title: acqResult.title || 'URL Video',
+          clips,
+        });
+      } catch (err) {
+        const status = err instanceof AcquisitionError && (err.code === ERROR_CODES.SSRF_BLOCKED || err.code === ERROR_CODES.INVALID_URL) ? 400 : 422;
+        sendJson(res, status, { error: publicErrorMessage(err) });
+      } finally {
+        if (acqResult?.jobId) await acquisitionService.cleanup(acqResult.jobId).catch(() => {});
+        if (slotHeld) releaseHeavySlot();
+      }
+    });
+    return;
+  }
+
+  // On-demand URL video segment acquisition: fetches ONLY [startSec, endSec]
+  // for preview or browser-side rendering, with owner-bound signed URL delivery.
+  if (url.pathname === '/api/url-segment-fetch' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 64 * 1024) req.destroy(); });
+    req.on('end', async () => {
+      let acqResult = null;
+      try {
+        const p = JSON.parse(body || '{}');
+        const sourceUrl = String(p.url || '').trim();
+        const startSec = Math.max(0, Number(p.startSec) || 0);
+        const endSec = Math.min(startSec + 90, Math.max(startSec + 5, Number(p.endSec) || startSec + 30));
+        await acquisitionService.validator.validate(sourceUrl);
+        acqResult = await acquisitionService.acquire(sourceUrl, {
+          jobId: `seg_${randomBytes(6).toString('hex')}`,
+          quality: p.quality || '720',
+          section: { startSec, endSec },
+          provider: process.env.ACQUISITION_PROVIDER || undefined,
+        });
+        persistAcquisitionQuota();
+        const segName = `urlseg-${Date.now()}-${randomBytes(4).toString('hex')}.mp4`;
+        const segDest = path.join(DOWNLOADS_DIR, segName);
+        await fs.promises.copyFile(acqResult.filePath, segDest);
+        const sessUser = auth.getSessionUser(req);
+        const relUrl = `/downloads/${segName}`;
+        mediaOwnership.register(relUrl, { ownerId: sessUser?.id || null, ownerEmail: sessUser?.email || '', kind: 'segment' });
+        const signedUrl = mediaOwnership.signUrl(relUrl, 15 * 60_000);
+        sendJson(res, 200, { success: true, segmentUrl: signedUrl, bytes: acqResult.sizeBytes, durationSec: acqResult.durationSec });
+      } catch (err) {
+        const status = err instanceof AcquisitionError && (err.code === ERROR_CODES.SSRF_BLOCKED || err.code === ERROR_CODES.INVALID_URL) ? 400 : 422;
+        sendJson(res, status, { error: publicErrorMessage(err) });
+      } finally {
+        if (acqResult?.jobId) await acquisitionService.cleanup(acqResult.jobId).catch(() => {});
+      }
+    });
+    return;
+  }
+
   // Audio-only transcription + highlight selection for browser-side rendering:
   // accepts <= 25 MB extracted audio (WAV/MP3/M4A/WebM/OGG), skips video upload,
   // runs Groq/local ASR + highlight scoring, and deletes temp audio immediately.

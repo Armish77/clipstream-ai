@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createReplayGuard, signWorkerMediaRef, verifyWorkerMediaRef, signDirectDownload, verifyDirectDownload } from '../server/worker-media-ref.js';
+
+function waitForPort(proc, regex, timeoutMs = 15_000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timed out waiting for service startup')), timeoutMs);
+    const onData = (chunk) => {
+      const s = chunk.toString();
+      if (regex.test(s)) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    proc.stdout.on('data', onData);
+    proc.stderr.on('data', onData);
+    proc.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Service exited early with code ${code}`));
+    });
+  });
+}
+
+test('worker-media-ref replay guard blocks second use and direct download enforces owner/expiry', () => {
+  const secret = 'test-secret-0123456789abcdef012345';
+  const guard = createReplayGuard();
+  const token = signWorkerMediaRef({
+    secret,
+    jobId: 'j1',
+    ownerId: 'u1',
+    filePath: '/shared/seg.mp4',
+    sha256: 'b'.repeat(64),
+  });
+  const v1 = verifyWorkerMediaRef(token, { secret, sharedDir: '/shared', expectedJobId: 'j1', expectedOwnerId: 'u1', replayGuard: guard });
+  assert.ok(v1);
+  const v2 = verifyWorkerMediaRef(token, { secret, sharedDir: '/shared', expectedJobId: 'j1', expectedOwnerId: 'u1', replayGuard: guard });
+  assert.equal(v2, null, 'replay must be rejected');
+
+  const dl = signDirectDownload({ secret, jobId: 'render1', ownerId: 'u1', filename: 'clip.mp4' });
+  assert.ok(verifyDirectDownload(dl, { secret, expectedOwnerId: 'u1' }));
+  assert.equal(verifyDirectDownload(dl, { secret, expectedOwnerId: 'u2' }), null);
+});
+
+test('E2E co-located URL-to-direct-export: audio-first -> section mediaRef -> 0-upload render -> signed direct /dl', { timeout: 120_000 }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clipvoro-e2e-'));
+  const sharedDir = path.join(dir, 'shared');
+  await fs.mkdir(sharedDir, { recursive: true });
+  const acqPort = 18080 + Math.floor(Math.random() * 1000);
+  const rndPort = 19080 + Math.floor(Math.random() * 1000);
+  const token = 'e2e-bearer-token-0123456789abcdef0123456789';
+  const secret = 'e2e-shared-secret-0123456789abcdef0123456';
+
+  const acqProc = spawn(process.execPath, ['scripts/acquisition-service.mjs'], {
+    env: {
+      ...process.env,
+      PORT: String(acqPort),
+      ACQUISITION_SERVICE_TOKEN: token,
+      ACQUISITION_TMP_DIR: path.join(dir, 'acq-tmp'),
+      ACQUISITION_LEDGER_PATH: path.join(dir, 'acq-ledger.json'),
+      WORKER_SHARED_DIR: sharedDir,
+      WORKER_MEDIA_REF_SECRET: secret,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rndProc = spawn(process.execPath, ['scripts/render-service.mjs'], {
+    env: {
+      ...process.env,
+      PORT: String(rndPort),
+      RENDER_SERVICE_TOKEN: token,
+      RENDER_TMP_DIR: path.join(dir, 'rnd-tmp'),
+      RENDER_LEDGER_PATH: path.join(dir, 'rnd-ledger.json'),
+      WORKER_SHARED_DIR: sharedDir,
+      WORKER_MEDIA_REF_SECRET: secret,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  try {
+    await Promise.all([
+      waitForPort(acqProc, /listening on/),
+      waitForPort(rndProc, /listening on/),
+    ]);
+
+    const testUrl = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+    // 1. Audio-first acquisition (mediaRef)
+    const audRes = await fetch(`http://127.0.0.1:${acqPort}/acquire`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: testUrl, quality: 'audio', returnMediaRef: true, refJobId: 'aud1', ownerId: 'user-1' }),
+    });
+    const audData = await audRes.json();
+    if (!audRes.ok) {
+      t.skip(`Live YouTube unavailable in test environment: ${audData.error}`);
+      return;
+    }
+    assert.ok(audData.bytes > 1000, 'audio bytes acquired');
+
+    // 2. Section video acquisition -> co-located mediaRef (0 bytes sent to Render)
+    const segRes = await fetch(`http://127.0.0.1:${acqPort}/acquire`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: testUrl,
+        quality: '720',
+        section: { startSec: 2, endSec: 10 },
+        returnMediaRef: true,
+        refJobId: 'seg1',
+        ownerId: 'user-1',
+      }),
+    });
+    const segData = await segRes.json();
+    assert.equal(segRes.status, 200);
+    assert.ok(segData.mediaRef, 'mediaRef returned');
+
+    // 3. Create render job using co-located mediaRef -> needUpload must be empty!
+    const jobRes = await fetch(`http://127.0.0.1:${rndPort}/jobs`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownerId: 'user-1',
+        files: [{ name: 'in0.mp4', size: segData.bytes, hash: segData.sha256, mediaRef: segData.mediaRef, refJobId: 'seg1' }],
+        args: ['-y', '-i', 'in0.mp4', '-t', '4', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', 'out.mp4'],
+      }),
+    });
+    const job = await jobRes.json();
+    assert.equal(jobRes.status, 201);
+    assert.deepEqual(job.needUpload, [], '0 bytes uploaded from Render when co-located mediaRef is used');
+
+    // 4. Run render
+    const runRes = await fetch(`http://127.0.0.1:${rndPort}/jobs/${job.id}/run`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(runRes.status, 202);
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const st = await (await fetch(`http://127.0.0.1:${rndPort}/jobs/${job.id}`, { headers: { Authorization: `Bearer ${token}` } })).json();
+      if (st.status === 'done') break;
+      if (st.status === 'error' || st.status === 'timeout') throw new Error(st.error);
+    }
+
+    // 5. Mint signed direct download URL & fetch directly (Range 206 + full 200)
+    const signRes = await fetch(`http://127.0.0.1:${rndPort}/jobs/${job.id}/sign-download`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ownerId: 'user-1', filename: 'clip-e2e.mp4' }),
+    });
+    const signData = await signRes.json();
+    assert.equal(signRes.status, 200);
+    const dlRes = await fetch(`http://127.0.0.1:${rndPort}${signData.path}`, { headers: { Range: 'bytes=0-1023' } });
+    assert.equal(dlRes.status, 206);
+    const buf = await dlRes.arrayBuffer();
+    assert.equal(buf.byteLength, 1024);
+
+    console.log(`[E2E] audioBytes=${audData.bytes}, segBytes=${segData.bytes}, renderUploadedBytes=0, directRangeBytes=${buf.byteLength}`);
+  } finally {
+    acqProc.kill('SIGKILL');
+    rndProc.kill('SIGKILL');
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});

@@ -43,17 +43,19 @@ test('worker-media-ref signs, verifies, and rejects tampering/expiry/traversal',
 test('evaluateFreeAccess separates 6 pools and gates bonus/cloud fallback by real capacity', () => {
   const healthy = evaluateFreeAccess({ renderPct: 40, freestyleAcqPct: 30, freestyleRenderPct: 20, userCloudExportsThisMonth: 2 });
   assert.equal(healthy.pools.discovery.allowed, true);
-  assert.equal(healthy.pools.browserRender.allowed, true);
+  assert.equal(healthy.pools.browserRender.localUploads, 'unlimited');
+  assert.equal(healthy.pools.browserRender.urlSegments, true);
   assert.equal(healthy.pools.cloudRender.allowed, true);
   assert.equal(healthy.pools.cloudRender.bonusActive, true);
-  assert.equal(healthy.pools.cloudRender.userRemaining, 8); // 6 guaranteed + 4 bonus - 2 used
+  assert.equal(healthy.pools.cloudRender.userRemaining, 4); // 2 base + 4 bonus - 2 used
 
-  const busy = evaluateFreeAccess({ renderPct: 75, freestyleAcqPct: 30, freestyleRenderPct: 20, userCloudExportsThisMonth: 6 });
+  const busy = evaluateFreeAccess({ renderPct: 75, freestyleAcqPct: 30, freestyleRenderPct: 20, userCloudExportsThisMonth: 2 });
   assert.equal(busy.pools.cloudRender.bonusActive, false);
-  assert.equal(busy.pools.cloudRender.allowed, false); // 6 guaranteed used, no bonus at >=70%
-  assert.equal(busy.pools.browserRender.allowed, true); // local browser rendering unaffected
+  assert.equal(busy.pools.cloudRender.allowed, false); // 2 base used, no bonus at >=70%
+  assert.equal(busy.pools.browserRender.localUploads, 'unlimited');
 
   const paused = evaluateFreeAccess({ renderPct: 86, freestyleAcqPct: 30, freestyleRenderPct: 20, userCloudExportsThisMonth: 0 });
   assert.equal(paused.pools.cloudRender.allowed, false);
-  assert.equal(paused.pools.browserRender.allowed, true);
+  assert.equal(paused.pools.browserRender.urlSegments, false); // URL segments also pause at >=85%
+  assert.equal(paused.pools.browserRender.localUploads, 'unlimited');
 });

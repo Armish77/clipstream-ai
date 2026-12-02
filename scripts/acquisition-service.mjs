@@ -50,7 +50,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 
 import {
@@ -61,6 +61,7 @@ import {
 } from '../server/acquisition.js';
 import { qualityFormatSelector } from '../server/acquisition.js';
 import { createUsageLedger, clampCapBytes } from '../server/usage-ledger.js';
+import { signWorkerMediaRef } from '../server/worker-media-ref.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const TOKEN = process.env.ACQUISITION_SERVICE_TOKEN || '';
@@ -90,7 +91,40 @@ const provider = new YtdlpProvider({
   formatSelector: FORMAT,
 });
 const mediaValidator = new MediaValidator({ requireAudio: false });
+const audioMediaValidator = new MediaValidator({ requireVideo: false, requireAudio: true });
 const baseDir = process.env.ACQUISITION_TMP_DIR || path.join(os.tmpdir(), 'viracut-acq-service');
+const SHARED_DIR = process.env.WORKER_SHARED_DIR || '';
+const MEDIA_REF_SECRET = process.env.WORKER_MEDIA_REF_SECRET || '';
+const SHARED_MAX_BYTES = Number(process.env.WORKER_SHARED_MAX_BYTES || 1_000_000_000);
+const SHARED_TTL_MS = Number(process.env.WORKER_SHARED_TTL_MS || 15 * 60_000);
+
+async function enforceSharedQuota() {
+  if (!SHARED_DIR) return;
+  try {
+    await fs.mkdir(SHARED_DIR, { recursive: true });
+    const entries = await fs.readdir(SHARED_DIR, { withFileTypes: true });
+    const now = Date.now();
+    const stats = [];
+    for (const e of entries) {
+      if (!e.isFile()) continue;
+      const p = path.join(SHARED_DIR, e.name);
+      try {
+        const st = await fs.stat(p);
+        if (now - st.mtimeMs > SHARED_TTL_MS) { await fs.rm(p, { force: true }); continue; }
+        stats.push({ p, size: st.size, mtimeMs: st.mtimeMs });
+      } catch {}
+    }
+    let total = stats.reduce((s, x) => s + x.size, 0);
+    if (total > SHARED_MAX_BYTES) {
+      stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const item of stats) {
+        if (total <= SHARED_MAX_BYTES) break;
+        await fs.rm(item.p, { force: true }).catch(() => {});
+        total -= item.size;
+      }
+    }
+  } catch {}
+}
 
 // Persistent monthly budget ledger. The production path mirrors the
 // render worker's /var/lib home; if it is not writable (local dev), fall
@@ -208,9 +242,12 @@ const server = http.createServer(async (req, res) => {
 
         phase = 'download/mux';
         const formatSelector = qualityFormatSelector(payload.quality) || undefined;
+        const section = payload.section && Number.isFinite(payload.section.startSec) && Number.isFinite(payload.section.endSec)
+          ? { startSec: Number(payload.section.startSec), endSec: Number(payload.section.endSec) }
+          : undefined;
         let result;
         try {
-          result = await provider.acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes: cap, timeoutMs: payload.timeoutMs, signal: work.signal, formatSelector });
+          result = await provider.acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes: cap, timeoutMs: payload.timeoutMs, signal: work.signal, formatSelector, section });
         } catch (firstErr) {
           // One fresh attempt on a TIMEOUT only: mirror/redirect targets
           // vary per attempt, and a stalled node otherwise burns the
@@ -227,10 +264,11 @@ const server = http.createServer(async (req, res) => {
           console.warn(`[acq-service] ${jobId} first attempt timed out; retrying once with ${Math.round(remaining / 1000)}s left`);
           const retryDir = path.join(jobDir, 'retry');
           await fs.mkdir(retryDir, { recursive: true });
-          result = await provider.acquire({ jobId, sourceUrl, jobDir: retryDir, maxFileSizeBytes: cap, timeoutMs: remaining - 15_000, signal: work.signal, formatSelector });
+          result = await provider.acquire({ jobId, sourceUrl, jobDir: retryDir, maxFileSizeBytes: cap, timeoutMs: remaining - 15_000, signal: work.signal, formatSelector, section });
         }
         phase = 'media probe';
-        const media = await mediaValidator.validate(result.filePath);
+        const activeValidator = payload.quality === 'audio' ? audioMediaValidator : mediaValidator;
+        const media = await activeValidator.validate(result.filePath);
         if (media.sizeBytes > cap) {
           await fs.rm(jobDir, { recursive: true, force: true });
           return json(res, 413, { error: `Source larger than ${cap} bytes`, code: ERROR_CODES.QUOTA_EXHAUSTED });
@@ -239,6 +277,35 @@ const server = http.createServer(async (req, res) => {
         const stat = await fs.stat(result.filePath);
         probedBytes = stat.size;
         const readyAt = Date.now();
+        if (payload.returnMediaRef && SHARED_DIR && MEDIA_REF_SECRET.length >= 16) {
+          await enforceSharedQuota();
+          const ext = path.extname(result.filePath) || '.mp4';
+          const sharedName = `${jobId}${ext}`;
+          const sharedPath = path.join(SHARED_DIR, sharedName);
+          await fs.copyFile(result.filePath, sharedPath);
+          const buf = await fs.readFile(sharedPath);
+          const sha256 = createHash('sha256').update(buf).digest('hex');
+          const refJobId = String(payload.refJobId || jobId);
+          const mediaRef = signWorkerMediaRef({
+            secret: MEDIA_REF_SECRET,
+            jobId: refJobId,
+            ownerId: String(payload.ownerId || 'anon'),
+            filePath: sharedPath,
+            sha256,
+            ttlMs: SHARED_TTL_MS,
+          });
+          // Co-located handoff: only 1xS crossed Freestyle ingress (0 egress to Render).
+          deliveredBytes = stat.size;
+          return json(res, 200, {
+            mediaRef,
+            refJobId,
+            sha256,
+            bytes: stat.size,
+            durationSec: media.durationSec,
+            title: result.title || '',
+            expiresAt: Date.now() + SHARED_TTL_MS,
+          });
+        }
         phase = 'transfer';
         res.writeHead(200, {
           'Content-Type': 'video/mp4',

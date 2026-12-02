@@ -41,11 +41,15 @@
     </div>
 
     <div class="card">
-      <h2>2. Local Video &rarr; Audio Extraction &rarr; AI Highlights</h2>
+      <h2>2. Direct URL (Audio-First) or Local Video &rarr; AI Highlights</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="url-input" type="url" placeholder="https://www.youtube.com/watch?v=..." style="flex:1;min-width:260px;padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:#090b0f;color:var(--text)" />
+        <button id="btn-url-audio">Acquire Audio &amp; Find Highlights</button>
+      </div>
       <div class="row" style="margin-bottom:10px">
         <input id="file-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
         <button id="btn-synthetic" class="sec">Use Synthetic 6s 720p Clip</button>
-        <button id="btn-transcribe" disabled>Extract Audio &amp; Find Highlights</button>
+        <button id="btn-transcribe" disabled>Extract Chunked Audio &amp; Find Highlights</button>
       </div>
       <div id="clips-list"></div>
     </div>
@@ -77,6 +81,8 @@
     const capsEl = document.getElementById('caps');
     const capsDetailEl = document.getElementById('caps-detail');
     const fileInput = document.getElementById('file-input');
+    const urlInput = document.getElementById('url-input');
+    const btnUrlAudio = document.getElementById('btn-url-audio');
     const btnSynth = document.getElementById('btn-synthetic');
     const btnTranscribe = document.getElementById('btn-transcribe');
     const clipsListEl = document.getElementById('clips-list');
@@ -140,25 +146,59 @@
       capsDetailEl.textContent = JSON.stringify({ secureContext: window.isSecureContext, deviceMemoryGiB: memGiB, hardwareConcurrency: cores, route, cloudAdmission: admission }, null, 2);
     }
 
-    function encodeWav16kMono(audioBuffer) {
+    function encodeWav16kMonoChunks(audioBuffer, maxChunkSec = 600) {
       const targetRate = 16000;
       const srcRate = audioBuffer.sampleRate;
-      const length = Math.floor(audioBuffer.duration * targetRate);
       const ch0 = audioBuffer.getChannelData(0);
-      const buffer = new ArrayBuffer(44 + length * 2);
-      const view = new DataView(buffer);
-      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
-      writeStr(0, 'RIFF'); view.setUint32(4, 36 + length * 2, true); writeStr(8, 'WAVE');
-      writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-      view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-      writeStr(36, 'data'); view.setUint32(40, length * 2, true);
-      for (let i = 0; i < length; i++) {
-        const idx = Math.min(ch0.length - 1, Math.floor(i * (srcRate / targetRate)));
-        const sample = Math.max(-1, Math.min(1, ch0[idx]));
-        view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+      const chunks = [];
+      for (let startSec = 0; startSec < audioBuffer.duration; startSec += maxChunkSec) {
+        const durSec = Math.min(maxChunkSec, audioBuffer.duration - startSec);
+        const length = Math.floor(durSec * targetRate);
+        const buffer = new ArrayBuffer(44 + length * 2);
+        const view = new DataView(buffer);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, 'RIFF'); view.setUint32(4, 36 + length * 2, true); writeStr(8, 'WAVE');
+        writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+        view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+        writeStr(36, 'data'); view.setUint32(40, length * 2, true);
+        const srcStart = Math.floor(startSec * srcRate);
+        for (let i = 0; i < length; i++) {
+          const idx = Math.min(ch0.length - 1, srcStart + Math.floor(i * (srcRate / targetRate)));
+          const sample = Math.max(-1, Math.min(1, ch0[idx]));
+          view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+        }
+        chunks.push({ offsetSec: startSec, blob: new Blob([buffer], { type: 'audio/wav' }) });
       }
-      return new Blob([buffer], { type: 'audio/wav' });
+      return chunks;
     }
+
+    let activeSourceUrl = null;
+    btnUrlAudio.onclick = async () => {
+      const u = urlInput.value.trim();
+      if (!u) return;
+      btnUrlAudio.disabled = true;
+      telemetryEl.textContent = 'Acquiring audio-only stream & transcribing via /api/url-audio-process...';
+      try {
+        const res = await fetch('/api/url-audio-process', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: u, captionLang: 'hinglish' }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'URL audio process failed');
+        activeSourceUrl = u;
+        activeSourceBlob = null;
+        activeClips = data.clips || [];
+        selectedClipIdx = 0;
+        renderClipList();
+        btnRender.disabled = !activeClips.length;
+        telemetryEl.textContent = JSON.stringify({ mode: 'url-audio-first', title: data.title, audioBytes: data.audioBytes, totalDuration: data.totalDuration, clipsFound: activeClips.length }, null, 2);
+      } catch (err) {
+        telemetryEl.textContent = `URL audio error: ${err.message}`;
+      } finally {
+        btnUrlAudio.disabled = false;
+      }
+    };
 
     function renderClipList() {
       clipsListEl.innerHTML = activeClips.map((c, i) => `
@@ -233,21 +273,28 @@
         const arr = await activeSourceBlob.arrayBuffer();
         const audioBuf = await ac.decodeAudioData(arr);
         await ac.close();
-        const wav = encodeWav16kMono(audioBuf);
-        if (wav.size > 25 * 1024 * 1024) throw new Error(`Extracted WAV is ${(wav.size / 1048576).toFixed(1)} MB (>25 MB Groq limit).`);
-        telemetryEl.textContent = `Extracted ${(wav.size / 1048576).toFixed(2)} MB WAV (vs ${(activeSourceBlob.size / 1048576).toFixed(2)} MB video). Uploading audio to /api/transcribe-audio...`;
-        const res = await fetch('/api/transcribe-audio?captionLang=hinglish', {
-          method: 'POST',
-          headers: { 'x-file-name': 'local-audio.wav' },
-          body: wav,
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Transcription failed');
-        activeClips = data.clips || [];
+        const wavChunks = encodeWav16kMonoChunks(audioBuf, 600);
+        telemetryEl.textContent = `Extracted ${wavChunks.length} bounded WAV chunk(s) (<=19.2 MB each). Uploading chunk 1 to /api/transcribe-audio...`;
+        const allClips = [];
+        let totalAudioBytes = 0;
+        for (const ch of wavChunks) {
+          const res = await fetch('/api/transcribe-audio?captionLang=hinglish', {
+            method: 'POST',
+            headers: { 'x-file-name': `chunk-${Math.round(ch.offsetSec)}.wav` },
+            body: ch.blob,
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Transcription failed');
+          totalAudioBytes += data.audioBytes || ch.blob.size;
+          for (const c of (data.clips || [])) {
+            allClips.push({ ...c, startTime: c.startTime + ch.offsetSec });
+          }
+        }
+        activeClips = allClips;
         selectedClipIdx = 0;
         renderClipList();
         btnRender.disabled = !activeClips.length;
-        telemetryEl.textContent = JSON.stringify({ transcriptSource: data.transcriptSource, audioUploadedBytes: data.audioBytes, originalVideoBytes: activeSourceBlob.size, clipsFound: activeClips.length }, null, 2);
+        telemetryEl.textContent = JSON.stringify({ chunks: wavChunks.length, audioUploadedBytes: totalAudioBytes, originalVideoBytes: activeSourceBlob.size, clipsFound: activeClips.length }, null, 2);
       } catch (err) {
         telemetryEl.textContent = `Audio transcription note: ${err.message}. Using fallback clip window for local render test.`;
         setClipsFromFallback(6);
@@ -285,7 +332,7 @@
     btnCancel.onclick = () => { renderAbort?.abort(); };
 
     btnRender.onclick = async () => {
-      if (!activeSourceBlob || !activeClips[selectedClipIdx]) return;
+      if ((!activeSourceBlob && !activeSourceUrl) || !activeClips[selectedClipIdx]) return;
       const clip = activeClips[selectedClipIdx];
       const [W, H] = resSelect.value.split('x').map(Number);
       stage.width = W; stage.height = H;
@@ -293,12 +340,33 @@
       const { signal } = renderAbort;
 
       btnRender.disabled = true; btnCancel.disabled = false; downloadWrap.innerHTML = ''; prog.value = 0;
-      const url = URL.createObjectURL(activeSourceBlob);
+      let url = null;
+      let segmentBytesTransferred = 0;
+      if (activeSourceBlob) {
+        url = URL.createObjectURL(activeSourceBlob);
+      } else {
+        telemetryEl.textContent = 'Fetching on-demand video segment via /api/url-segment-fetch...';
+        const sRes = await fetch('/api/url-segment-fetch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({ url: activeSourceUrl, startSec: Math.max(0, clip.startTime - 2), endSec: clip.startTime + clip.duration + 2 }),
+        });
+        const sData = await sRes.json();
+        if (!sRes.ok) {
+          btnRender.disabled = false; btnCancel.disabled = true;
+          telemetryEl.textContent = `Segment fetch failed: ${sData.error}`;
+          return;
+        }
+        url = sData.segmentUrl;
+        segmentBytesTransferred = sData.bytes || 0;
+      }
       const vid = document.createElement('video');
+      vid.crossOrigin = 'anonymous';
       vid.src = url;
       vid.playsInline = true;
       await new Promise((res, rej) => { vid.onloadedmetadata = res; vid.onerror = rej; });
-      const clipStart = Math.min(clip.startTime || 0, Math.max(0, vid.duration - 1));
+      const clipStart = activeSourceBlob ? Math.min(clip.startTime || 0, Math.max(0, vid.duration - 1)) : Math.min(2, Math.max(0, vid.duration - 1));
       const clipDur = Math.min(clip.duration || 5, Math.max(1, vid.duration - clipStart));
       vid.currentTime = clipStart;
       await new Promise(res => { vid.onseeked = res; });
@@ -361,7 +429,8 @@
         wallSeconds: Number(elapsedSec.toFixed(2)),
         effectiveFps: Number((frames / Math.max(0.01, elapsedSec)).toFixed(1)),
         audioSynced: audioDest.stream.getAudioTracks().length > 0,
-        serverVideoBytesUsed: 0,
+        segmentBytesTransferred,
+        serverVideoBytesUsed: activeSourceBlob ? 0 : segmentBytesTransferred,
       }, null, 2);
 
       const a = document.createElement('a');
