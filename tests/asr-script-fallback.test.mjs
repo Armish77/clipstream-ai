@@ -7,8 +7,10 @@
 //    vs 56.8% auto / 42.8% always-forced; English preservation 44.9%
 //    (best of the three); zero flips.
 //  - The Groq path carries the same retry behind
-//    CLIPSTREAM_GROQ_SCRIPT_FALLBACK, DEFAULT OFF, until the hosted A/B
-//    verifies Groq-side behaviour (gate from round 3).
+//    CLIPSTREAM_GROQ_SCRIPT_FALLBACK. It shipped default-off until the
+//    hosted A/B verified Groq-side behaviour; the owner enabled it by
+//    default on 2026-12-02 (REPORT_HOSTED_GROQ.md), with the env flag
+//    kept as the explicit-off rollback switch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -70,11 +72,15 @@ test('local path retries via the fallback wrapper at both call sites', () => {
     'retry must force Hindi exactly once');
 });
 
-test('Groq script fallback is present but default-off', () => {
+test('Groq script fallback is default-on with an explicit-off rollback switch', () => {
   const src = fs.readFileSync(workerPath, 'utf8');
   assert.ok(src.includes('CLIPSTREAM_GROQ_SCRIPT_FALLBACK'), 'env flag must gate the Groq retry');
-  assert.ok(src.includes('os.environ.get("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", "").lower() in ("1", "on", "true")'),
-    'flag must default to off (empty default, explicit on-values only)');
+  assert.ok(src.includes('def groq_script_fallback_enabled():'), 'a single switch helper must decide');
+  assert.ok(src.includes('return setting not in ("0", "off", "false", "no")'),
+    'default must be ON; only explicit off values restore auto-only behaviour');
+  assert.ok(src.includes('and groq_script_fallback_enabled()'), 'the retry must consult the switch');
+  assert.ok(!src.includes('os.environ.get("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", "").lower() in ("1", "on", "true")'),
+    'the old default-off gate must be gone');
   assert.ok(src.includes('base_fields + [("language", "hi")] + word_and_segment'),
     'Groq retry must re-post with forced Hindi');
 });

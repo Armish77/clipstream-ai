@@ -203,18 +203,20 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
         if payload is None:
             raise RuntimeError(f"Groq ASR request failed: {last_error}")
 
-        # Opt-in script fallback (caption-intel round 4): when the auto
+        # Script fallback (caption-intel round 4 + hosted verification
+        # 2026-12-02, caption-intel/REPORT_HOSTED_GROQ.md): when the auto
         # decode flipped Hindi/Hinglish speech into Arabic script, retry
-        # once with language="hi". Locally (same model weights) the
-        # flip-triggered composite beat both pure auto (WER 56.8%) and
-        # always-forced Hindi (42.8%) at 41.7%, with the best English
-        # preservation. DEFAULT OFF: the hosted path stays byte-identical
-        # until the hosted A/B (caption-intel/scripts4/
-        # groq_hosted_check4.py) verifies Groq-side behaviour. Enable
-        # with CLIPSTREAM_GROQ_SCRIPT_FALLBACK=on.
+        # once with language="hi". Hosted held-out measurement (the full
+        # 188-request benchmark, whisper-large-v3): flip-fallback WER
+        # 46.2% vs 61.4% for the auto decode production used before, with
+        # zero flipped utterances and the best English preservation of
+        # the hosted variants. Owner decision 2026-12-02: DEFAULT ON.
+        # Rollback: set CLIPSTREAM_GROQ_SCRIPT_FALLBACK=off (or false /
+        # 0 / no) to restore the previous auto-only behaviour exactly;
+        # see groq_script_fallback_enabled().
         if (
             caption_mode == "hinglish"
-            and os.environ.get("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", "").lower() in ("1", "on", "true")
+            and groq_script_fallback_enabled()
             and any(contains_arabic_script(seg.get("text")) for seg in (payload.get("segments") or []))
         ):
             try:
@@ -330,6 +332,18 @@ def is_unreliable_segment(no_speech, log_probability):
 # rounds 2-4: 15/60 held-out code-switched utterances flipped under
 # auto at large-v3). Devanagari and Latin text never match these ranges.
 ARABIC_SCRIPT_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+
+def groq_script_fallback_enabled():
+    """Whether the Groq Hinglish decode may retry once with forced Hindi
+    after an Arabic-script flip. DEFAULT ON (owner decision 2026-12-02,
+    backed by caption-intel/REPORT_HOSTED_GROQ.md). An operator rollback
+    sets CLIPSTREAM_GROQ_SCRIPT_FALLBACK to an explicit off value
+    ("0" / "off" / "false" / "no"), which restores the previous
+    auto-only Groq behaviour exactly; every other value, including an
+    unset variable, keeps the fallback enabled."""
+    setting = os.environ.get("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", "").strip().lower()
+    return setting not in ("0", "off", "false", "no")
 
 
 def contains_arabic_script(text):
