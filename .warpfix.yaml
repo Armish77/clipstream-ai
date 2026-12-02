@@ -1,0 +1,67 @@
+
+# Clipvoro — WarpFix Configuration
+
+review:
+  profile: assertive
+  auto_review: true
+
+  path_instructions:
+    - glob: "server/auth.js"
+      instruction: "Audit authentication, sessions, signing secrets and authorization."
+
+    - glob: "server/billing.js"
+      instruction: "Audit wallet security, credit accounting, race conditions, idempotency and durable persistence."
+
+    - glob: "server/ad-rewards.js"
+      instruction: "Check reward fraud, token security and replay protection."
+
+    - glob: "server/persist.js"
+      instruction: "Check database integrity, TLS, concurrency and data-loss risks."
+
+    - glob: "server/**"
+      instruction: "Check SSRF, command injection, path traversal, media ownership, memory leaks and resource exhaustion."
+
+    - glob: "editor-studio/**"
+      instruction: "Check rendering security, timestamp accuracy, resource limits, validation and performance."
+
+    - glob: "tests/**"
+      instruction: "Verify meaningful coverage, regression protection and security edge cases. Flag weakened or skipped tests."
+
+    - glob: ".github/workflows/**"
+      instruction: "Check CI security, secret exposure and unauthorized deployment."
+
+  ignore_paths:
+    - "node_modules/**"
+    - "dist/**"
+    - "*.min.js"
+
+repair:
+  auto_fix: false
+  min_confidence: 90
+  skip_branches:
+    - "main"
+    - "master"
+    - "release/*"
+    - "v3/*"
+    - "production-*"
+
+analysis:
+  dead_code: true
+  security_scan: true
+  predictive_ci: true
+
+quality_gates:
+  - name: "Security preservation"
+    rule: "Never weaken authentication, authorization or wallet security."
+
+  - name: "Regression integrity"
+    rule: "Never remove or weaken tests to hide failures."
+
+  - name: "Zero additional cost"
+    rule: "Flag paid dependencies and new recurring infrastructure expenses."
+
+  - name: "Secret protection"
+    rule: "Reject hardcoded credentials and predictable signing secrets."
+
+chat:
+  enabled: true
