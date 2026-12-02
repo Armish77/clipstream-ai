@@ -888,14 +888,22 @@ async function ensureFillerLoop(size = '1080x740', clipKey = '') {
   if (fs.existsSync(GAMEPLAY_FILE)) return GAMEPLAY_FILE;
   if (size === '1080x960') {
     const library = podcastGames.map(game => path.join(PUBLIC_DIR, 'assets', 'gameplay', game + '.mp4')).filter(file => fs.existsSync(file));
-    const seed = createHash('sha256').update(clipKey).digest().readUInt32BE();
-    return library.length ? library[seed % library.length] : path.join(PUBLIC_DIR, 'assets', 'sky-parkour.mp4');
+    if (library.length) {
+      const seed = createHash('sha256').update(clipKey).digest().readUInt32BE();
+      return library[seed % library.length];
+    }
+    // No gameplay library installed: fall through to the generated loop
+    // below. This branch previously returned assets/sky-parkour.mp4, a
+    // file that was never shipped, so every podcast render died opening
+    // its second input ("Error opening input file .../sky-parkour.mp4:
+    // No such file or directory") while framing and other templates —
+    // which use this generated loop — rendered fine.
   }
-  const generated = path.join(DATA_DIR, 'filler-loop.mp4');
+  const generated = path.join(DATA_DIR, size === '1080x740' ? 'filler-loop.mp4' : `filler-loop-${size}.mp4`);
   if (fs.existsSync(generated)) return generated;
   if (pendingFillerLoops.has(generated)) return pendingFillerLoops.get(generated);
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const source = 'gradients=s=1080x740:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008';
+  const source = `gradients=s=${size}:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008`;
   const temp = path.join(DATA_DIR, `filler-${randomBytes(8).toString('hex')}.mp4`);
   const render = new Promise((resolve, reject) => {
     execFile('ffmpeg', ['-y', '-f', 'lavfi', '-i', source, '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', temp],
@@ -5511,6 +5519,7 @@ if (BOOT_SERVICES) server.listen(PORT, () => console.log(`🚀 ClipStream AI Eng
 export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, devanagariToHinglish, convertSubtitle, makeKaraokeCues };
 export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
 export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAGE };
+export { ensureFillerLoop };
 export { analyzeLocalNarrativeMoments };
 export { resolveAsrCacheConfig, transcribeCachedSource };
 export { buildCleanupPlan, planSpeechCleanup };
