@@ -2214,9 +2214,30 @@ async function noteAsrEgress(file, captionMode = null) {
 }
 
 const pendingTranscripts = new Map();
+// Effective ASR configuration for cache identity. This mirrors
+// server/asr_worker.py and MUST be kept in sync with it:
+//  - groq_script_fallback_enabled(): CLIPSTREAM_GROQ_SCRIPT_FALLBACK,
+//    stripped and lower-cased, is OFF only for '0'/'off'/'false'/'no';
+//    every other value (including unset) is ON.
+//  - main(): backend = (CLIPSTREAM_ASR_BACKEND || '').lower-cased and
+//    groq_key = (GROQ_API_KEY || '').strip(); the route is 'local' when
+//    backend == 'local' or there is no Groq key, 'groq' when a key is
+//    present and backend == 'groq', and 'groq-auto' when a key is present
+//    and backend is neither 'local' nor 'groq' (Groq with local fallback).
+// Transcripts produced under different effective configurations are not
+// interchangeable, so both components are part of the cache identity.
+function resolveAsrCacheConfig(env = process.env) {
+  const fallbackSetting = (env.CLIPSTREAM_GROQ_SCRIPT_FALLBACK || '').trim().toLowerCase();
+  const fallbackComponent = ['0', 'off', 'false', 'no'].includes(fallbackSetting) ? 'fb-off' : 'fb-on';
+  const backend = (env.CLIPSTREAM_ASR_BACKEND || '').toLowerCase();
+  const groqKey = (env.GROQ_API_KEY || '').trim();
+  const backendComponent = (backend === 'local' || !groqKey) ? 'local' : (backend === 'groq' ? 'groq' : 'groq-auto');
+  return { backendComponent, fallbackComponent };
+}
 async function transcribeCachedSource(file, language) {
   const stat = await fs.promises.stat(file);
-  const identity = ['caption-v3', stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3'].join('|');
+  const { backendComponent, fallbackComponent } = resolveAsrCacheConfig();
+  const identity = ['caption-v4', stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3', backendComponent, fallbackComponent].join('|');
   const sidecar = file + '.' + language + '.asr.json';
   const saved = readJsonFile(sidecar, null);
   if (saved?.identity === identity && saved.result?.segments?.length) return saved.result;
@@ -5491,6 +5512,7 @@ export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, 
 export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
 export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAGE };
 export { analyzeLocalNarrativeMoments };
+export { resolveAsrCacheConfig, transcribeCachedSource };
 export { buildCleanupPlan, planSpeechCleanup };
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
