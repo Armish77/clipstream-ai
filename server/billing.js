@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'path';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
@@ -59,6 +60,11 @@ export function createBillingManager(dataDir, persister = null) {
     }
   }
 
+  const walletContext = new AsyncLocalStorage();
+  const normalizeStore = parsed => ({
+    ...Object.fromEntries(mapFields.map(key => [key, ownRecords(parsed[key])])),
+    ...Object.fromEntries(listFields.map(key => [key, parsed[key] || []])),
+  });
   let storeSeen = false;
   const storeUnavailable = () => Object.assign(new Error('Wallet storage is temporarily unavailable.'), { code: 'BILLING_STORE_UNAVAILABLE', status: 503 });
   function requireWalletWrites() {
@@ -67,6 +73,8 @@ export function createBillingManager(dataDir, persister = null) {
 
 
   function loadStore({ allowLocalRestore = false } = {}) {
+    const transaction = walletContext.getStore();
+    if (transaction) return normalizeStore(structuredClone(transaction.snapshot));
     if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
     let raw;
     try {
@@ -79,15 +87,18 @@ export function createBillingManager(dataDir, persister = null) {
     storeSeen = true;
     try {
       const parsed = validateWalletSnapshot(JSON.parse(raw));
-      return {
-        ...Object.fromEntries(mapFields.map(key => [key, ownRecords(parsed[key])])),
-        ...Object.fromEntries(listFields.map(key => [key, parsed[key] || []])),
-      };
+      return normalizeStore(parsed);
     } catch { throw storeUnavailable(); }
   }
 
   function saveStore(store) {
     requireWalletWrites();
+    const transaction = walletContext.getStore();
+    if (transaction) {
+      transaction.snapshot = store;
+      transaction.dirty = true;
+      return;
+    }
     if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
     const tmp = walletsFile + '.' + randomBytes(8).toString('hex') + '.tmp';
     let walletVersion;
@@ -335,6 +346,7 @@ export function createBillingManager(dataDir, persister = null) {
     const wallet = getOrCreateWallet(rawWalletId);
     const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
     const res = await fetch('https://api.razorpay.com/v1/orders', {
+      signal: AbortSignal.timeout(8000),
       method: 'POST',
       headers: {
         Authorization: `Basic ${auth}`,
@@ -407,6 +419,7 @@ export function createBillingManager(dataDir, persister = null) {
     const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
     try {
       const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+        signal: AbortSignal.timeout(8000),
         headers: { Authorization: `Basic ${auth}` },
       });
       const order = await res.json();
@@ -837,7 +850,7 @@ export function createBillingManager(dataDir, persister = null) {
     };
   }
 
-  return {
+  const manager = {
     packs: CREDIT_PACKS,
     isGatewayConfigured,
     isEnforced,
@@ -866,4 +879,27 @@ export function createBillingManager(dataDir, persister = null) {
     grantAdCredit,
     claimReferral,
   };
+  if (!persister?.walletTransaction) return manager;
+  const transact = operation => persister.walletTransaction(tx => walletContext.run(tx, operation));
+  for (const name of [
+    'getOrCreateWallet', 'getWalletSummary', 'revealRecoveryCode', 'adminPaymentSummary',
+    'recentTransactions', 'isPaidWallet', 'restoreWallet', 'createOrder', 'verifyAndCredit',
+    'grantCredits', 'applyAdminCredits', 'listAdminCreditLedger', 'handleWebhook',
+    'recordRefund', 'updateRefundStatus', 'listRefunds', 'grantAdCredit', 'claimReferral',
+  ]) {
+    const method = manager[name];
+    manager[name] = (...args) => transact(() => method(...args));
+  }
+  manager.reserveExport = async (...args) => {
+    let hold;
+    try { await transact(() => { hold = reserveExport(...args); }); }
+    catch (error) { hold?.release(); throw error; }
+    if (!hold) return null;
+    let settlement;
+    return { release: hold.release, commit: () => {
+      settlement ??= transact(hold.commit).finally(hold.release);
+      return settlement;
+    } };
+  };
+  return manager;
 }

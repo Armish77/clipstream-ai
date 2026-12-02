@@ -45,6 +45,49 @@ export function createPersister(dataDir, options = {}) {
   const hydrated = new Set();
   const walletMarker = path.join(dataDir, 'wallets.pending-sync');
 
+  const transactionalWallets = process.env.CLIPVORO_TRANSACTIONAL_WALLETS === '1';
+  const walletUnavailable = () => Object.assign(new Error('Wallet storage is temporarily unavailable.'), {
+    code: 'BILLING_STORE_UNAVAILABLE', status: 503,
+  });
+
+  async function walletTransaction(operation) {
+    if (!pool || !ready || unavailable.has('wallets.json')) throw walletUnavailable();
+    let client;
+    try { client = await pool.connect(); }
+    catch { throw walletUnavailable(); }
+    let committed = false;
+    let discard = false;
+    async function query(sql, parameters) {
+      try { return await client.query(sql, parameters); }
+      catch { discard = true; throw walletUnavailable(); }
+    }
+    try {
+      await query('BEGIN');
+      await query('SET LOCAL synchronous_commit = on');
+      await query("SET LOCAL lock_timeout = '5s'");
+      const result = await query('SELECT v FROM viracut_state WHERE k = $1 FOR UPDATE', ['wallets.json']);
+      let snapshot;
+      try { snapshot = validateWalletSnapshot(result.rows[0]?.v); }
+      catch { throw walletUnavailable(); }
+      const transaction = { snapshot, dirty: false };
+      const value = await operation(transaction);
+      if (transaction.dirty) {
+        try { validateWalletSnapshot(transaction.snapshot); }
+        catch { throw walletUnavailable(); }
+        await query('UPDATE viracut_state SET v = $2::jsonb, updated_at = NOW() WHERE k = $1',
+          ['wallets.json', JSON.stringify(transaction.snapshot)]);
+      }
+      await query('COMMIT');
+      committed = true;
+      return value;
+    } finally {
+      if (!committed) {
+        try { await client.query('ROLLBACK'); } catch { discard = true; }
+      }
+      client.release(discard);
+    }
+  }
+
   function beginWalletWrite() {
     if (!pool) return null;
     const version = randomBytes(16).toString('hex');
@@ -62,6 +105,7 @@ export function createPersister(dataDir, options = {}) {
       ...postgresOptions(dbUrl),
       max: 3,
       idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
     });
     pool.on('error', () => console.warn('Postgres pool connection error.'));
   }
@@ -89,6 +133,7 @@ export function createPersister(dataDir, options = {}) {
 
       for (const file of files) {
         if (unavailable.has(file)) continue;
+        if (transactionalWallets && file === 'wallets.json') continue;
         const target = path.join(dataDir, file);
         if (byKey.has(file)) {
           const val = byKey.get(file);
@@ -143,7 +188,7 @@ export function createPersister(dataDir, options = {}) {
   const pending = new Set();
 
   function sync(file, value, walletVersion = null) {
-    if (!pool || !ready || unavailable.has(file)) return;
+    if (!pool || !ready || unavailable.has(file) || (transactionalWallets && file === 'wallets.json')) return;
     hydrated.add(file);
     const payload = file.endsWith('.key') ? { secret: String(value || '').trim() } : value;
     const prev = chains.get(file) || Promise.resolve();
@@ -174,7 +219,7 @@ export function createPersister(dataDir, options = {}) {
   }
 
   return {
-    init, sync, close, beginWalletWrite, isEnabled: () => Boolean(pool && ready),
+    init, sync, close, beginWalletWrite, walletTransaction: transactionalWallets ? walletTransaction : null, isEnabled: () => Boolean(pool && ready),
     isConfigured: () => Boolean(pool),
     fileAvailable: file => !pool || (ready && !unavailable.has(file)),
     hasSnapshot: file => hydrated.has(file),

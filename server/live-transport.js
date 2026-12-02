@@ -165,7 +165,7 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
         }
       };
       if (action === 'clip' || action === 'clip-peak') {
-        hold = user.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(user.walletId, 'Remote live clip');
+        hold = user.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : await billing.reserveExport(user.walletId, 'Remote live clip');
         if (!hold) return sendJson(res, 402, { error: 'No export credit available.' }), true;
         const reservation = hold;
         const job = enqueue(owner, async signal => {
@@ -191,7 +191,7 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
             }
             if (state.clip?.status !== 'ready' || (remoteId && state.status !== 'done')) throw Error('Live render unsuccessful.');
             rewrite(state.clip);
-            const settled = reservation.commit();
+            const settled = await reservation.commit();
             return { clip: state.clip, credits: settled.credits };
           } finally { reservation.release(); }
         });
@@ -215,7 +215,7 @@ export function createLiveTransport({ mode, token, workerUrl, allowedSources = '
       };
       if (entitlements && mode === 'control' && action === 'start') {
         let wallet = null;
-        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        try { wallet = await billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
         const tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
         if (!tier) {
           return sendJson(res, 403, { error: 'Live clipping is a paid feature. Try the free interactive demo on this page, or top up any credit pack to unlock live minutes.' }), true;

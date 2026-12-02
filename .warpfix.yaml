@@ -1,67 +1,46 @@
-
-# Clipvoro — WarpFix Configuration
+version: 1
 
 review:
   profile: assertive
   auto_review: true
-
   path_instructions:
-    - glob: "server/auth.js"
-      instruction: "Audit authentication, sessions, signing secrets and authorization."
-
-    - glob: "server/billing.js"
-      instruction: "Audit wallet security, credit accounting, race conditions, idempotency and durable persistence."
-
-    - glob: "server/ad-rewards.js"
-      instruction: "Check reward fraud, token security and replay protection."
-
-    - glob: "server/persist.js"
-      instruction: "Check database integrity, TLS, concurrency and data-loss risks."
-
     - glob: "server/**"
-      instruction: "Check SSRF, command injection, path traversal, media ownership, memory leaks and resource exhaustion."
-
-    - glob: "editor-studio/**"
-      instruction: "Check rendering security, timestamp accuracy, resource limits, validation and performance."
-
-    - glob: "tests/**"
-      instruction: "Verify meaningful coverage, regression protection and security edge cases. Flag weakened or skipped tests."
-
+      instruction: "Review authentication and authorization, wallet and credit integrity, webhook verification, replay resistance, database transactions and TLS, SSRF, media ownership, safe paths, and command arguments. Flag failures that can disclose or mutate another account's state."
+    - glob: "scripts/**"
+      instruction: "Review worker authentication, redirect and egress policy, resource caps, cancellation, retention, and partial-file cleanup."
     - glob: ".github/workflows/**"
-      instruction: "Check CI security, secret exposure and unauthorized deployment."
-
+      instruction: "Check CI permissions, secret handling, production branch protection, and unexpected pushes or deployments. Flag any new recurring expense."
+    - glob: "editor-studio/**"
+      instruction: "Review ownership, saved projects, session isolation, timestamp accuracy, validation and render limits. Flag regressions without rewriting Studio."
+    - glob: "tests/**"
+      instruction: "Preserve existing assertions. Require meaningful regression coverage for security fixes, concurrent requests, failures, and cross-platform fixtures."
+    - glob: "public/**"
+      instruction: "Review media authorization assumptions, accessibility, playback and export regressions."
+    - glob: "**/*studio*"
+      instruction: "Check Editor Studio ownership, session isolation, saved project integrity, and render limits. Treat this as review scope only."
+    - glob: "deploy/**"
+      instruction: "Check secrets handling, health checks, immutable dependencies, and CPU, RAM, disk and transfer limits."
+    - glob: "Dockerfile"
+      instruction: "Review runtime dependency integrity, startup behavior, private file exclusions, and free-tier resource impact."
   ignore_paths:
-    - "node_modules/**"
     - "dist/**"
+    - "node_modules/**"
     - "*.min.js"
 
 repair:
   auto_fix: false
-  min_confidence: 90
   skip_branches:
     - "main"
     - "master"
     - "release/*"
-    - "v3/*"
     - "production-*"
+    - "v3/*"
+    - "v3/**"
+    - "feature/editor-studio"
 
 analysis:
-  dead_code: true
   security_scan: true
   predictive_ci: true
 
-quality_gates:
-  - name: "Security preservation"
-    rule: "Never weaken authentication, authorization or wallet security."
-
-  - name: "Regression integrity"
-    rule: "Never remove or weaken tests to hide failures."
-
-  - name: "Zero additional cost"
-    rule: "Flag paid dependencies and new recurring infrastructure expenses."
-
-  - name: "Secret protection"
-    rule: "Reject hardcoded credentials and predictable signing secrets."
-
 chat:
-  enabled: true
+  enabled: false

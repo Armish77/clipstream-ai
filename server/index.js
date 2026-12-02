@@ -3192,6 +3192,15 @@ const remoteLive = createLiveTransport({
 });
 const adRewards = createAdRewards();
 const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch(error => {
+    if (res.headersSent) return res.destroy();
+    if (error?.code === 'BILLING_STORE_UNAVAILABLE') return sendJson(res, 503, { error: error.message, code: error.code });
+    console.error('Unhandled HTTP request failure.', error?.name);
+    sendJson(res, 500, { error: 'Unexpected server error.' });
+  });
+});
+
+async function handleRequest(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Bandwidth accounting: count every byte this response carries (plus a
   // per-response overhead estimate). Attribution defaults to the route
@@ -3236,7 +3245,7 @@ const server = http.createServer((req, res) => {
       let tier = null;
       if (user) {
         let wallet = null;
-        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        try { wallet = await billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
         tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
       }
       controlCanStart = Boolean(
@@ -3255,7 +3264,7 @@ const server = http.createServer((req, res) => {
       const user = auth.getSessionUser(req);
       if (user) {
         let wallet = null;
-        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        try { wallet = await billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
         const tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
         if (tier) {
           liveUsage = liveEntitlements
@@ -3450,9 +3459,9 @@ const server = http.createServer((req, res) => {
   // tier an infinite allowance) PLUS unlimited:true when the session is
   // the founder's own. Defect 14: the summary never carries the raw
   // recovery code — only the masked form + hasRecoveryCode (see billing).
-  function walletSummaryFor(walletId, sessionUser) {
+  async function walletSummaryFor(walletId, sessionUser) {
     if (!walletId) return null;
-    const summary = billing.getWalletSummary(walletId);
+    const summary = await billing.getWalletSummary(walletId);
     if (sessionUser?.isAdmin && sessionUser.walletId === walletId) {
       return { ...summary, unlimited: true };
     }
@@ -3470,26 +3479,26 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/auth/me' && req.method === 'GET') {
     const user = auth.getSessionUser(req);
     const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
-    const wallet = user ? walletSummaryFor(user.walletId, user) : null;
+    const wallet = user ? await walletSummaryFor(user.walletId, user) : null;
     sendJson(res, 200, { user, googleEnabled, oauthEnabled: googleEnabled, wallet });
     return;
   }
   if (url.pathname === '/api/auth/register' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       const user = auth.registerUser(payload.email, payload.password, payload.name);
       auth.setSessionHeader(res, user, req);
-      const wallet = walletSummaryFor(user.walletId, user);
+      const wallet = await walletSummaryFor(user.walletId, user);
       sendJson(res, 200, { ok: true, user, wallet });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/auth/login' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       const user = auth.loginUser(payload.email, payload.password);
       auth.setSessionHeader(res, user, req);
-      const wallet = walletSummaryFor(user.walletId, user);
+      const wallet = await walletSummaryFor(user.walletId, user);
       sendJson(res, 200, { ok: true, user, wallet });
-    }).catch(err => sendJson(res, 401, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 401, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
@@ -3543,10 +3552,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/admin/overview' && req.method === 'GET') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
-    const users = auth.listUsers().map(u => ({
+    const users = await Promise.all(auth.listUsers().map(async u => ({
       ...u,
-      credits: u.isAdmin ? 999999 : billing.getOrCreateWallet(u.walletId).credits,
-    }));
+      credits: u.isAdmin ? 999999 : (await billing.getOrCreateWallet(u.walletId)).credits,
+    })));
     const cookiesPath = path.join(DATA_DIR, "cookies.txt");
     sendJson(res, 200, {
       ok: true,
@@ -3563,10 +3572,10 @@ const server = http.createServer((req, res) => {
         cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
         proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
         // Exact payment ledger aggregates + recorded credit consumption.
-        ...billing.adminPaymentSummary(),
+        ...await billing.adminPaymentSummary(),
       },
       // Recent wallet transactions across all wallets (recorded history).
-      transactions: billing.recentTransactions({ limit: 25 }),
+      transactions: await billing.recentTransactions({ limit: 25 }),
       // One shared view of the three resource budgets (acquisition bytes,
       // render-worker quota ledger, live mode) for the owner console.
       resources: {
@@ -3608,13 +3617,13 @@ const server = http.createServer((req, res) => {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
     const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-    const matches = auth.listUsers()
+    const matches = await Promise.all(auth.listUsers()
       .filter(u => !q || u.email.toLowerCase().includes(q) || String(u.name || '').toLowerCase().includes(q) || String(u.id).includes(q) || u.walletId.toLowerCase().includes(q))
       .slice(0, 25)
-      .map(u => {
-        const w = u.isAdmin ? { credits: 999999, isPaid: true, planName: 'Founder' } : billing.getOrCreateWallet(u.walletId);
+      .map(async u => {
+        const w = u.isAdmin ? { credits: 999999, isPaid: true, planName: 'Founder' } : await billing.getOrCreateWallet(u.walletId);
         return { id: u.id, email: u.email, name: u.name, isAdmin: u.isAdmin, walletId: u.walletId, credits: w.credits, isPaid: Boolean(w.isPaid), planName: w.planName || null, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt };
-      });
+      }));
     sendJson(res, 200, { ok: true, users: matches });
     return;
   }
@@ -3622,22 +3631,22 @@ const server = http.createServer((req, res) => {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
     const sign = url.pathname.endsWith('/grant') ? 1 : -1;
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       const target = auth.listUsers().find(u => String(u.id) === String(payload?.userId || '') || u.email.toLowerCase() === String(payload?.userId || '').trim().toLowerCase() || u.walletId === String(payload?.userId || ''));
       if (!target) { sendJson(res, 404, { error: 'User not found.' }); return; }
       if (target.isAdmin) { sendJson(res, 400, { error: 'The Founder account already has unlimited credits; complimentary grants do not apply.' }); return; }
       const amount = Number(payload?.amount);
       if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) { sendJson(res, 400, { error: 'Enter a whole-number amount between 1 and 1,000,000.' }); return; }
-      const result = billing.applyAdminCredits({ walletId: target.walletId, delta: sign * amount, reason: payload?.reason || '', txId: payload?.txId, adminEmail: me.email });
+      const result = await billing.applyAdminCredits({ walletId: target.walletId, delta: sign * amount, reason: payload?.reason || '', txId: payload?.txId, adminEmail: me.email });
       sendJson(res, 200, { ok: true, user: { id: target.id, email: target.email, name: target.name }, ...result });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/admin/credits/history' && req.method === 'GET') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
     const byWallet = new Map(auth.listUsers().map(u => [u.walletId, { email: u.email, name: u.name }]));
-    const { total, entries } = billing.listAdminCreditLedger({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
+    const { total, entries } = await billing.listAdminCreditLedger({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
     sendJson(res, 200, { ok: true, total, entries: entries.map(e => ({ ...e, user: byWallet.get(e.walletId) || null })) });
     return;
   }
@@ -3649,20 +3658,20 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/admin/refunds' && req.method === 'POST') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       try {
         const result = payload?.status
-          ? billing.updateRefundStatus({ txId: payload.txId, status: payload.status, adminEmail: me.email })
-          : billing.recordRefund({ txId: payload?.txId, paymentId: payload?.paymentId, amountInr: payload?.amountInr, reason: payload?.reason || '', adminEmail: me.email });
+          ? await billing.updateRefundStatus({ txId: payload.txId, status: payload.status, adminEmail: me.email })
+          : await billing.recordRefund({ txId: payload?.txId, paymentId: payload?.paymentId, amountInr: payload?.amountInr, reason: payload?.reason || '', adminEmail: me.email });
         sendJson(res, 200, { ok: true, ...result });
-      } catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+      } catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/admin/refunds' && req.method === 'GET') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
-    const { total, entries } = billing.listRefunds({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
+    const { total, entries } = await billing.listRefunds({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
     sendJson(res, 200, { ok: true, total, entries });
     return;
   }
@@ -3697,12 +3706,12 @@ function appendWatermarkToAss(assText, durationSec) {
       const id = String(payload?.challengeId || '');
       const adToken = adRewards.unlock(id);
       sendJson(res, 200, { ok: true, adToken, expiresInSec: 1800 });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
 
   if (url.pathname === '/api/referral/claim' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       const sessUser = auth.getSessionUser(req);
       const walletId = sessUser?.walletId || payload?.walletId;
       // Account wallet ids are derivable from the owner's email: an
@@ -3712,9 +3721,9 @@ function appendWatermarkToAss(assText, durationSec) {
       if (!sessUser && (billing.isAccountWalletId(walletId) || billing.isAccountWalletId(payload?.referrerId))) {
         throw new Error('Sign in to use an account wallet in a referral claim.');
       }
-      const result = billing.claimReferral(walletId, payload?.referrerId);
+      const result = await billing.claimReferral(walletId, payload?.referrerId);
       sendJson(res, 200, withoutRecoveryCode(result));
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
 
@@ -3764,14 +3773,14 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
       }
-      sendJson(res, 200, { success: true, ...walletSummaryFor(walletId, sessUser) });
+      sendJson(res, 200, { success: true, ...await walletSummaryFor(walletId, sessUser) });
     } catch (err) {
-      sendJson(res, 400, { error: err.message });
+      sendJson(res, err.status || 400, { error: err.message });
     }
     return;
   }
   if (url.pathname === '/api/billing/reveal-recovery' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       try {
         // The raw recovery code leaves the server ONLY here, on explicit
         // user action, under exactly the same authorization as wallet
@@ -3788,9 +3797,9 @@ function appendWatermarkToAss(assText, durationSec) {
           sendJson(res, 400, { error: 'A wallet id is required.' });
           return;
         }
-        sendJson(res, 200, { success: true, ...billing.revealRecoveryCode(walletId) });
-      } catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+        sendJson(res, 200, { success: true, ...await billing.revealRecoveryCode(walletId) });
+      } catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/billing/guest-wallet' && req.method === 'POST') {
@@ -3799,14 +3808,14 @@ function appendWatermarkToAss(assText, durationSec) {
     // client-minted ids keep working unchanged.
     try {
       const walletId = billing.mintGuestWalletId();
-      sendJson(res, 200, { success: true, ...walletSummaryFor(walletId, null) });
+      sendJson(res, 200, { success: true, ...await walletSummaryFor(walletId, null) });
     } catch (err) {
-      sendJson(res, 400, { error: err.message });
+      sendJson(res, err.status || 400, { error: err.message });
     }
     return;
   }
   if (url.pathname === '/api/billing/restore' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       try {
         // A recovery code for an ACCOUNT wallet may only be exercised by
         // that account's own session: account holders recover by signing
@@ -3822,10 +3831,10 @@ function appendWatermarkToAss(assText, durationSec) {
             return;
           }
         }
-        sendJson(res, 200, { success: true, ...withoutRecoveryCode(billing.restoreWallet(payload.recoveryCode)) });
+        sendJson(res, 200, { success: true, ...withoutRecoveryCode(await billing.restoreWallet(payload.recoveryCode)) });
       }
-      catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+      catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/billing/create-order' && req.method === 'POST') {
@@ -3838,7 +3847,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const safe = me?.isAdmin ? err.message : (/razorpay|env|render/i.test(err.message) && !/not available/i.test(err.message) ? 'Payments are not available right now — please check back soon.' : err.message);
         sendJson(res, 400, { error: safe });
       }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   // Razorpay webhook: raw body required (HMAC over the exact bytes).
@@ -3859,7 +3868,7 @@ function appendWatermarkToAss(assText, durationSec) {
         });
         sendJson(res, 200, { success: true, ...result });
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        sendJson(res, err.status || 400, { error: err.message });
       }
     });
     return;
@@ -3867,8 +3876,8 @@ function appendWatermarkToAss(assText, durationSec) {
   if (url.pathname === '/api/billing/verify' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
       try { sendJson(res, 200, { success: true, ...withoutRecoveryCode(await billing.verifyAndCredit(payload)) }); }
-      catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+      catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
 
@@ -3898,7 +3907,7 @@ function appendWatermarkToAss(assText, durationSec) {
     const cfg = twitchConfig();
     const me = auth.getSessionUser(req);
     const rec = me ? twitchStore.get(me.id) : null;
-    const canClip = me ? twitchClipGate({ isAdmin: me.isAdmin, ...billing.getOrCreateWallet(me.walletId) }).allowed : false;
+    const canClip = me ? twitchClipGate({ isAdmin: me.isAdmin, ...await billing.getOrCreateWallet(me.walletId) }).allowed : false;
     // Self-heal: a creator who left auto-clip on gets their monitor back
     // whenever the app is awake and they check in — no local machine needed.
     if (me && rec?.autoClipEnabled && canClip && !twitchAutoClipper.isRunning(me.id)) {
@@ -3923,7 +3932,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const rec = twitchStore.get(me.id);
         if (!rec) { sendJson(res, 400, { error: 'Connect your Twitch channel first.' }); return; }
         if (payload.enabled) {
-          const wallet = billing.getOrCreateWallet(me.walletId);
+          const wallet = await billing.getOrCreateWallet(me.walletId);
           const gate = twitchClipGate({ isAdmin: me.isAdmin, isPaid: wallet.isPaid, planName: wallet.planName });
           if (!gate.allowed) { sendJson(res, 403, { error: 'Automatic Twitch clipping is a paid-plan feature.', code: 'UPGRADE_REQUIRED' }); return; }
           twitchStore.update(me.id, { autoClipEnabled: true });
@@ -3990,7 +3999,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const me = auth.getSessionUser(req);
         if (!me) { sendJson(res, 401, { error: 'Sign in first.' }); return; }
         if (!twitchStore.get(me.id)) { sendJson(res, 400, { error: 'Connect your Twitch channel first.' }); return; }
-        const wallet = billing.getOrCreateWallet(me.walletId);
+        const wallet = await billing.getOrCreateWallet(me.walletId);
         const gate = twitchClipGate({ isAdmin: me.isAdmin, isPaid: wallet.isPaid, planName: wallet.planName });
         if (!gate.allowed) { sendJson(res, 403, { error: 'Creating clips through Twitch is a paid-plan feature. Free accounts can connect and view clips.', code: 'UPGRADE_REQUIRED' }); return; }
         const last = twitchClipCooldowns.get(me.id) || 0;
@@ -4405,7 +4414,7 @@ function appendWatermarkToAss(assText, durationSec) {
     if (!sessUser && billing.isAccountWalletId(walletId)) {
       return sendJson(res, 403, { error: 'Sign in to export with an account wallet.', code: 'WALLET_SIGNIN_REQUIRED' });
     }
-    const hold = sessUser?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(sessUser?.walletId || walletId, reason);
+    const hold = sessUser?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : await billing.reserveExport(sessUser?.walletId || walletId, reason);
     if (!hold) return sendJson(res, 402, { error: 'No export credit available.', code: 'INSUFFICIENT_CREDITS' });
     try {
       const result = await render();
@@ -4414,7 +4423,7 @@ function appendWatermarkToAss(assText, durationSec) {
           !fs.statSync(path.join(EXPORTS_DIR, clip.filename)).size) {
         throw new Error(clip?.error || 'Export did not produce a clip.');
       }
-      const { credits } = hold.commit();
+      const { credits } = await hold.commit();
       // No recoveryCode here (Defect 14): balance updates carry the
       // balance only; the code is available via the gated reveal route.
       sendJson(res, 200, { success: true, ...result, credits });
@@ -4939,7 +4948,7 @@ function appendWatermarkToAss(assText, durationSec) {
             return;
           }
         }
-        const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
+        const isPaidUser = Boolean(sessUser2?.isAdmin || await billing.isPaidWallet(effectiveWalletId));
         const adTokenStr = String(p.adToken || '');
         const adUnlocked = Boolean(!previewOnly && !isPaidUser && p.removeWatermark && adRewards.valid(adTokenStr));
         if (!previewOnly && p.removeWatermark && !isPaidUser && !adUnlocked) {
@@ -4957,7 +4966,7 @@ function appendWatermarkToAss(assText, durationSec) {
         if (hdExportActive) {
           return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
         }
-        if (!previewOnly) hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(effectiveWalletId, 'VOD clip export');
+        if (!previewOnly) hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : await billing.reserveExport(effectiveWalletId, 'VOD clip export');
         if (!previewOnly && !hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));
@@ -5230,7 +5239,7 @@ function appendWatermarkToAss(assText, durationSec) {
             catch (e) { console.warn('Music bed failed; export kept without it:', e.message); }
           }
           if (!fs.statSync(outputPath).size) throw new Error('Export produced an empty file.');
-          const creditCheck = hold.commit();
+          const creditCheck = await hold.commit();
           completed = true;
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); }
@@ -5428,7 +5437,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   fs.createReadStream(filePath).pipe(res);
-});
+}
 
 const PORT = process.env.PORT || 3001;
 await persister.init([

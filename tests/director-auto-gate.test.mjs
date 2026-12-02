@@ -7,10 +7,8 @@
 //   - Director failure / no faces -> legacy fallback (exercised, not coded)
 // Explicit user choices ('director', 'center', 'face', …) are unaffected.
 //
-// The genuine fixtures live in the P1 mission workspace
-// (~/workspace/quality-mission/p1-framing); integration tests below run
-// the real Python workers via buildVerticalFilter and need
-// CLIPSTREAM_PYTHON set, like the rest of the suite.
+// The checked-in NASA footage and deterministic derivatives run the real
+// Python detector. See fixtures/director/README.md for source and provenance.
 process.env.VIRACUT_NO_LISTEN = '1';
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,10 +21,10 @@ import { fileURLToPath } from 'node:url';
 
 const execFileP = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const P1 = path.join(here, '..', '..', 'quality-mission', 'p1-framing');
-const NASA = path.join(P1, 'fixtures', 'nasa-src.mp4');              // 1280x720, single subject
-const MALL = path.join(P1, 'fixtures', 'mall-src.mp4');              // 1080x1920 portrait vlog
-const ISS = path.join(P1, 'fixtures-genuine', 'iss-together.mp4');   // 1920x1080, two subjects
+const fixtureDir = path.join(here, 'fixtures', 'director');
+const NASA = path.join(fixtureDir, 'single.mp4');
+const MALL = path.join(fixtureDir, 'portrait.mp4');
+const ISS = path.join(fixtureDir, 'two-subjects.mp4');
 const FACELESS = path.join(os.tmpdir(), 'cv2-gate-faceless.mp4');
 
 let buildVerticalFilter, directorAutoEligibility;
@@ -74,19 +72,19 @@ test('gate: landscape multi-subject at confident coverage engages', () => {
 // --- End-to-end through buildVerticalFilter --------------------------------
 
 test("auto: portrait vlog stays on the legacy path (mall regression cannot recur)", async () => {
-  const r = await buildVerticalFilter(MALL, 0, 10, 'auto');
+  const r = await buildVerticalFilter(MALL, 0, 12, 'auto');
   assert.ok(!String(r.mode).includes('director'), `portrait must not use the director, got "${r.mode}"`);
   assert.ok(typeof r.graph === 'string' && r.graph.length > 0);
 });
 
 test('auto: landscape single-subject stays on the legacy path', async () => {
-  const r = await buildVerticalFilter(NASA, 10, 12, 'auto');
+  const r = await buildVerticalFilter(NASA, 0, 12, 'auto');
   assert.ok(!String(r.mode).includes('director'), `single-subject landscape must not use the director, got "${r.mode}"`);
   assert.ok(typeof r.graph === 'string' && r.graph.length > 0);
 });
 
 test('auto: landscape two-subject footage engages the Camera Director', async () => {
-  const r = await buildVerticalFilter(ISS, 0, 20, 'auto');
+  const r = await buildVerticalFilter(ISS, 0, 12, 'auto');
   assert.ok(String(r.mode).startsWith('camera director'), `expected director mode, got "${r.mode}"`);
   assert.ok(r.director && r.director.relevantIds.length >= 2, 'gate must have seen >= 2 relevant subjects');
 });
@@ -98,15 +96,15 @@ test('auto: director failure (no faces ever found) falls back to legacy', async 
 });
 
 test('default (no style argument) is auto: landscape multi engages the Director', async () => {
-  const r = await buildVerticalFilter(ISS, 0, 20);
+  const r = await buildVerticalFilter(ISS, 0, 12);
   assert.ok(String(r.mode).startsWith('camera director'), `expected director mode, got "${r.mode}"`);
 });
 
 test("explicit choices are untouched by the gate: 'center' stays center, explicit 'director' bypasses the gate", async () => {
-  const c = await buildVerticalFilter(NASA, 10, 12, 'center');
+  const c = await buildVerticalFilter(NASA, 0, 12, 'center');
   assert.equal(c.mode, 'center lock');
   // Explicit 'director' on single-subject footage engages exactly as it
   // did before 'auto' existed — the gate guards only the automatic path.
-  const d = await buildVerticalFilter(NASA, 10, 12, 'director');
+  const d = await buildVerticalFilter(NASA, 0, 12, 'director');
   assert.ok(String(d.mode).startsWith('camera director'), `explicit director must engage, got "${d.mode}"`);
 });

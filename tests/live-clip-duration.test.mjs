@@ -26,7 +26,7 @@ async function mkTmp(prefix) {
   tmpRoots.push(dir);
   return dir;
 }
-after(async () => { for (const d of tmpRoots) await fsp.rm(d, { recursive: true, force: true }); });
+after(async () => { for (const d of tmpRoots) await fsp.rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }); });
 
 async function makeVideo(file, seconds) {
   await execFileP('ffmpeg', ['-y', '-v', 'error',

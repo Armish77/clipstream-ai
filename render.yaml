@@ -11,6 +11,8 @@ services:
         value: "1"
       - key: VIRACUT_LIVE_MODE
         value: "off"
+      - key: CLIPVORO_TRANSACTIONAL_WALLETS
+        value: "1"
       - key: CLIPVORO_WALLET_READ_ONLY
         value: "1"
       - key: GOOGLE_REDIRECT_URI
