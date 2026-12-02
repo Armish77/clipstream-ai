@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clipvoro — Browser-Side Clipping Workflow (Isolated)</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0b0d12; --card: #141821; --border: #252c3b; --accent: #7c5cff; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --text: #e6eaf2; --muted: #94a3b8; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 24px; line-height: 1.5; }
+    .wrap { max-width: 1000px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    h2 { margin: 0 0 10px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    button, select { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    select { background: #1e2433; border: 1px solid var(--border); }
+    button.sec { background: #1e2433; border: 1px solid var(--border); }
+    button.danger { background: var(--err); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #1e2433; border: 1px solid var(--border); }
+    .ok { color: var(--ok); border-color: rgba(34,197,94,.4); }
+    .warn { color: var(--warn); border-color: rgba(245,158,11,.4); }
+    pre { background: #090b0f; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; margin: 8px 0 0; max-height: 220px; }
+    canvas { max-width: 220px; border-radius: 10px; border: 1px solid var(--border); background: #000; }
+    progress { width: 100%; height: 10px; accent-color: var(--accent); }
+    .clip-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; cursor: pointer; background: #0f131b; }
+    .clip-item.active { border-color: var(--accent); background: #191d2b; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Clipvoro Browser-Side Clipping Workflow (Isolated)</h1>
+      <p style="margin:0;color:var(--muted)">Local audio extraction (16 kHz mono WAV) &rarr; server ASR &amp; highlight scoring (<code>/api/transcribe-audio</code>) &rarr; local 9:16 crop + synced A/V + karaoke captions &rarr; local export (0 server video bytes).</p>
+    </div>
+
+    <div class="card">
+      <h2>1. Device Capability &amp; Cloud Admission Probe</h2>
+      <div id="caps" class="row">Probing...</div>
+      <pre id="caps-detail"></pre>
+    </div>
+
+    <div class="card">
+      <h2>2. Local Video &rarr; Audio Extraction &rarr; AI Highlights</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="file-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+        <button id="btn-synthetic" class="sec">Use Synthetic 6s 720p Clip</button>
+        <button id="btn-transcribe" disabled>Extract Audio &amp; Find Highlights</button>
+      </div>
+      <div id="clips-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Local 9:16 Render (Synced Audio + Video + Captions)</h2>
+      <div class="row" style="margin-bottom:10px">
+        <select id="res-select">
+          <option value="720x1280">720×1280 (Fast / Reels &amp; Shorts)</option>
+          <option value="1080x1920">1080×1920 (Full HD)</option>
+        </select>
+        <button id="btn-render" disabled>Render Clip Locally</button>
+        <button id="btn-cancel" class="danger" disabled>Cancel</button>
+      </div>
+      <progress id="prog" value="0" max="100"></progress>
+      <div class="row" style="align-items:flex-start;margin-top:12px">
+        <div>
+          <canvas id="stage" width="720" height="1280"></canvas>
+        </div>
+        <div style="flex:1;min-width:260px">
+          <pre id="telemetry">Load a local video or synthetic test clip to begin.</pre>
+          <div id="download-wrap" style="margin-top:12px"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const capsEl = document.getElementById('caps');
+    const capsDetailEl = document.getElementById('caps-detail');
+    const fileInput = document.getElementById('file-input');
+    const btnSynth = document.getElementById('btn-synthetic');
+    const btnTranscribe = document.getElementById('btn-transcribe');
+    const clipsListEl = document.getElementById('clips-list');
+    const resSelect = document.getElementById('res-select');
+    const btnRender = document.getElementById('btn-render');
+    const btnCancel = document.getElementById('btn-cancel');
+    const prog = document.getElementById('prog');
+    const stage = document.getElementById('stage');
+    const ctx = stage.getContext('2d', { alpha: false });
+    const telemetryEl = document.getElementById('telemetry');
+    const downloadWrap = document.getElementById('download-wrap');
+
+    let activeSourceBlob = null;
+    let activeClips = [];
+    let selectedClipIdx = 0;
+    let renderAbort = null;
+
+    const DEFAULT_CAPTIONS = [
+      { text: 'LOCAL BROWSER RENDER', start: 0.2, end: 2.5, words: [
+        { word: 'LOCAL', start: 0.2, end: 0.8 },
+        { word: 'BROWSER', start: 0.8, end: 1.6 },
+        { word: 'RENDER', start: 1.6, end: 2.5 },
+      ]},
+      { text: 'ZERO SERVER VIDEO BYTES', start: 2.5, end: 5.5, words: [
+        { word: 'ZERO', start: 2.5, end: 3.1 },
+        { word: 'SERVER', start: 3.1, end: 3.8 },
+        { word: 'VIDEO', start: 3.8, end: 4.6 },
+        { word: 'BYTES', start: 4.6, end: 5.5 },
+      ]},
+    ];
+
+    async function probeCapabilities() {
+      const hasWebCodecs = 'VideoEncoder' in window && 'VideoDecoder' in window;
+      let h264Encode = false;
+      if (hasWebCodecs) {
+        try {
+          const res = await VideoEncoder.isConfigSupported({ codec: 'avc1.4d002a', width: 1080, height: 1920, bitrate: 4_000_000, framerate: 30 });
+          h264Encode = Boolean(res.supported);
+        } catch {}
+      }
+      const mrMp4 = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/mp4');
+      const mrWebm = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus');
+      const memGiB = navigator.deviceMemory || null;
+      const cores = navigator.hardwareConcurrency || null;
+      const route = h264Encode && (memGiB === null || memGiB >= 4) ? 'webcodecs-primary' : (mrMp4 || mrWebm) ? 'mediarecorder-fallback' : 'cloud-fallback';
+
+      let admission = null;
+      try {
+        const r = await fetch('/api/free-access/status');
+        if (r.ok) admission = await r.json();
+      } catch {}
+
+      const pills = [
+        ['WebCodecs H.264', h264Encode],
+        ['MediaRecorder MP4', mrMp4],
+        ['MediaRecorder WebM', mrWebm],
+        ['AudioContext', 'AudioContext' in window || 'webkitAudioContext' in window],
+      ];
+      capsEl.innerHTML = pills.map(([name, ok]) => `<span class="pill ${ok ? 'ok' : 'warn'}">${name}: ${ok ? 'YES' : 'NO'}</span>`).join('')
+        + `<span class="pill">Route: <b>${route}</b></span>`;
+      capsDetailEl.textContent = JSON.stringify({ secureContext: window.isSecureContext, deviceMemoryGiB: memGiB, hardwareConcurrency: cores, route, cloudAdmission: admission }, null, 2);
+    }
+
+    function encodeWav16kMono(audioBuffer) {
+      const targetRate = 16000;
+      const srcRate = audioBuffer.sampleRate;
+      const length = Math.floor(audioBuffer.duration * targetRate);
+      const ch0 = audioBuffer.getChannelData(0);
+      const buffer = new ArrayBuffer(44 + length * 2);
+      const view = new DataView(buffer);
+      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + length * 2, true); writeStr(8, 'WAVE');
+      writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, length * 2, true);
+      for (let i = 0; i < length; i++) {
+        const idx = Math.min(ch0.length - 1, Math.floor(i * (srcRate / targetRate)));
+        const sample = Math.max(-1, Math.min(1, ch0[idx]));
+        view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+      }
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    function renderClipList() {
+      clipsListEl.innerHTML = activeClips.map((c, i) => `
+        <div class="clip-item ${i === selectedClipIdx ? 'active' : ''}" data-idx="${i}">
+          <b>Clip #${i + 1}</b> (${c.startTime.toFixed(1)}s - ${(c.startTime + c.duration).toFixed(1)}s, ${c.duration.toFixed(1)}s)
+          ${c.viralScore ? `· Score: <b>${c.viralScore}</b>` : ''}
+          <div style="font-size:12px;color:var(--muted)">${(c.timedCaptions || []).map(x => x.text).slice(0, 3).join(' / ')}</div>
+        </div>
+      `).join('');
+      clipsListEl.querySelectorAll('.clip-item').forEach(el => {
+        el.onclick = () => { selectedClipIdx = Number(el.dataset.idx); renderClipList(); };
+      });
+    }
+
+    function setClipsFromFallback(duration) {
+      activeClips = [{ startTime: 0, duration: Math.min(duration, 6), timedCaptions: DEFAULT_CAPTIONS }];
+      selectedClipIdx = 0;
+      renderClipList();
+      btnRender.disabled = false;
+    }
+
+    fileInput.onchange = (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      activeSourceBlob = f;
+      btnTranscribe.disabled = false;
+      setClipsFromFallback(15);
+      telemetryEl.textContent = `Loaded ${f.name} (${(f.size / 1048576).toFixed(2)} MB). You can extract audio for AI highlights or render immediately.`;
+    };
+
+    btnSynth.onclick = async () => {
+      const off = document.createElement('canvas');
+      off.width = 1280; off.height = 720;
+      const octx = off.getContext('2d');
+      const ac = new AudioContext();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      gain.gain.value = 0.08;
+      osc.frequency.value = 330;
+      const dest = ac.createMediaStreamDestination();
+      osc.connect(gain); gain.connect(dest);
+      const stream = new MediaStream([...off.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+      const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_000_000 });
+      const chunks = [];
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+      const done = new Promise(r => rec.onstop = r);
+      osc.start(); rec.start();
+      const t0 = performance.now();
+      let frame = 0;
+      while (performance.now() - t0 < 3000) {
+        octx.fillStyle = `hsl(${(frame * 5) % 360}, 60%, 26%)`;
+        octx.fillRect(0, 0, 1280, 720);
+        octx.fillStyle = '#fff'; octx.font = 'bold 56px sans-serif';
+        octx.fillText(`Clipvoro Local Test Frame ${frame}`, 220, 360);
+        frame++;
+        await new Promise(r => setTimeout(r, 33));
+      }
+      rec.stop(); osc.stop(); await done; await ac.close();
+      activeSourceBlob = new Blob(chunks, { type: mime });
+      btnTranscribe.disabled = false;
+      setClipsFromFallback(3);
+      telemetryEl.textContent = `Synthetic 720p A/V source ready (${(activeSourceBlob.size / 1024).toFixed(1)} KB, ${mime}).`;
+    };
+
+    btnTranscribe.onclick = async () => {
+      if (!activeSourceBlob) return;
+      btnTranscribe.disabled = true;
+      telemetryEl.textContent = 'Decoding audio locally and downsampling to 16 kHz mono WAV...';
+      try {
+        const ac = new AudioContext();
+        const arr = await activeSourceBlob.arrayBuffer();
+        const audioBuf = await ac.decodeAudioData(arr);
+        await ac.close();
+        const wav = encodeWav16kMono(audioBuf);
+        if (wav.size > 25 * 1024 * 1024) throw new Error(`Extracted WAV is ${(wav.size / 1048576).toFixed(1)} MB (>25 MB Groq limit).`);
+        telemetryEl.textContent = `Extracted ${(wav.size / 1048576).toFixed(2)} MB WAV (vs ${(activeSourceBlob.size / 1048576).toFixed(2)} MB video). Uploading audio to /api/transcribe-audio...`;
+        const res = await fetch('/api/transcribe-audio?captionLang=hinglish', {
+          method: 'POST',
+          headers: { 'x-file-name': 'local-audio.wav' },
+          body: wav,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Transcription failed');
+        activeClips = data.clips || [];
+        selectedClipIdx = 0;
+        renderClipList();
+        btnRender.disabled = !activeClips.length;
+        telemetryEl.textContent = JSON.stringify({ transcriptSource: data.transcriptSource, audioUploadedBytes: data.audioBytes, originalVideoBytes: activeSourceBlob.size, clipsFound: activeClips.length }, null, 2);
+      } catch (err) {
+        telemetryEl.textContent = `Audio transcription note: ${err.message}. Using fallback clip window for local render test.`;
+        setClipsFromFallback(6);
+      } finally {
+        btnTranscribe.disabled = false;
+      }
+    };
+
+    function drawFrame(source, tRel, clip, W, H) {
+      const sw = source.videoWidth || 1280;
+      const sh = source.videoHeight || 720;
+      const targetAspect = W / H;
+      const cropW = Math.min(sw, sh * targetAspect);
+      const sx = (sw - cropW) / 2;
+      ctx.drawImage(source, sx, 0, cropW, sh, 0, 0, W, H);
+
+      const captions = clip.timedCaptions || DEFAULT_CAPTIONS;
+      const activeCue = captions.find(c => tRel >= c.start && tRel <= c.end) || captions[0];
+      if (activeCue) {
+        ctx.save();
+        ctx.font = `900 ${Math.round(W * 0.068)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const line = String(activeCue.text || '').toUpperCase().slice(0, 36);
+        const y = Math.round(H * 0.77);
+        ctx.lineWidth = Math.round(W * 0.012);
+        ctx.strokeStyle = '#000';
+        ctx.strokeText(line, W / 2, y);
+        ctx.fillStyle = '#facc15';
+        ctx.fillText(line, W / 2, y);
+        ctx.restore();
+      }
+    }
+
+    btnCancel.onclick = () => { renderAbort?.abort(); };
+
+    btnRender.onclick = async () => {
+      if (!activeSourceBlob || !activeClips[selectedClipIdx]) return;
+      const clip = activeClips[selectedClipIdx];
+      const [W, H] = resSelect.value.split('x').map(Number);
+      stage.width = W; stage.height = H;
+      renderAbort = new AbortController();
+      const { signal } = renderAbort;
+
+      btnRender.disabled = true; btnCancel.disabled = false; downloadWrap.innerHTML = ''; prog.value = 0;
+      const url = URL.createObjectURL(activeSourceBlob);
+      const vid = document.createElement('video');
+      vid.src = url;
+      vid.playsInline = true;
+      await new Promise((res, rej) => { vid.onloadedmetadata = res; vid.onerror = rej; });
+      const clipStart = Math.min(clip.startTime || 0, Math.max(0, vid.duration - 1));
+      const clipDur = Math.min(clip.duration || 5, Math.max(1, vid.duration - clipStart));
+      vid.currentTime = clipStart;
+      await new Promise(res => { vid.onseeked = res; });
+
+      // Synced audio+video stream via AudioContext destination
+      const ac = new AudioContext();
+      const srcNode = ac.createMediaElementSource(vid);
+      const audioDest = ac.createMediaStreamDestination();
+      srcNode.connect(audioDest);
+      const canvasStream = stage.captureStream(30);
+      const combined = new MediaStream([...canvasStream.getVideoTracks(), ...audioDest.stream.getAudioTracks()]);
+      const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm;codecs=vp9,opus';
+      const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: W >= 1080 ? 5_000_000 : 3_000_000 });
+      const chunks = [];
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+      const stopped = new Promise(r => rec.onstop = r);
+
+      const t0 = performance.now();
+      let frames = 0;
+      rec.start(250);
+      await vid.play();
+
+      await new Promise((resolve) => {
+        const step = () => {
+          if (signal.aborted || vid.ended || vid.paused || vid.currentTime >= clipStart + clipDur) {
+            vid.pause();
+            resolve();
+            return;
+          }
+          const tRel = vid.currentTime - clipStart;
+          prog.value = Math.min(99, Math.round((tRel / clipDur) * 100));
+          drawFrame(vid, tRel, clip, W, H);
+          frames++;
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+
+      rec.stop();
+      await stopped;
+      await ac.close();
+      URL.revokeObjectURL(url);
+      btnRender.disabled = false; btnCancel.disabled = true;
+
+      if (signal.aborted) {
+        prog.value = 0;
+        telemetryEl.textContent = 'Local render cancelled by user. 0 server bytes used.';
+        return;
+      }
+
+      prog.value = 100;
+      const elapsedSec = (performance.now() - t0) / 1000;
+      const outBlob = new Blob(chunks, { type: mime });
+      const outUrl = URL.createObjectURL(outBlob);
+      telemetryEl.textContent = JSON.stringify({
+        resolution: `${W}x${H}`,
+        outputMime: mime,
+        outputBytes: outBlob.size,
+        renderedFrames: frames,
+        wallSeconds: Number(elapsedSec.toFixed(2)),
+        effectiveFps: Number((frames / Math.max(0.01, elapsedSec)).toFixed(1)),
+        audioSynced: audioDest.stream.getAudioTracks().length > 0,
+        serverVideoBytesUsed: 0,
+      }, null, 2);
+
+      const a = document.createElement('a');
+      a.href = outUrl;
+      a.download = `clipvoro-browser-${W}x${H}.${mime.includes('mp4') ? 'mp4' : 'webm'}`;
+      a.textContent = `Download Local Export (${(outBlob.size / 1024).toFixed(1)} KB)`;
+      a.style.cssText = 'display:inline-block;padding:8px 14px;background:#22c55e;color:#052e16;font-weight:700;border-radius:8px;text-decoration:none';
+      downloadWrap.appendChild(a);
+    };
+
+    probeCapabilities();
+  </script>
+</body>
+</html>

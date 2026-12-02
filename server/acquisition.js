@@ -30,11 +30,16 @@ export const ERROR_CODES = Object.freeze({
 // fixed tier caps the requested height — yt-dlp never upscales, so a
 // source below the tier simply returns its best available format, and
 // the existing max-filesize budget still rejects oversized downloads.
-export const SOURCE_QUALITIES = Object.freeze(['auto', '360', '480', '720', '1080']);
+export const SOURCE_QUALITIES = Object.freeze(['auto', 'audio', '360', '480', '720', '1080']);
 
 export function qualityFormatSelector(quality) {
   const q = String(quality || 'auto').toLowerCase();
   if (!SOURCE_QUALITIES.includes(q) || q === 'auto') return null;
+  if (q === 'audio') {
+    // Audio-first acquisition: fetch audio-only stream (M4A/Opus) for ASR + highlight
+    // discovery (~9-28 MB for 10-30 min vs 117-351 MB full 720p video).
+    return 'ba[ext=m4a]/ba/b[height<=360]';
+  }
   const h = Number(q);
   return `bv*[height<=${h}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${h}][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b`;
 }

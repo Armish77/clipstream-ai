@@ -34,6 +34,8 @@ import { planExportsRetention } from './retention.js';
 import { clampCapBytes } from './usage-ledger.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
+import { extractClipSegment, rewriteFfmpegArgsForSegment } from './segment-trim.js';
+import { evaluateFreeAccess } from './free-access.js';
 import { planFraming, buildDirectorGraph } from './camera-director.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
 import { buildCleanupPlan, parseSilenceDetect, remapCueTimings, wordsFromKaraokeCues } from './speech-cleanup.js';
@@ -2993,11 +2995,14 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
     const { clip, sTime, clipDur, cuesInSegment } = job;
     // Bounded preview rendition (P0c): failure is non-fatal — the card
     // falls back to streaming the source, exactly as before.
-    if (framingStyle !== 'podcast') {
+    if (!videoInfo.audioOnly && framingStyle !== 'podcast') {
       try { await renderClipPreview(videoInfo, clip); }
       catch (previewError) { console.warn('Clip preview rendition failed; card falls back to the source:', previewError.message); }
     }
-    if (framingStyle === 'podcast') {
+    if (videoInfo.audioOnly) {
+      clip.framingStyle = 'browser-local';
+      clip.previewMode = 'browser-canvas';
+    } else if (framingStyle === 'podcast') {
       clip.framingStyle = 'podcast';
       clip.previewMode = 'podcast 50/50';
     } else try {
@@ -3313,6 +3318,19 @@ async function handleRequest(req, res) {
       else res.destroy();
     });
     return;
+  }
+
+  if (url.pathname === '/api/free-access/status' && req.method === 'GET') {
+    const bw = bandwidth.status();
+    const acq = acquisitionService.budget.status();
+    const rw = getRenderWorkerStatus();
+    const rwPct = rw?.ledger?.totals ? Math.round(((rw.ledger.totals.transferBytes || 0) / DECEMBER_CAPS.renderTransferBytes) * 10000) / 100 : 0;
+    const acqPct = acq.maxMonthlyBytes ? Math.round((acq.monthlyBytesUsed / acq.maxMonthlyBytes) * 10000) / 100 : 0;
+    return sendJson(res, 200, evaluateFreeAccess({
+      renderPct: bw.pct || 0,
+      freestyleAcqPct: acqPct,
+      freestyleRenderPct: rwPct,
+    }));
   }
 
   if (url.pathname === '/api/campaigns' && req.method === 'GET') {
@@ -4834,6 +4852,71 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
 
+  // Audio-only transcription + highlight selection for browser-side rendering:
+  // accepts <= 25 MB extracted audio (WAV/MP3/M4A/WebM/OGG), skips video upload,
+  // runs Groq/local ASR + highlight scoring, and deletes temp audio immediately.
+  if (url.pathname === '/api/transcribe-audio' && req.method === 'POST') {
+    const requestedLang = url.searchParams.get('captionLang');
+    const captionLang = ['english', 'hi'].includes(requestedLang) ? requestedLang : 'hinglish';
+    const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
+    const rawName = String(req.headers['x-file-name'] || 'audio.wav').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'audio.wav';
+    const extMatch = rawName.match(/\.(wav|mp3|m4a|webm|ogg)$/i);
+    const ext = extMatch ? extMatch[0].toLowerCase() : '.wav';
+    const audioId = `asr-${Date.now()}-${randomBytes(4).toString('hex')}`;
+    const savedPath = path.join(DOWNLOADS_DIR, `${audioId}${ext}`);
+    const out = fs.createWriteStream(savedPath);
+    let received = 0;
+    let tooBig = false;
+    req.on('data', (chunk) => {
+      received += chunk.length;
+      if (received > 25 * 1024 * 1024) { tooBig = true; req.destroy(); return; }
+      if (!out.write(chunk)) { req.pause(); out.once('drain', () => req.resume()); }
+    });
+    req.on('error', () => { try { out.destroy(); } catch {} });
+    out.on('error', () => {});
+    req.on('end', async () => {
+      out.end();
+      await new Promise((resolve) => out.on('finish', resolve));
+      if (tooBig) {
+        try { fs.unlinkSync(savedPath); } catch {}
+        return sendJson(res, 413, { error: 'Audio upload exceeds the 25 MB limit.' });
+      }
+      let slotHeld = false;
+      try {
+        if (!fs.existsSync(savedPath) || fs.statSync(savedPath).size < 1024) throw new Error('Audio file is empty or unreadable.');
+        const duration = await probeDurationSeconds(savedPath);
+        if (!duration) throw new Error('Could not read audio duration.');
+        if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
+        await acquireHeavySlot(); slotHeld = true;
+        const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
+        await noteAsrEgress(savedPath, captionLang);
+        const rawCues = asr.segments || [];
+        if (!rawCues.length) throw new Error('Whisper could not detect speech in this audio.');
+        const clips = await generateSmartClips({
+          id: audioId,
+          title: rawName.replace(/\.[^.]+$/, '') || 'Local video',
+          duration,
+          rawCues,
+          localPath: savedPath,
+          audioOnly: true,
+        }, captionLang, captionStyle, 'auto');
+        sendJson(res, 200, {
+          success: true,
+          audioBytes: received,
+          totalDuration: duration,
+          transcriptSource: `Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto'}) · audio-only upload`,
+          clips,
+        });
+      } catch (err) {
+        sendJson(res, 422, { error: err.message });
+      } finally {
+        try { fs.rmSync(savedPath, { force: true }); } catch {}
+        if (slotHeld) releaseHeavySlot();
+      }
+    });
+    return;
+  }
+
   // ─── Export with DYNAMIC SYNCHRONIZED SUBTITLES (libass Subtitles Filter) ──
   // Never stuck on one line! Captions change continuously with spoken dialogue.
   if (url.pathname === '/api/reaction-upload' && req.method === 'POST') {
@@ -5216,13 +5299,36 @@ function appendWatermarkToAss(assText, durationSec) {
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
         if (remoteRenderEnabled()) {
+          // Segment-only remote render: stream-copy only the padded clip window
+          // (-c copy -copyts) so Render uploads ~9 MB instead of the full 100-700 MB
+          // source. Falls back to the full inputVideo if trimming fails.
+          let remoteArgs = ffmpegArgs;
+          try {
+            const segPath = path.join(EXPORTS_DIR, `seg-${exportId}.mp4`);
+            const segInfo = await extractClipSegment({
+              inputPath: inputVideo,
+              outputPath: segPath,
+              startTime,
+              duration,
+            });
+            const srcSize = fs.statSync(inputVideo).size;
+            if (segInfo.segmentBytes > 0 && segInfo.segmentBytes < srcSize * 0.85) {
+              files.push(segPath);
+              remoteArgs = rewriteFfmpegArgsForSegment(ffmpegArgs, inputVideo, segPath, segInfo.relativeStart);
+              console.log(`[segment-trim] ${exportId}: ${(srcSize / 1048576).toFixed(1)} MB -> ${(segInfo.segmentBytes / 1048576).toFixed(1)} MB (relStart=${segInfo.relativeStart}s)`);
+            } else {
+              fs.rmSync(segPath, { force: true });
+            }
+          } catch (segErr) {
+            console.warn(`[segment-trim] skipped (${segErr.message}); using full source`);
+          }
           // Remote HD render (Freestyle worker): the exact argument array
           // assembled above runs on the worker under its quota ledger; the
           // finished MP4 lands at outputPath, so the reaction/music/Drive/
           // credit steps below are unchanged. Falls back to local rendering
           // whenever the RENDER_* env vars are unset.
           await runRemoteExport({
-            ffmpegArgs,
+            ffmpegArgs: remoteArgs,
             assPath,
             fontsDir: FONTS_DIR,
             outputPath,
