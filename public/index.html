@@ -461,7 +461,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <div id="vod-dropzone" class="cv3-dropzone" role="button" tabindex="0" aria-label="Drop a video file here, or activate to choose a file" onclick="document.getElementById('vod-file').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('vod-file').click()}">
       <i data-lucide="upload" class="w-6 h-6" style="color:var(--accent-text)"></i>
       <div class="font-semibold text-sm" style="color:var(--ink)">Drop a video file, or click to choose one</div>
-      <div class="text-xs cv-dim">MP4, MOV or WebM from your device</div>
+      <div class="text-xs cv-dim" id="vod-file-name">MP4, MOV or WebM from your device</div>
     </div>
 
     <!-- URL import + primary action -->
@@ -506,10 +506,6 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <!-- Compact Controls Bar + Make Clips CTA -->
     <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/5 text-xs">
       <div class="flex flex-wrap items-center gap-2">
-        <label for="vod-file" class="cv-btn" style="min-height:40px;cursor:pointer">
-          <i data-lucide="upload" class="w-3.5 h-3.5" style="color:var(--accent-text)"></i>
-          <span id="vod-file-label">Upload</span>
-        </label>
         <input id="vod-file" type="file" accept="video/*,.mkv,.mov,.webm" class="hidden">
         <span id="engine-status-pill" class="text-[11px] hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg" style="color:var(--ink-2);background:var(--surface-2)">AI Engine</span>
 
@@ -2503,7 +2499,7 @@ function clearTemplateSelection() {
 let pendingUploadFile = null;
 document.getElementById('vod-file')?.addEventListener('change', (e) => {
   pendingUploadFile = e.target.files?.[0] || null;
-  const label = document.getElementById('vod-file-label');
+  const label = document.getElementById('vod-file-name');
   if (label && pendingUploadFile) label.textContent = pendingUploadFile.name;
 });
 
