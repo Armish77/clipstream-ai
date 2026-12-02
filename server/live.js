@@ -445,6 +445,33 @@ export function normalizeLiveUrl(rawUrl) {
 // further failure (baseMs → maxMs cap); any success resets the counter.
 // "Stream is simply offline" (is_live=false) is NOT a failure — the
 // platform answered fine — and callers must not record it as one.
+// ── Render-slot acquisition ─────────────────────────────────────────────
+// The whole app shares ONE render slot (index.js tryAcquireRender). A
+// manual clip request may fail fast — a human is watching and can retry.
+// An AUTOMATIC clip has no human: when it met a busy slot it used to throw
+// before any clip record existed, so the peak stayed in 'clipping'
+// forever and the clip vanished silently (defect-correction mission
+// 2026-12-02: 13/13 auto-clips lost on the preview while one render held
+// the slot for ~14 minutes). Auto clips therefore WAIT for the slot,
+// bounded by RENDER_SLOT_WAIT_MS, and the caller surfaces a final failure.
+export const RENDER_SLOT_WAIT_MS = 10 * 60_000;
+export const RENDER_SLOT_POLL_MS = 1_500;
+const delayMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+export async function acquireRenderSlot(deps, { signal = null, wait = false } = {}) {
+  if (!deps?.tryAcquireRender) return undefined;
+  let release = deps.tryAcquireRender();
+  if (release || !wait) return release;
+  const waitMs = deps.renderSlotWaitMs ?? RENDER_SLOT_WAIT_MS;
+  const pollMs = deps.renderSlotPollMs ?? RENDER_SLOT_POLL_MS;
+  const deadline = Date.now() + waitMs;
+  while (!release && Date.now() < deadline) {
+    await delayMs(pollMs);
+    signal?.throwIfAborted();
+    release = deps.tryAcquireRender();
+  }
+  return release;
+}
+
 export function createResolveBreaker({ threshold = 5, baseMs = 60_000, maxMs = 30 * 60_000, now = Date.now } = {}) {
   const state = new Map(); // url -> { failures, blockedUntil }
   return {
@@ -714,6 +741,17 @@ export function createLiveManager(deps) {
     return clip;
   }
 
+  // Surface an automatic clip's failure where a human can see it: the peak
+  // (when there is one) is marked clip-failed with the reason, and a
+  // live_error is broadcast. Before this existed, auto-clip queue rejections
+  // were unhandled — the peak stayed in 'clipping' forever, no clip record
+  // was created, and nothing anywhere reported the loss.
+  function noteAutoClipFailure(s, peak, err) {
+    if (peak) { peak.status = 'clip-failed'; peak.error = err.message; }
+    persist();
+    broadcast('live_error', { sessionId: s.id, peakId: peak?.id ?? null, error: err.message });
+  }
+
   function queueClip(s, opts) {
     // Any clip — judged, manual, trigger, requested — resets the must-clip
     // clock (PeakCut measures "no clip for a while" from the last clip made).
@@ -723,7 +761,7 @@ export function createLiveManager(deps) {
     for (const { name } of reserved) s.inUse.set(name, (s.inUse.get(name) || 0) + 1);
     const run = s.clipChain.then(async () => {
       opts.signal?.throwIfAborted();
-      const release = deps.tryAcquireRender?.();
+      const release = await acquireRenderSlot(deps, { signal: opts.signal, wait: !!opts.waitForSlot });
       if (deps.tryAcquireRender && !release) throw new Error('Another video is rendering. Try again shortly.');
       try { return await exportWindowClip(s, opts); }
       finally { release?.(); }
@@ -784,12 +822,13 @@ export function createLiveManager(deps) {
       s.lastClipMadeAt = atSec;
       addVerdict(s, atSec, `Auto-cut: ${reason}`);
       peak.status = 'clipping';
-      queueClip(s, { startSec, durationSec, score: 88, reason })
+      queueClip(s, { startSec, durationSec, score: 88, reason, waitForSlot: true })
         .then(clip => {
           peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed';
           peak.clipId = clip.id;
           persist();
-        });
+        })
+        .catch(err => noteAutoClipFailure(s, peak, err));
       return;
     }
     // The AI judges the stretch around the jump once its transcript is ready.
@@ -828,8 +867,9 @@ export function createLiveManager(deps) {
         addVerdict(s, windowEnd, `Clipped from audio peak: ${why}`);
         const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
         if (peak) peak.status = 'clipping';
-        queueClip(s, { startSec, durationSec, score: 85, reason })
-          .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } });
+        queueClip(s, { startSec, durationSec, score: 85, reason, waitForSlot: true })
+          .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } })
+          .catch(err => noteAutoClipFailure(s, peak, err));
         return;
       }
       addVerdict(s, windowEnd, `Skipped: not enough speech in the window (${why})`);
@@ -885,8 +925,9 @@ export function createLiveManager(deps) {
     addVerdict(s, windowEnd, `Clipped: ${how}`);
     const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
     if (peak) peak.status = 'clipping';
-    queueClip(s, { startSec: Math.max(0, m.start), durationSec, score, reason })
-      .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } });
+    queueClip(s, { startSec: Math.max(0, m.start), durationSec, score, reason, waitForSlot: true })
+      .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } })
+      .catch(err => noteAutoClipFailure(s, peak, err));
   }
 
   // ── Triggers in new transcript cues (shared by both transcription paths) ──
@@ -905,7 +946,8 @@ export function createLiveManager(deps) {
       s.lastTriggerAt = hit.t;
       s.lastClipMadeAt = hit.t; // the judges' min-gap now measures from here too
       addVerdict(s, hit.t, `Clipped: trigger phrase "${hit.phrase}" — no AI check`);
-      queueClip(s, { startSec: Math.max(0, hit.t - 30), durationSec: 32, reason: `Trigger phrase: "${hit.phrase}"` });
+      queueClip(s, { startSec: Math.max(0, hit.t - 30), durationSec: 32, reason: `Trigger phrase: "${hit.phrase}"`, waitForSlot: true })
+        .catch(err => { addVerdict(s, hit.t, `Clip failed: ${err.message}`); noteAutoClipFailure(s, null, err); });
     }
   }
 
@@ -1315,7 +1357,8 @@ export function createLiveManager(deps) {
       if (covered) {
         old.error = 'Server restarted while this clip was rendering — it has been re-queued.';
         queueClip(s, { startSec: old.startSec, durationSec: old.duration, score: old.score ?? null,
-                       reason: `${old.reason || 'Live clip'} (recovered after restart)`, sponsor: old.sponsor || null });
+                       reason: `${old.reason || 'Live clip'} (recovered after restart)`, sponsor: old.sponsor || null, waitForSlot: true })
+          .catch(err => { old.error = `Re-queued clip failed: ${err.message}`; persist(); broadcast('live_error', { sessionId: s.id, clipId: old.id, error: err.message }); });
       } else {
         old.error = 'Server restarted while this clip was rendering, and its part of the buffer is no longer on disk.';
       }
