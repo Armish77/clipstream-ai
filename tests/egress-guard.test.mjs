@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import { isBlockedAddress, createEgressGuard } from '../server/egress-guard.js';
+import fs from 'node:fs';
+import { isBlockedAddress, createEgressGuard, childEgressEnv, resolveProxyUrl, fetchGuarded } from '../server/egress-guard.js';
 
 test('IPv4 private, loopback, CGNAT, link-local and reserved ranges are blocked', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '198.18.0.1', '224.0.0.1', '255.255.255.255']) {
@@ -138,4 +139,71 @@ test('direct IP literals are refused without any DNS lookup', async () => {
   }
   assert.equal(lookups, 0, 'literal IPs must be judged without resolving');
   await guard.close();
+});
+
+// --- child-process containment and guarded fetch ---------------------------
+// Passing --proxy to one yt-dlp is not containment: yt-dlp's ffmpeg/ffprobe and
+// the live resolver each open their own sockets. These cover the shared wiring.
+
+test('resolveProxyUrl fails closed when the guard could not start', () => {
+  assert.equal(resolveProxyUrl({ VIRACUT_EGRESS_BLOCKED: '1' }), 'http://127.0.0.1:9');
+  assert.equal(resolveProxyUrl({ YTDLP_PROXY_URL: 'http://guard.internal:9000' }), 'http://guard.internal:9000');
+  assert.equal(resolveProxyUrl({ YTDLP_PROXY: 'http://guard.internal:9001' }), 'http://guard.internal:9001');
+  assert.equal(resolveProxyUrl({}), null);
+});
+
+test('childEgressEnv routes every child through the guard and drops NO_PROXY', () => {
+  const env = childEgressEnv(
+    { YTDLP_PROXY_URL: 'http://127.0.0.1:4567', NO_PROXY: '169.254.169.254,localhost', no_proxy: '*' },
+    { PATH: '/usr/bin' },
+  );
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+    assert.equal(env[key], 'http://127.0.0.1:4567', `${key} must point at the guard`);
+  }
+  assert.equal('NO_PROXY' in env, false, 'NO_PROXY would bypass the guard');
+  assert.equal('no_proxy' in env, false);
+  assert.equal(env.PATH, '/usr/bin');
+});
+
+test('a redirect to cloud metadata is refused before it is contacted', async () => {
+  const target = http.createServer((req, res) => {
+    res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' });
+    res.end();
+  });
+  const port = await listen(target);
+  await assert.rejects(
+    () => fetchGuarded(`http://public.test:${port}/go`, {
+      resolveHost: async host => (host === 'public.test' ? ['127.0.0.1'] : [host]),
+      isBlocked: address => address !== '127.0.0.1',
+    }),
+    /blocked address 169\.254\.169\.254/,
+  );
+  target.closeAllConnections?.();
+  await new Promise(r => target.close(r));
+});
+
+test('a public redirect chain is followed and the body is returned', async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/start') { res.writeHead(301, { location: '/final' }); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('guarded-ok');
+  });
+  const port = await listen(server);
+  const result = await fetchGuarded(`http://public.test:${port}/start`, {
+    resolveHost: async () => ['127.0.0.1'],
+    isBlocked: () => false,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.text, 'guarded-ok');
+  assert.match(result.url, /\/final$/);
+  server.closeAllConnections?.();
+  await new Promise(r => server.close(r));
+});
+
+test('live resolution and ingest cannot bypass the guard', async () => {
+  const source = fs.readFileSync(new URL('../server/live.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /'--proxy',\s*''/, 'live yt-dlp must never disable the proxy');
+  assert.match(source, /childEgressEnv\(\)/, 'ffmpeg/ffprobe children must inherit guard egress');
+  assert.match(source, /fetchGuarded\(/, 'channel probes must validate every redirect hop');
+  assert.doesNotMatch(source, /await fetch\(/, 'unguarded fetch follows private redirects');
 });

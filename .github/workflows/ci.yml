@@ -47,7 +47,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip
           python3 -m pip install --break-system-packages --no-cache-dir \
-            "numpy==2.5.4" "opencv-python-headless==4.14.0.94"
+            "numpy==2.4.0" "opencv-python-headless==4.14.0.94"
 
       - name: Install dependencies
         run: npm ci
@@ -57,6 +57,72 @@ jobs:
 
       - name: Full regression suite
         run: node --test --test-concurrency=1 tests/*.test.mjs
+
+  real-postgres:
+    name: Real PostgreSQL wallet rehearsal
+    # Zero cost: GitHub-hosted runner plus the public postgres:17 image, no
+    # managed database and no secrets. This is the only job that exercises the
+    # wallet SQL against a real server (seed, row locks, lock_timeout, jsonb
+    # round-trip, migration and rollback hydration).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      REAL_PG_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      CLIPVORO_WALLET_READ_ONLY: ''
+      CLIPVORO_TRANSACTIONAL_WALLETS: ''
+      DATABASE_URL: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Wallet durability against real PostgreSQL
+        run: node --test --test-concurrency=1 tests/wallet-real-postgres.test.mjs
+
+  docker-pins:
+    name: Image dependency pins resolve
+    # Static proof that the Dockerfile's pinned media stack has wheels for the
+    # interpreter the image actually ships (bookworm -> Python 3.11). numpy 2.5.x
+    # required >=3.12 and silently made `docker build` unsatisfiable; this job
+    # fails fast on that class of drift without needing a container runtime.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Read pins from the Dockerfile
+        id: pins
+        run: |
+          numpy=$(grep -oP 'ARG NUMPY_VERSION=\K\S+' Dockerfile)
+          opencv=$(grep -oP 'ARG OPENCV_VERSION=\K\S+' Dockerfile)
+          ytdlp=$(grep -oP 'ARG YT_DLP_VERSION=\K\S+' Dockerfile)
+          ejs=$(grep -oP 'ARG YT_DLP_EJS_VERSION=\K\S+' Dockerfile)
+          echo "numpy=$numpy" >> "$GITHUB_OUTPUT"
+          echo "opencv=$opencv" >> "$GITHUB_OUTPUT"
+          echo "ytdlp=$ytdlp" >> "$GITHUB_OUTPUT"
+          echo "ejs=$ejs" >> "$GITHUB_OUTPUT"
+      - name: Pinned stack installs on the image interpreter
+        run: |
+          python -m pip install --no-cache-dir --only-binary=:all:             "numpy==${{ steps.pins.outputs.numpy }}"             "opencv-python-headless==${{ steps.pins.outputs.opencv }}"             "yt-dlp[default]==${{ steps.pins.outputs.ytdlp }}"             "yt-dlp-ejs==${{ steps.pins.outputs.ejs }}"
+      - name: Application import smoke test
+        run: python -c "import cv2, numpy; print('opencv', cv2.__version__, 'numpy', numpy.__version__)"
 
   security:
     name: Security regressions
@@ -78,7 +144,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip
           python3 -m pip install --break-system-packages --no-cache-dir \
-            "numpy==2.5.4" "opencv-python-headless==4.14.0.94"
+            "numpy==2.4.0" "opencv-python-headless==4.14.0.94"
       - run: npm ci
       - name: Wallet, auth, media and SSRF regressions
         run: |

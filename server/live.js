@@ -49,6 +49,11 @@ import { fileURLToPath } from 'url';
 import { execFile, execSync, spawn } from 'child_process';
 import os from 'os';
 import { wrapTwitchPlaylistUrl } from './adskip.js';
+// Live resolution and ingest are downstream egress paths too: yt-dlp here used
+// to run with `--proxy ''` while the guard was wired only into the acquisition
+// service, and the ffmpeg/ffprobe children fetched resolved stream URLs with no
+// address policy at all. Both now share the guard.
+import { childEgressEnv, fetchGuarded, resolveProxyUrl } from './egress-guard.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,8 +80,8 @@ function clamp(n, lo, hi, fallback) {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 }
 
-function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024, signal) {
-  return new Promise((resolve, reject) => execFile(bin, args, { timeout, maxBuffer, windowsHide: true, signal },
+function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024, signal, env = null) {
+  return new Promise((resolve, reject) => execFile(bin, args, { timeout, maxBuffer, windowsHide: true, signal, ...(env ? { env } : {}) },
     (err, stdout, stderr) => err ? reject(new Error((stderr || err.message || '').slice(-1600))) : resolve({ stdout, stderr })));
 }
 
@@ -122,6 +127,8 @@ async function pythonBin() {
 
 async function runYtDlp(args, timeout = 90000, directOnly = false) {
   const bin = await pythonBin();
+  const proxyUrl = String(resolveProxyUrl(process.env) || '').trim();
+  const liveProxyFlags = () => (proxyUrl ? ['--proxy', proxyUrl] : []);
   if (directOnly) {
     try {
       return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--no-plugin-dirs',
@@ -129,14 +136,17 @@ async function runYtDlp(args, timeout = 90000, directOnly = false) {
         // design; without this, every yt-dlp connection first stalls on a
         // dead IPv6 route (~80s per call, measured on the pilot worker).
         '--force-ipv4',
-        '--proxy', '', '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
+        // Never disable the proxy here: the guard (or the operator's proxy) is
+        // the only thing that stops a resolved URL from reaching a private
+        // address.
+        ...liveProxyFlags(), '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024, undefined, childEgressEnv())).stdout.trim();
     } catch {
       throw new Error('The source denied access, timed out, or has no permitted format within the live limits.');
     }
   }
   const cookiesPath = path.join(PROJECT_DATA_DIR, 'cookies.txt');
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
-  const rawProxy = (process.env.YTDLP_PROXY || '').trim();
+  const rawProxy = String(resolveProxyUrl(process.env) || '').trim();
   const normProxy = (() => {
     if (!rawProxy) return '';
     if (/^[a-z]+:\/\//i.test(rawProxy)) return rawProxy;
@@ -1249,7 +1259,7 @@ export function createLiveManager(deps) {
     for (const u of urls) {
       try {
         const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type',
-          '-of', 'default=noprint_wrappers=1:nokey=1', u], 45000);
+          '-of', 'default=noprint_wrappers=1:nokey=1', u], 45000, 32 * 1024 * 1024, undefined, childEgressEnv());
         const types = stdout.split(/\r?\n/).map(x => x.trim());
         if (types.includes('video')) hasVideo = true;
         if (types.includes('audio')) hasAudio = true;
@@ -1290,6 +1300,22 @@ export function createLiveManager(deps) {
     s.proc = null;
   }
 
+  // Remove a session directory, tolerating the short window in which Windows
+  // still holds handles to a child process's just-closed files.
+  async function removeDirWithRetry(dir, attempts = 8, delayMs = 250) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); return true; }
+      catch (error) {
+        if (attempt === attempts) {
+          console.warn(`Live segment cleanup deferred (${error.code || error.message}).`);
+          return false;
+        }
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+    return false;
+  }
+
   function beginIngest(s, mediaUrls, startNumber) {
     fs.mkdirSync(segmentDir(s), { recursive: true });
     if (s.audioStartSec == null) s.audioStartSec = startNumber > 0 ? segStartAt(s, startNumber) : 0;
@@ -1309,7 +1335,7 @@ export function createLiveManager(deps) {
     args.push(segPattern);
     if (s.hasAudioPipe !== false) args.push('-vn', '-ac', '1', '-ar', String(AUDIO_SR), '-f', 's16le', 'pipe:1');
     else s.audioDead = true;
-    const proc = spawn('ffmpeg', args, { windowsHide: true });
+    const proc = spawn('ffmpeg', args, { windowsHide: true, env: childEgressEnv() });
     if (bounds) {
       s.deadline = setTimeout(() => stop(s.id, 'Live session time limit reached.').catch(() => {}),
         bounds.seconds * 1000);
@@ -1524,11 +1550,15 @@ export function createLiveManager(deps) {
           .catch(err => console.warn('Final transcription flush failed:', err.message));
       }
       if (bounds) {
-        void Promise.allSettled([recordingClosed, s.analysisChain, s.clipChain]).then(() => {
-          try { fs.rmSync(segmentDir(s), { recursive: true, force: true }); } catch {}
+        // Windows can still hold the just-closed segment file for a moment, so
+        // a single rmSync throws EBUSY. This used to run in a floating promise
+        // where that rejection was unhandled (a process-killing crash in
+        // production). Retry briefly and never leave the promise rejected.
+        void Promise.allSettled([recordingClosed, s.analysisChain, s.clipChain]).then(async () => {
+          await removeDirWithRetry(segmentDir(s));
           s.audioBuf = Buffer.alloc(0);
           s.segmentBytes?.clear();
-        });
+        }).catch(error => console.warn('Live segment cleanup failed:', error.message));
       }
       persist();
       pruneEndedSessions();
@@ -1731,23 +1761,22 @@ export function createLiveManager(deps) {
           liveUrl = liveUrl.replace(/\/+$/, '') + '/live';
         }
         try {
-          const res = await fetch(liveUrl, {
+          const res = await fetchGuarded(liveUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-            redirect: 'follow',
-            signal: AbortSignal.timeout(8000)
+            timeoutMs: 8000,
           });
-          const html = await res.text();
+          const html = res.text;
           const isLive = html.includes('"isLive":true') || (res.url.includes('/watch?v=') && !html.includes('LIVE_STREAM_OFFLINE') && !html.includes('"isUpcoming":true'));
           channelState.set(url, { live: isLive, checkedAt: Date.now() });
           return isLive;
         } catch { /* fallback */ }
       } else if (u.includes('twitch.tv')) {
         try {
-          const res = await fetch(url, {
+          const res = await fetchGuarded(url, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-            signal: AbortSignal.timeout(8000)
+            timeoutMs: 8000,
           });
-          const html = await res.text();
+          const html = res.text;
           const isLive = html.includes('"isLiveBroadcast":true') || html.includes('"status":"live"');
           channelState.set(url, { live: isLive, checkedAt: Date.now() });
           return isLive;
@@ -1756,12 +1785,12 @@ export function createLiveManager(deps) {
         try {
           const slug = u.split('kick.com/')[1]?.split('/')[0]?.split('?')[0];
           if (slug) {
-            const res = await fetch(`https://kick.com/api/v2/channels/${slug}`, {
+            const res = await fetchGuarded(`https://kick.com/api/v2/channels/${slug}`, {
               headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-              signal: AbortSignal.timeout(8000)
+              timeoutMs: 8000,
             });
-            if (res.ok) {
-              const data = await res.json();
+            if (res.status >= 200 && res.status < 300) {
+              const data = JSON.parse(res.text);
               const isLive = !!data.livestream;
               channelState.set(url, { live: isLive, checkedAt: Date.now() });
               return isLive;

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inspectWalletRecovery, runWalletRecovery, MARKER_NAME } from '../server/wallet-recovery.js';
+import { inspectWalletRecovery, runWalletRecovery, MARKER_NAME, CONFIRM_TTL_MS } from '../server/wallet-recovery.js';
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-recovery-'));
@@ -55,6 +55,7 @@ function makePool(row) {
             return { rowCount: 1, rows: [] };
           }
           if (sql.startsWith('INSERT INTO viracut_state')) {
+            if (db.conflicts) { db.conflicts--; return { rowCount: 0, rows: [] }; }
             if (db.row) return { rowCount: 0, rows: [] };
             db.row = { v: JSON.parse(args[1]), updated_at: new Date().toISOString() };
             db.writes++;
@@ -89,16 +90,18 @@ test('no marker: inspection reports nothing to reconcile and recovery refuses', 
   assert.equal(pool.db.writes, 0);
 });
 
-test('interrupted write: local file is ahead of a stale database row (push-local applies)', async t => {
+test('interrupted write with no database row: push-local writes the snapshot whole', async t => {
+  // The only push-local case that is safe: the database has no wallet row at
+  // all, so there are no committed balances to overwrite.
   const dir = tempDir(t);
   const local = { wallets: { w1: { credits: 5 } }, usedPayments: { pay_1: { walletId: 'w1' } }, adminTx: { tx_1: { delta: 2 } } };
   writeWallets(dir, local, Date.now());
   fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
-  const pool = makePool({ v: { wallets: { w1: { credits: 3 } } }, updated_at: OLD });
+  const pool = makePool(null);
 
   const report = await inspectWalletRecovery({ pool, dataDir: dir });
   assert.equal(report.markerPresent, true);
-  assert.equal(report.diverged, true);
+  assert.equal(report.database.present, false);
 
   const record = await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'] });
   assert.equal(record.result, 'applied', record.reason);
@@ -112,33 +115,102 @@ test('interrupted write: local file is ahead of a stale database row (push-local
   assert.equal(audit.decision, 'push-local');
 });
 
-test('never overwrite newer database state', async t => {
-  const dir = tempDir(t);
-  writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now() - 120_000);
-  fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
-  const pool = makePool({ v: { wallets: { w1: { credits: 99 } } }, updated_at: NEWER });
-
-  const report = await inspectWalletRecovery({ pool, dataDir: dir });
-  assert.ok(report.blockers.some(b => /newer than the local file/.test(b)));
-  const record = await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'] });
-  assert.equal(record.result, 'refused');
-  assert.match(record.reason, /newer/);
-  assert.equal(pool.db.row.v.wallets.w1.credits, 99, 'newer database balance untouched');
-  assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), true, 'marker preserved');
-});
-
-test('ambiguous commit / concurrent writer: conditional update loses the race and aborts', async t => {
+test('a diverged database snapshot is never overwritten by push-local', async t => {
+  // Even when the local file is newer, a valid committed balance wins: a
+  // confirmation token must not license replacing customer funds.
   const dir = tempDir(t);
   writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now());
   fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
-  const pool = makePool({ v: { wallets: { w1: { credits: 3 } } }, updated_at: OLD });
+  const pool = makePool({ v: { wallets: { w1: { credits: 99 } } }, updated_at: OLD });
+
+  const report = await inspectWalletRecovery({ pool, dataDir: dir });
+  assert.equal(report.diverged, true);
+  const record = await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'] });
+  assert.equal(record.result, 'refused');
+  assert.match(record.reason, /different valid wallet snapshot/);
+  assert.equal(pool.db.row.v.wallets.w1.credits, 99, 'database balance untouched');
+  assert.equal(pool.db.writes, 0);
+  assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), true, 'marker preserved');
+});
+
+test('transactional mode is database-authoritative: push-local is refused outright', async t => {
+  const dir = tempDir(t);
+  writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now());
+  fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
+  const pool = makePool(null);
+
+  const report = await inspectWalletRecovery({ pool, dataDir: dir });
+  const record = await runWalletRecovery({
+    pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'], walletMode: 'transactional',
+  });
+  assert.equal(record.result, 'refused');
+  assert.match(record.reason, /database is authoritative in transactional wallet mode/);
+  assert.equal(pool.db.writes, 0);
+  assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), true);
+});
+
+test('identical snapshots: the stale marker is dropped without any write', async t => {
+  const dir = tempDir(t);
+  writeWallets(dir, { wallets: { w1: { credits: 7 } } }, Date.now());
+  fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
+  const pool = makePool({ v: { wallets: { w1: { credits: 7 } } }, updated_at: OLD });
+
+  const report = await inspectWalletRecovery({ pool, dataDir: dir });
+  const record = await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'] });
+  assert.equal(record.result, 'applied', record.reason);
+  assert.match(record.marker, /already identical/);
+  assert.equal(pool.db.writes, 0);
+  assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), false);
+});
+
+test('a confirmation token expires and cannot be reused later', async t => {
+  const dir = tempDir(t);
+  writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now());
+  fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
+  const pool = makePool(null);
+
+  const t0 = Date.now();
+  const report = await inspectWalletRecovery({ pool, dataDir: dir, now: () => new Date(t0) });
+  const late = () => new Date(t0 + CONFIRM_TTL_MS + 1000);
+  const record = await runWalletRecovery({
+    pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'], now: late,
+  });
+  assert.equal(record.result, 'refused');
+  assert.match(record.reason, /expired/);
+  assert.equal(pool.db.writes, 0);
+  assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), true);
+});
+
+test('a token cannot be replayed against a different incident', async t => {
+  const dir = tempDir(t);
+  writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now());
+  fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
+  const pool = makePool(null);
+  const first = await inspectWalletRecovery({ pool, dataDir: dir });
+  assert.equal((await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: first.decisions['push-local'] })).result, 'applied');
+
+  // A new incident reappears with different state; the old token must not apply.
+  writeWallets(dir, { wallets: { w1: { credits: 8 } } }, Date.now());
+  fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-def');
+  const replay = await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: first.decisions['push-local'] });
+  assert.equal(replay.result, 'refused');
+  assert.match(replay.reason, /confirmation token mismatch/);
+});
+
+test('ambiguous commit / concurrent writer: the guarded write loses the race and aborts', async t => {
+  const dir = tempDir(t);
+  writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now());
+  fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
+  // Another writer inserted the wallet row between inspection and the write, so
+  // the guarded INSERT affects no row and recovery must abort.
+  const pool = makePool(null);
   pool.db.conflicts = 1;
 
   const report = await inspectWalletRecovery({ pool, dataDir: dir });
   const record = await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'] });
   assert.equal(record.result, 'refused');
   assert.match(record.reason, /changed during recovery/);
-  assert.equal(pool.db.row.v.wallets.w1.credits, 3);
+  assert.equal(pool.db.row, null, 'no partial snapshot was written');
   assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), true);
 });
 
@@ -185,7 +257,7 @@ test('retry after a completed recovery is an idempotent no-op', async t => {
   const dir = tempDir(t);
   writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now());
   fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
-  const pool = makePool({ v: { wallets: { w1: { credits: 3 } } }, updated_at: OLD });
+  const pool = makePool(null);
   const first = await inspectWalletRecovery({ pool, dataDir: dir });
   assert.equal((await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: first.decisions['push-local'] })).result, 'applied');
   const second = await inspectWalletRecovery({ pool, dataDir: dir });

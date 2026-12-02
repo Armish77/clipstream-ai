@@ -23,7 +23,14 @@ ENV CLIPSTREAM_PYTHON=/usr/bin/python3
 ARG YT_DLP_VERSION=2026.11.23
 ARG YT_DLP_EJS_VERSION=0.8.0
 ARG OPENCV_VERSION=4.14.0.94
-ARG NUMPY_VERSION=2.5.4
+# numpy 2.5.x requires Python >= 3.12; this image is bookworm-slim, whose
+# python3 is 3.11, so 2.5.4 could not install here at all (no cp311 wheel, and
+# the source build needs a compiler this image does not carry). 2.4.0 is the
+# newest release with a cp311 manylinux wheel and is ABI-compatible with the
+# abi3 OpenCV wheel below. Moving to numpy 2.5 requires a >=3.12 base image
+# first. Verified against PyPI metadata; the image build itself is still an
+# outstanding release gate (no container runtime available).
+ARG NUMPY_VERSION=2.4.0
 
 RUN pip3 install --no-cache-dir --break-system-packages \
     "yt-dlp[default]==${YT_DLP_VERSION}" \

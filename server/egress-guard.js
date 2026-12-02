@@ -20,6 +20,7 @@
 // own proxy, or disable the guard explicitly (VIRACUT_EGRESS_GUARD=off) when an
 // upstream egress control already exists.
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import dns from 'node:dns/promises';
 
@@ -215,9 +216,102 @@ export function createEgressGuard(options = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Proxy plumbing for CHILD processes.
+//
+// Passing --proxy to the yt-dlp we start is not enough: yt-dlp hands fragment
+// URLs to ffmpeg for muxing, live ingest feeds resolved stream URLs straight to
+// a real ffmpeg, and ffprobe probes those URLs itself. Each of those is a
+// separate process with its own socket, so each must be told about the guard or
+// it is an unguarded egress path. FFmpeg's HTTP protocol honours the
+// http_proxy/https_proxy environment variables; yt-dlp honours both the flag
+// and the environment.
+
+// Sentinel used when the guard could not start and no operator proxy exists:
+// pointing children at a closed loopback port means every network operation
+// fails instead of silently falling back to direct egress (fail closed).
+const FAIL_CLOSED_PROXY = 'http://127.0.0.1:9';
+
+export function resolveProxyUrl(env = process.env) {
+  if (String(env?.VIRACUT_EGRESS_BLOCKED || '').trim() === '1') return FAIL_CLOSED_PROXY;
+  for (const key of ['YTDLP_PROXY_URL', 'YTDLP_PROXY', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) {
+    const value = String(env?.[key] ?? '').trim();
+    if (value) return value;
+  }
+  return null;
+}
+
+/**
+ * Environment for a child process that may fetch attacker-influenced URLs.
+ * NO_PROXY is dropped: leaving it in place would punch a hole straight through
+ * the guard back to direct egress.
+ */
+export function childEgressEnv(env = process.env, base = process.env) {
+  const proxy = resolveProxyUrl(env);
+  const out = { ...base };
+  if (!proxy) return out;
+  for (const key of ['NO_PROXY', 'no_proxy', 'NO_PROXY_URL']) delete out[key];
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) out[key] = proxy;
+  return out;
+}
+
+/**
+ * Minimal redirect-following GET that refuses non-public destinations on every
+ * hop. Node's global fetch follows redirects internally and ignores proxy
+ * environment variables, so a public URL that redirects to 169.254.169.254 was
+ * reachable there. Here each hop is resolved, judged, then dialled by the exact
+ * address that was judged (SNI/certificate checks still use the hostname).
+ */
+export async function fetchGuarded(inputUrl, options = {}) {
+  const isBlocked = options.isBlocked || isBlockedAddress;
+  const resolveHost = options.resolveHost
+    || (async host => (await dns.lookup(host, { all: true })).map(r => r.address));
+  const maxRedirects = options.maxRedirects ?? 4;
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const headers = options.headers || {};
+  let current = new URL(inputUrl);
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!/^https?:$/.test(current.protocol)) throw new Error(`Refusing non-HTTP URL ${current.protocol}`);
+    const addresses = await resolveHost(current.hostname);
+    if (!Array.isArray(addresses) || addresses.length === 0) throw new Error(`No addresses for ${current.hostname}`);
+    const blocked = addresses.find(address => isBlocked(address));
+    if (blocked) throw new Error(`${current.hostname} resolves to blocked address ${blocked}`);
+    const pinned = addresses[0];
+    const secure = current.protocol === 'https:';
+    const port = Number(current.port || (secure ? 443 : 80));
+    const res = await new Promise((resolve, reject) => {
+      const request = (secure ? https : http).request({
+        hostname: pinned,
+        port,
+        path: current.pathname + current.search,
+        method: 'GET',
+        headers: { ...headers, host: current.host },
+        servername: current.hostname,
+        timeout: timeoutMs,
+      }, resolve);
+      request.on('timeout', () => request.destroy(new Error('egress timeout')));
+      request.on('error', reject);
+      request.end();
+    });
+    const location = res.headers?.location;
+    if ([301, 302, 303, 307, 308].includes(res.statusCode) && location) {
+      res.resume();
+      current = new URL(location, current);
+      continue;
+    }
+    const chunks = [];
+    for await (const chunk of res) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    return { status: res.statusCode, headers: res.headers, url: current.toString(), body, text: body.toString('utf8') };
+  }
+  throw new Error('Too many redirects');
+}
+
 /**
  * Start the guard unless an operator has supplied their own egress proxy or
- * explicitly disabled it. Returns null when no guard was started.
+ * explicitly disabled it. Returns null when no guard was started, and
+ * `{ unavailable: true }` when it failed — the caller must then fail closed.
  */
 export async function startEgressGuard(env = process.env) {
   if (String(env.VIRACUT_EGRESS_GUARD || '').trim().toLowerCase() === 'off') return null;
@@ -228,7 +322,7 @@ export async function startEgressGuard(env = process.env) {
     console.log(`🛡️  Egress guard active on ${info.url}`);
     return { ...guard, ...info };
   } catch (error) {
-    console.warn(`[egress] guard unavailable, acquisition will run without downstream address enforcement: ${error.message}`);
-    return null;
+    console.warn(`[egress] guard unavailable: ${error.message}. Media egress now fails closed (children are pointed at a closed port); set YTDLP_PROXY_URL to an approved proxy or VIRACUT_EGRESS_GUARD=off to run without containment.`);
+    return { unavailable: true, reason: error.message };
   }
 }

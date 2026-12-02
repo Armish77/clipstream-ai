@@ -32,6 +32,10 @@ export const MARKER_NAME = 'wallets.pending-sync';
 const WALLET_KEY = 'wallets.json';
 // Clock tolerance between file mtime and database timestamps (different hosts).
 const CLOCK_TOLERANCE_MS = 2000;
+// A confirmation token authorizes exactly one reconciliation decision, computed
+// over the state that was inspected. It is bucketed into fixed time windows so
+// it cannot be hoarded and replayed hours later against a different incident.
+export const CONFIRM_TTL_MS = 10 * 60_000;
 
 function stableStringify(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -93,11 +97,19 @@ async function readDatabaseState(pool) {
   return { present: true, valid: true, snapshot, updatedAt: row.updated_at ?? null };
 }
 
-function confirmToken({ decision, localSha, dbSha, markerVersion }) {
-  return digest([decision, localSha || 'none', dbSha || 'none', markerVersion || 'none'].join('|')).slice(0, 16);
+function confirmToken({ decision, localSha, dbSha, markerVersion, window }) {
+  return digest([decision, localSha || 'none', dbSha || 'none', markerVersion || 'none', String(window)].join('|')).slice(0, 16);
 }
 
-export async function inspectWalletRecovery({ pool, dataDir, fsImpl = fs }) {
+function tokenWindow(nowMs) {
+  return Math.floor(nowMs / CONFIRM_TTL_MS);
+}
+
+export async function inspectWalletRecovery({ pool, dataDir, fsImpl = fs, now = () => new Date() }) {
+  const nowMs = now().getTime();
+  const window = tokenWindow(nowMs);
+  const windowMs = window * CONFIRM_TTL_MS;
+  const confirmationExpiresAt = new Date(windowMs + CONFIRM_TTL_MS).toISOString();
   const marker = readMarker(dataDir, fsImpl);
   const local = readLocalState(dataDir, fsImpl);
   const db = await readDatabaseState(pool);
@@ -133,9 +145,11 @@ export async function inspectWalletRecovery({ pool, dataDir, fsImpl = fs }) {
     identical: same,
     diverged: Boolean(localSha && dbSha && !same),
     blockers,
+    // Tokens are valid until this instant; re-inspect to get a fresh one.
+    confirmationExpiresAt,
     decisions: {
-      'push-local': confirmToken({ decision: 'push-local', localSha, dbSha, markerVersion: marker.version }),
-      'pull-db': confirmToken({ decision: 'pull-db', localSha, dbSha, markerVersion: marker.version }),
+      'push-local': confirmToken({ decision: 'push-local', localSha, dbSha, markerVersion: marker.version, window }),
+      'pull-db': confirmToken({ decision: 'pull-db', localSha, dbSha, markerVersion: marker.version, window }),
     },
   };
 }
@@ -158,12 +172,13 @@ function removeMarkerIfUnchanged(dataDir, expectedVersion, fsImpl = fs) {
  * Run a reconciliation. Returns an audit record; refuses (rather than guessing)
  * whenever the state is ambiguous.
  */
-export async function runWalletRecovery({ pool, dataDir, decision, confirm, fsImpl = fs, now = () => new Date() }) {
+export async function runWalletRecovery({ pool, dataDir, decision, confirm, fsImpl = fs, now = () => new Date(), walletMode = 'local' }) {
   if (!RECOVERY_DECISIONS.includes(decision)) throw new Error(`Unknown decision "${decision}". Use one of: ${RECOVERY_DECISIONS.join(', ')}.`);
-  const report = await inspectWalletRecovery({ pool, dataDir, fsImpl });
+  const report = await inspectWalletRecovery({ pool, dataDir, fsImpl, now });
   const base = {
     at: now().toISOString(), decision, dataDir,
     markerVersion: report.markerVersion,
+    walletMode,
     before: { local: report.local, database: report.database },
   };
 
@@ -175,15 +190,55 @@ export async function runWalletRecovery({ pool, dataDir, decision, confirm, fsIm
 
   if (!report.markerPresent) return refuse('no pending-sync marker: nothing to reconcile');
   if (confirm !== report.decisions[decision]) {
+    // Distinguish a stale (expired-window) token from a wrong one so operators
+    // know to re-inspect rather than to hunt for a typo.
+    const nowMs = now().getTime();
+    const window = tokenWindow(nowMs);
+    const previous = confirmToken({
+      decision,
+      localSha: report.local.sha,
+      dbSha: report.database.sha,
+      markerVersion: report.markerVersion,
+      window: window - 1,
+    });
+    if (confirm === previous) {
+      return refuse(`confirmation token expired (valid for ${CONFIRM_TTL_MS / 60000} minutes): re-inspect and pass --confirm ${report.decisions[decision]}`);
+    }
     return refuse(`confirmation token mismatch: re-inspect and pass --confirm ${report.decisions[decision]}`);
   }
   if (!report.local.valid) return refuse(`local wallet snapshot is invalid (${report.local.error})`);
   if (report.database.present && !report.database.valid) return refuse(`database wallet snapshot is invalid (${report.database.error})`);
 
   if (decision === 'push-local') {
+    // The database is authoritative whenever transactional wallets are on: a
+    // confirmation token must never license replacing committed balances with
+    // a local file. Even outside transactional mode, a valid database row that
+    // DIFFERS from the local file is a customer-funds decision this tool has no
+    // standing to make — pull-db is the safe direction, and a human must
+    // reconcile a divergence explicitly.
+    if (walletMode === 'transactional') {
+      return refuse('database is authoritative in transactional wallet mode; refusing push-local (use pull-db)');
+    }
+    if (report.database.present && report.database.valid && report.diverged) {
+      return refuse('database holds a different valid wallet snapshot; refusing to overwrite committed balances (use pull-db)');
+    }
     const dbMs = report.database.updatedAt ? Date.parse(report.database.updatedAt) : NaN;
     if (Number.isFinite(dbMs) && dbMs > report.local.mtimeMs + CLOCK_TOLERANCE_MS) {
       return refuse('database row is newer than the local file; refusing to overwrite newer state (use pull-db)');
+    }
+    if (report.database.present && report.identical) {
+      // Nothing to write: the database already matches. Only the marker is
+      // stale, so verify once more and drop it.
+      const marker = removeMarkerIfUnchanged(dataDir, report.markerVersion, fsImpl);
+      if (marker !== 'removed') return refuse(`snapshots already identical but the marker was ${marker}; manual review required`);
+      const record = {
+        ...base, result: 'applied',
+        after: { local: report.local, database: report.database },
+        marker: 'removed; snapshots were already identical',
+        auditFile: null,
+      };
+      record.auditFile = writeAudit(dataDir, record, fsImpl);
+      return record;
     }
     // Snapshot the row we are about to condition on (content guard, not clock).
     const guardState = await readDatabaseState(pool);

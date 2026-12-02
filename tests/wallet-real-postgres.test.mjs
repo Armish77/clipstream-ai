@@ -1,0 +1,218 @@
+// Real PostgreSQL wallet durability (opt-in).
+//
+// The in-memory suites prove the logic; only a real server proves the SQL:
+// row locking, ON CONFLICT seeds, lock_timeout, jsonb round-tripping and
+// hydration. This file runs against a real PostgreSQL 17 instance and is
+// skipped unless REAL_PG_DATABASE_URL points at one. It uses no production
+// database: scripts/real-pg-rehearsal.mjs starts a throwaway embedded server
+// in a temp directory and sets the variable.
+//
+//   node scripts/real-pg-rehearsal.mjs
+//
+// to run a test against an existing disposable server:
+//   REAL_PG_DATABASE_URL="postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable" \
+//     node --test --test-concurrency=1 tests/wallet-real-postgres.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import pg from 'pg';
+import { createBillingManager } from '../server/billing.js';
+import { createPersister, postgresOptions } from '../server/persist.js';
+
+const PG_URL = String(process.env.REAL_PG_DATABASE_URL || '').trim();
+const SKIP = PG_URL ? false : 'REAL_PG_DATABASE_URL is not set (see scripts/real-pg-rehearsal.mjs)';
+const STARTER = 3;
+
+function tempDir(t, label) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `real-pg-${label}-`));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function withEnv(t, overrides, fn) {
+  const saved = {};
+  for (const [key, value] of Object.entries(overrides)) {
+    saved[key] = process.env[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try { return await fn(); } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+const transactionalEnv = { DATABASE_URL: PG_URL, CLIPVORO_TRANSACTIONAL_WALLETS: '1', CLIPVORO_WALLET_READ_ONLY: undefined, CREDIT_ENFORCEMENT: '1', FREE_STARTER_CREDITS: String(STARTER) };
+const localEnv = { DATABASE_URL: PG_URL, CLIPVORO_TRANSACTIONAL_WALLETS: undefined, CLIPVORO_WALLET_READ_ONLY: undefined, CREDIT_ENFORCEMENT: '1', FREE_STARTER_CREDITS: String(STARTER) };
+
+async function resetDatabase(t) {
+  const client = new pg.Client(postgresOptions(PG_URL));
+  await client.connect();
+  t.after(() => client.end().catch(() => {}));
+  await client.query('DROP TABLE IF EXISTS viracut_state');
+  return client;
+}
+
+async function manager(dataDir, { transactional = true } = {}) {
+  const persister = createPersister(dataDir);
+  const ready = await persister.init(['wallets.json']);
+  assert.equal(ready, true, 'persister must initialise against the real database');
+  return { persister, manager: createBillingManager(dataDir, persister) };
+}
+
+test('a brand-new database bootstraps instead of failing closed (V-5)', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'bootstrap');
+  await withEnv(t, transactionalEnv, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    const wallet = await billing.getOrCreateWallet('w-boot');
+    assert.equal(wallet.credits, STARTER, 'starter credits granted on a fresh database');
+    const row = await persister.isEnabled();
+    assert.equal(row, true);
+    await persister.close();
+  });
+});
+
+test('starter credits are granted once across restarts', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'restart');
+  await withEnv(t, transactionalEnv, async () => {
+    const first = await manager(dir);
+    assert.equal((await first.manager.getOrCreateWallet('w-restart')).credits, STARTER);
+    await first.persister.close();
+
+    const second = await manager(dir);
+    const wallet = await second.manager.getOrCreateWallet('w-restart');
+    assert.equal(wallet.credits, STARTER, 'no duplicate starter grant after restart');
+    assert.equal(wallet.history.filter(h => h.type === 'bonus').length, 1);
+    await second.persister.close();
+  });
+});
+
+test('concurrent grants with one idempotency id apply exactly once', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'idempotent');
+  await withEnv(t, transactionalEnv, async () => {
+    const a = await manager(dir);
+    const b = await manager(dir);
+    await a.manager.getOrCreateWallet('w-tx');
+    const grant = { walletId: 'w-tx', delta: 5, txId: 'grant-0001', adminEmail: 'release@test' };
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => (i % 2 ? a : b).manager.applyAdminCredits(grant)));
+    assert.equal(results.filter(r => r.duplicate === false).length, 1, 'exactly one application');
+    assert.equal((await b.manager.getOrCreateWallet('w-tx')).credits, STARTER + 5);
+    await a.persister.close();
+    await b.persister.close();
+  });
+});
+
+test('concurrent settlements never overdraw the balance', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'overdraft');
+  await withEnv(t, transactionalEnv, async () => {
+    const a = await manager(dir);
+    const b = await manager(dir);
+    await a.manager.getOrCreateWallet('w-spend');
+    await a.manager.applyAdminCredits({ walletId: 'w-spend', delta: STARTER, txId: 'top-up-01' });
+    assert.equal((await a.manager.getOrCreateWallet('w-spend')).credits, STARTER * 2);
+
+    const attempts = await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+      const billing = i % 2 ? a.manager : b.manager;
+      const hold = await billing.reserveExport('w-spend', 'concurrency');
+      if (!hold) return 'refused';
+      try { await hold.commit(); return 'settled'; } catch { return 'threw'; }
+    }));
+    const settled = attempts.filter(x => x === 'settled').length;
+    assert.equal(settled, STARTER * 2, 'exactly the funded number of settlements succeed');
+    assert.equal((await b.manager.getOrCreateWallet('w-spend')).credits, 0, 'balance never goes negative');
+    await a.persister.close();
+    await b.persister.close();
+  });
+});
+
+test('a competing row lock times out and the wallet fails closed', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const client = await resetDatabase(t);
+  const dir = tempDir(t, 'lock');
+  await withEnv(t, transactionalEnv, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    await billing.getOrCreateWallet('w-lock');
+    await client.query('BEGIN');
+    await client.query('SELECT v FROM viracut_state WHERE k = $1 FOR UPDATE', ['wallets.json']);
+    const started = Date.now();
+    await assert.rejects(
+      () => billing.applyAdminCredits({ walletId: 'w-lock', delta: 99, txId: 'blocked-01' }),
+      error => error.code === 'BILLING_STORE_UNAVAILABLE',
+    );
+    assert.ok(Date.now() - started >= 4000, 'the 5s lock_timeout was actually reached');
+    await client.query('ROLLBACK');
+    assert.equal((await billing.getOrCreateWallet('w-lock')).credits, STARTER, 'no partial write');
+    await persister.close();
+  });
+});
+
+test('legacy wallets.json migrates whole and rollback hydrates it back', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const client = await resetDatabase(t);
+  const dir = tempDir(t, 'migrate');
+  const legacy = {
+    wallets: {
+      'w-legacy': {
+        walletId: 'w-legacy', credits: 7, email: 'legacy@test', history: [{ type: 'bonus', credits: 3, note: 'Free starter credits', at: new Date().toISOString() }],
+      },
+    },
+    usedPayments: { pay_legacy: { walletId: 'w-legacy', packId: 'starter', credits: 25, at: new Date().toISOString() } },
+    adminTx: { 'legacy-grant': { txId: 'legacy-grant', walletId: 'w-legacy', delta: 4 } },
+    reservations: { 'w-legacy': 1 },
+  };
+  fs.writeFileSync(path.join(dir, 'wallets.json'), JSON.stringify(legacy, null, 2));
+
+  // Step 1 — rehearsal: local mode imports the file into the database once.
+  await withEnv(t, localEnv, async () => {
+    const persister = createPersister(dir);
+    assert.equal(await persister.init(['wallets.json']), true);
+    const row = await client.query('SELECT v FROM viracut_state WHERE k = $1', ['wallets.json']);
+    assert.equal(row.rows[0].v.wallets['w-legacy'].credits, 7);
+    assert.ok(row.rows[0].v.usedPayments.pay_legacy, 'payment idempotency record migrated');
+    assert.ok(row.rows[0].v.adminTx['legacy-grant'], 'admin idempotency record migrated');
+    assert.equal(row.rows[0].v.reservations['w-legacy'], 1, 'pending reservations migrated');
+    await persister.close();
+  });
+
+  // Step 2 — transactional mode reads the migrated balances.
+  await withEnv(t, transactionalEnv, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    const wallet = await billing.getOrCreateWallet('w-legacy');
+    assert.equal(wallet.credits, 7, 'existing balance preserved');
+    assert.equal(wallet.history.filter(h => h.type === 'bonus').length, 1, 'no duplicated starter credits');
+    await billing.applyAdminCredits({ walletId: 'w-legacy', delta: 2, txId: 'post-migration-01' });
+    const after = await client.query('SELECT v FROM viracut_state WHERE k = $1', ['wallets.json']);
+    assert.equal(after.rows[0].v.wallets['w-legacy'].credits, 9);
+    assert.ok(after.rows[0].v.adminTx['post-migration-01'], 'idempotency record committed with the balance');
+    await persister.close();
+  });
+
+  // Step 3 — rollback: local mode hydrates wallets.json from the database.
+  fs.rmSync(path.join(dir, 'wallets.json'));
+  await withEnv(t, localEnv, async () => {
+    const persister = createPersister(dir);
+    assert.equal(await persister.init(['wallets.json']), true);
+    const hydrated = JSON.parse(fs.readFileSync(path.join(dir, 'wallets.json'), 'utf8'));
+    assert.equal(hydrated.wallets['w-legacy'].credits, 9, 'rollback sees the committed balance');
+    assert.ok(hydrated.usedPayments.pay_legacy);
+    await persister.close();
+  });
+});

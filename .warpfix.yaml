@@ -34,8 +34,11 @@ repair:
     - "master"
     - "release/*"
     - "production-*"
+    - "v3"
     - "v3/*"
     - "v3/**"
+    - "production"
+    - "editor-studio"
     - "feature/editor-studio"
 
 analysis:

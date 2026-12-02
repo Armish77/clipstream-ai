@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { inspectWalletRecovery, runWalletRecovery } from '../server/wallet-recovery.js';
 import { postgresOptions } from '../server/persist.js';
+import { resolveWalletMode } from '../server/wallet-mode.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.VIRACUT_DATA_DIR ? path.resolve(process.env.VIRACUT_DATA_DIR) : path.join(ROOT, 'data');
@@ -34,6 +35,9 @@ if (!databaseUrl) {
 }
 
 const pool = new pg.Pool({ ...postgresOptions(databaseUrl), max: 1, connectionTimeoutMillis: 8000 });
+// The wallet mode decides which direction is even legal: in transactional mode
+// the database is authoritative and push-local is refused by the tool itself.
+const { mode: walletMode } = resolveWalletMode(process.env);
 
 try {
   if (!decision) {
@@ -41,7 +45,7 @@ try {
     console.log(JSON.stringify({ mode: 'inspect', ...report }, null, 2));
     process.exitCode = report.markerPresent ? 0 : 0;
   } else {
-    const record = await runWalletRecovery({ pool, dataDir: DATA_DIR, decision, confirm });
+    const record = await runWalletRecovery({ pool, dataDir: DATA_DIR, decision, confirm, walletMode });
     console.log(JSON.stringify({ mode: decision, ...record }, null, 2));
     process.exitCode = record.result === 'applied' ? 0 : 2;
   }

@@ -171,7 +171,19 @@ const ACQUISITION_PERIOD_DAYS = Math.max(1, Math.floor(Number(process.env.ACQUIS
 // fragment fetches) passes through the egress guard, which resolves and pins the
 // address. Started before the providers are constructed so --proxy is wired.
 const egressGuard = process.env.VIRACUT_NO_LISTEN === '1' ? null : await startEgressGuard();
-if (egressGuard?.url) process.env.YTDLP_PROXY_URL = egressGuard.url;
+if (egressGuard?.url) {
+  // Both names: the acquisition provider reads YTDLP_PROXY_URL, the live
+  // resolver historically read YTDLP_PROXY. Children also get the standard
+  // http(s)_proxy variables (see childEgressEnv) so ffmpeg and ffprobe cannot
+  // fetch a resolved URL around the guard.
+  process.env.YTDLP_PROXY_URL = egressGuard.url;
+  process.env.YTDLP_PROXY = egressGuard.url;
+  process.env.VIRACUT_EGRESS_URL = egressGuard.url;
+} else if (egressGuard?.unavailable) {
+  // Fail closed: no guard and no operator proxy means media egress must stop
+  // rather than silently run direct.
+  process.env.VIRACUT_EGRESS_BLOCKED = '1';
+}
 
 const acquisitionService = new VideoAcquisitionService({
   storageOptions: {
