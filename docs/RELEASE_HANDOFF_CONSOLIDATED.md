@@ -179,3 +179,72 @@ The remaining failures are confined to runtimes the product does not ship:
 Neither reproduces in the shipped runtime, so neither blocks the release; both
 should be pinned to the image's toolchain (or run inside the image) after
 launch.
+
+## Final verification round (`491412f` + the two fixes below)
+
+### Speech-cleanup export on the shipped ffmpeg — proven in the image
+
+`docker-verify` now runs the speech-cleanup test *inside* `viracut:verify`
+instead of on the runner. Job `144265553240` (run `47109901724`, 12:52–12:54Z):
+
+```
+ffmpeg version 5.1.9-0+deb12u1 Copyright (c) 2000-2026 the FFmpeg developers
+ok 1 - export path: cleanup-enabled plan renders to a shorter valid file; disabled is identity
+ok 2 - export wiring is opt-in and the preview endpoint exists (source pins)
+# tests 2  # pass 2  # fail 0
+```
+
+Same job: `/healthz` 200, `GET /` 200 (416,227 bytes). The render assertion
+that fails on the runner's ffmpeg 8.0.1 passes on the 5.1.9 the product ships.
+
+### Provider-boundary accounting
+
+The gap was scheduling, not double-counting: `ledger.settle()` runs in `finally`
+*after* the response is written, so a read taken immediately after the response
+can still see `reservedBytes` and an unsettled `deliveredBytes`. Production
+routes settle after the reply, so this is asynchronous-but-safe, not an
+accounting race. The test now polls to a 5 s deadline and still asserts the
+exact `2 * fixtureSize` figure and `reservedBytes === 0` — the assertion was not
+relaxed. Confirmed locally on both shipped-adjacent runtimes:
+
+| Runtime | Runs | Result |
+| --- | --- | --- |
+| Node 22.20.0 | 3 | 4/4 pass each time |
+| Node 24.21.0 | 6 | 4/4 pass each time |
+
+### Browser smoke test (isolated local server, real session)
+
+Isolated server on `127.0.0.1:8791`, `ENABLE_SCHEDULER=0`, `RATE_LIMIT=off`,
+`LOW_MEMORY=1`, local Whisper through `CLIPSTREAM_PYTHON`:
+
+| Step | Evidence |
+| --- | --- |
+| Sign-in / sign-up | account created, session set, header shows the user and `3 Credits` (free starter grant) |
+| Authorized YouTube link | `https://www.youtube.com/watch?v=jNQXAC9IVRw` accepted (oEmbed 200, thumbnail 200) |
+| Clip generation | `clip-jNQXAC9IVRw-1`, 0.9 s → 18.36 s, real ASR transcript |
+| Captions | 38 timed caption runs with presentation data (`words`, font, size, y, highlight) |
+| Video preview | preview mp4 loads and plays in the page (17.47 s), `GET` 200 `video/mp4` |
+| Export | "Burning captions · 1080×1920 HD" → `clipvoro-1796304029750-6eca78c2.mp4` |
+| Download | `http=200`, 20,522,128 B, `h264` **1080×1920** @ 30 fps, 17.467 s |
+| Wallet | read-only containment refuses billing (`/api/billing/create-order` 400, `/api/billing/verify` 503, config `paymentsEnabled:false`); no credit movement occurs while payments are off |
+| Mobile (390 × 844) | `scrollWidth 381 == clientWidth 381` (no horizontal overflow), mobile nav and hero intact; a few secondary controls are under 44 px (close ✕ 32 px, "Clear" 15 px) |
+
+Two defects found by the smoke test:
+
+1. **Fixed here.** The page bootstrap called `initLiveDashboard()` at the top of
+   the app script, before the top-level `let`/`const` bindings it reads
+   (`liveSession`, `LIVE_CAPTION_OPTIONS`) were initialised. The resulting
+   temporal-dead-zone `ReferenceError` aborted the rest of the script, so every
+   handler registered after the throw never attached: the account menu would not
+   toggle, "Create clips" did nothing, and the sign-in form posted nothing. The
+   page looked completely normal. The call now runs at the end of the script,
+   after every binding exists; the same clicks then drive sign-up, clip
+   generation and export normally.
+2. **Not fixed — owner decision.** `render.yaml` ships
+   `CLIPVORO_WALLET_READ_ONLY=1`, and containment short-circuits the wallet
+   write inside `registerUser`. Sign-up therefore creates the user record and
+   still answers `503 {"error":"Wallet storage is temporarily unavailable."}`,
+   so a new user is told the account failed while it exists and has no wallet.
+   With the flag off, sign-up, credits and export all work as shown above. The
+   launch configuration needs either that flag removed (and transactional
+   wallets verified) or registration made to work under containment.

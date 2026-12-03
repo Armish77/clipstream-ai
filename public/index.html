@@ -1941,7 +1941,6 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 <script>
 window.lucide?.createIcons();
 let liveCapabilities = { mode: "off", canStart: false };
-void initLiveDashboard();
 
 // ── State ────────────────────────────────────────────────────────────────────
 let currentPage   = 'vod';
@@ -5245,6 +5244,13 @@ async function renderMyClips() {
     </article>`).join('') : '<p class="text-xs" style="color:var(--ink-2)">No VOD highlights yet in this session. Clip a VOD first.</p>';
   window.lucide?.createIcons();
 }
+
+// Bootstrap runs last on purpose: initLiveDashboard() reads top-level bindings
+// declared further down this script (liveSession, LIVE_CAPTION_OPTIONS, ...).
+// Called any earlier it throws a TDZ ReferenceError, which aborts the rest of
+// the script — including the auth form and account menu wiring.
+void initLiveDashboard();
+
 </script>
 
 <!-- Credit Packs & Razorpay Checkout Modal -->
