@@ -1,0 +1,143 @@
+# Clipvoro V2 — consolidated release candidate
+
+Review-ready consolidation of the V2 line. This branch is the exact tree proposed
+for the Docker gate and WarpFix review; it is **not** merged and **not** deployed.
+
+## Candidate identity
+
+| Item | Value |
+| --- | --- |
+| Review branch | `codex/clipvoro-consolidated-review` |
+| Correction commit | `3aaf7d5` (parent: `5ab6336`) |
+| PR base | `redesign/clipvoro-v2` (`1b2698a`) |
+| Production baseline | `3dcc9c7` (`origin/main`) |
+| Tree integration (separate, reviewed last) | `15df474` |
+| Rollback companion | `be96d95` — tree-identical to `3dcc9c7` (`git diff` empty) |
+| Audited snapshot bundle (base `5ab6336`) | `clipvoro-consolidated.bundle`, SHA256 `5125e00aecffc9bf6fff100052ba9ebfc454f4b723415a8546a74fe0e6c5618b`, `git bundle verify` OK, 3 refs |
+| Scope of the diff | 244 files vs `3dcc9c7`; no `v3/**`, no Editor Studio, no advertising paths |
+
+## What this round changed
+
+Three files, all verification-side. No runtime behaviour changes.
+
+1. **`tests/quality-selection.test.mjs`** — `SOURCE_QUALITIES` is
+   `['auto','audio','360','480','720','1080']`; the test still asserted the old
+   five-tier list and failed the suite. Now asserts six, including `audio`.
+2. **`tests/direct-link-e2e.test.mjs`** — the end-to-end proof fetched the signed
+   link with a `Range` header only (206). Browsers and download managers issue a
+   plain GET, so a complete-export regression could ship behind a green test. The
+   suite now also asserts `200`, a `Content-Length` equal to the received body,
+   and a body larger than the 1 KiB range.
+3. **`.github/workflows/docker-verify.yml`** — adds
+   `codex/clipvoro-consolidated-review` to the push triggers. Without it the
+   container gate would never run for this tree. The workflow is
+   verification-only: `contents: read`, no secrets, no deploy step.
+
+## Verification evidence
+
+Measured on this tree, Node 22.20.0 unless noted. Earlier rounds are not re-run
+where the code is unchanged.
+
+| Check | Result |
+| --- | --- |
+| Full regression `node --test --test-concurrency=1 tests/*.test.mjs` | 588 tests, 572 pass, **1 fail**, 0 cancelled, 15 skipped, 215 s |
+| The one failure | the stale five-tier quality count above — corrected in `3aaf7d5` |
+| Targeted re-run after correction (`quality-selection`, `direct-link-e2e`) | **10/10 pass**, 34.7 s |
+| Real PostgreSQL 17 (isolated embedded cluster, temp data dir, deleted after) | **13/13 pass** |
+| Web build | exit 0 |
+| Host image rehearsal (`scripts/host-image-rehearsal.sh`) | prod-only install 122 pkgs, boot, `/healthz` 200, RSS 58 MB, clean shutdown |
+| Docker image build + boot | **not run on the authoring host** — no container runtime |
+
+Skips (15): 13 are the opt-in real-PostgreSQL suite (executed separately above),
+2 are POSIX-only python-shim tests that need `/bin/sh`.
+
+## Release-critical surfaces
+
+**Wallet / payments.** Read-only containment is the shipped posture:
+`CLIPVORO_WALLET_READ_ONLY=1`, `CLIPVORO_TRANSACTIONAL_WALLETS=0`. The gateway
+call runs outside the row lock, so a slow Razorpay response cannot serialise
+wallet writes or 503 unrelated operations. Exactly-once settlement is proven
+against real PostgreSQL for duplicate webhooks, a 20-way concurrent
+verify+webhook storm, payment-id replay against a cheaper order, and amount/pack
+mismatch. The two wallet flags are mutually exclusive by design; enabling
+transactional wallets requires a verified `DATABASE_URL` and is a separate,
+documented change (`docs/PRODUCTION_WALLET_ACTIVATION.md`).
+
+**Authentication.** Session issuance, revocation and refresh are covered by
+`auth-refresh`, `session-revocation`, `billing-security` and `p1b-security`.
+Owner gates exist for media, exports and Studio surfaces
+(`media-access`, `media-ownership`, `exports-storage-owner-gate`,
+`studio-owner-gate`).
+
+**Captions.** ASR cache identity, Groq fallback, script fallback, VAD, caption
+text/overflow and the editor path are covered by ten suites. Groq free-tier
+timing is modelled from the published limits, not measured (no key on the
+authoring host).
+
+**Export.** `export-quality-field`, `exports-storage-owner-gate` and the
+direct-link e2e cover the export contract, including the complete download that
+this round added. Export size and egress figures are measured file sizes, not
+provider network traffic.
+
+**Rollback.** `be96d95` restores a tree byte-identical to `3dcc9c7`. The
+candidate adds no destructive migration; the only schema object it can create is
+`viracut_state` (`CREATE TABLE IF NOT EXISTS`, additive) behind persistence
+initialisation, which production does not use while wallets are read-only.
+
+## Direct-link optimisation — deliberately disabled
+
+`/api/url-audio-process` and `/api/url-segment-fetch` return 404 unless
+`CLIPVORO_EXPERIMENTAL_DIRECT_LINK=1`; the worker's `/dl/:token` route requires
+`RENDER_DIRECT_DL_ENABLED=1` **and** a secret of at least 32 characters.
+`render.yaml` sets none of them. The existing URL-clipping path
+(`/api/process-video`) is untouched and ungated, so launch behaviour is unchanged
+from the working product.
+
+What is proven when the flags are enabled: owner-bound worker media refs, signed
+`/dl` links with expiry, owner-mismatch rejection, replay and one-pending-job
+enforcement, and both Range (206) and complete (200) delivery.
+
+## CI cost and deploy safety
+
+- Runners: `ubuntu-latest` only. `postgres:17` runs as a service container, no
+  managed database, no repository secrets.
+- `permissions: contents: read` on every workflow; no deploy step, no webhook, no
+  Render hook exists in CI.
+- Estimated ~40 min for `ci.yml` (matrix 22/24 + real-postgres + docker-pins +
+  security) and ~20 min for `docker-verify.yml` per push. The repository is
+  private, so this draws on the included 2,000 Actions minutes/month — roughly
+  30 full iterations remain in the allowance.
+- A push to `codex/clipvoro-consolidated-review` cannot reach production: the
+  Render service tracks `main`, and this branch is not `main`. The PR targets
+  `redesign/clipvoro-v2`, which is also not the deployed branch. The only path to
+  production remains merging to `main`, which is out of scope here.
+
+## Remaining blockers
+
+Critical to the release decision:
+
+1. **Container gate has never run for this tree.** Requires the authorised push
+   (trigger added in this branch) or `workflow_dispatch`. This is the one
+   infrastructure item the authoring host cannot produce: there is no Docker,
+   WSL or Hyper-V available.
+2. **No browser/UI pass.** Sign-in screens, caption editing in the Studio and the
+   visual result of an export were not exercised in a browser. Backend suites
+   cover their logic and do not prove browser behaviour.
+3. **Transactional-wallet path is unverified against the production database.**
+   It is switched off, so this does not block a read-only launch; it must be
+   verified before wallets are ever enabled.
+
+Deliverable after launch, not blockers:
+
+- Persist replay protection (currently process-local; correct for one instance).
+- Enable and measure the direct-link optimisation on real traffic.
+- Measure Groq ASR timing with a funded key instead of modelling it.
+- Choose the free-tier export resolution — 720p is the recommendation (−41%
+  measured bytes; 100 users fit comfortably inside the 5 GB monthly egress,
+  500+ requires offloading delivery).
+
+## Recommendation
+
+**GO** for opening this PR and running the Docker gate plus WarpFix review.
+**NO-GO** for merging to `main` or deploying until the container run is green on
+this exact tree and the owner authorises the merge.
