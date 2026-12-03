@@ -6113,7 +6113,7 @@ async function loadAdminOverview() {
       ['Credits Sold', s.creditsSold ?? 0],
       ['Credits Consumed (recorded)', s.creditsConsumedRecorded ?? 0],
       ['Credits Outstanding', s.creditsOutstanding ?? 0],
-      ['Payment Status', s.billingEnabled ? 'Razorpay configured' : 'Not configured'],
+      ['Payment Status', s.billingEnabled ? 'Checkout enabled' : 'Checkout disabled'],
       ['YouTube Cookies / Proxy', `${s.cookiesConfigured ? 'Cookies ✓' : 'No Cookies'} · ${s.proxyConfigured ? 'Proxy ✓' : 'No Proxy'}`],
     ].map(([k, v]) => `<div class="bg-brand-card border border-brand-border rounded-xl p-4"><div class="text-[11px] text-zinc-400 font-semibold">${k}</div><div class="text-lg font-extrabold mt-1">${v}</div></div>`).join('');
     // Workers & infrastructure allowance (founder-only resources rollup).

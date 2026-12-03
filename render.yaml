@@ -30,11 +30,9 @@ services:
       # silently writing wallets to ephemeral disk where every free credit would
       # be lost on the next restart.
       #
-      # Payments stay OFF: no RAZORPAY_* keys are declared here, so
-      # /api/billing/config reports paymentsEnabled:false, the UI shows the
-      # honest "payments are not available" notice, and both /api/billing/create-order
-      # and /api/billing/verify refuse. Purchases stay disabled until the owner
-      # explicitly provisions the gateway and approves enabling it.
+      # Existing accepted payments may settle. New orders require explicit opt-in.
+      - key: CLIPVORO_PURCHASES_ENABLED
+        value: "0"
       - key: CLIPVORO_TRANSACTIONAL_WALLETS
         value: "1"
       # The free tier is metered: three starter credits, one per export, and an

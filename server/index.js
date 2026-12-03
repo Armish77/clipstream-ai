@@ -3530,7 +3530,9 @@ async function handleRequest(req, res) {
   }
   if (url.pathname === '/api/auth/register' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      const user = auth.registerUser(payload.email, payload.password, payload.name);
+      // Durable first: the account row must be committed before any session is
+      // issued. A storage fault answers 503 and creates nothing.
+      const user = await auth.registerUser(payload.email, payload.password, payload.name);
       auth.setSessionHeader(res, user, req);
       // The account record (users.json) and the wallet row (PostgreSQL) live in
       // different stores, so account creation and the starter grant cannot be a
@@ -3559,7 +3561,7 @@ async function handleRequest(req, res) {
   }
   if (url.pathname === '/api/auth/login' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
-      const user = auth.loginUser(payload.email, payload.password);
+      const user = await auth.loginUser(payload.email, payload.password);
       auth.setSessionHeader(res, user, req);
       const wallet = await walletSummaryFor(user.walletId, user);
       sendJson(res, 200, { ok: true, user, wallet });
@@ -3569,10 +3571,13 @@ async function handleRequest(req, res) {
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
     // Server-side revocation first: every token issued before now dies,
     // including copies of this cookie held elsewhere. Then clear locally.
-    const me = auth.getSessionUser(req);
-    if (me) auth.revokeSessions(me.email);
-    auth.clearSessionHeader(res);
-    sendJson(res, 200, { ok: true });
+    (async () => {
+      const me = auth.getSessionUser(req);
+      try { if (me) await auth.revokeSessions(me.email); }
+      catch { /* the cookie is cleared below even if revocation cannot be stored */ }
+      auth.clearSessionHeader(res);
+      sendJson(res, 200, { ok: true });
+    })();
     return;
   }
   if (url.pathname === '/api/auth/google' && req.method === 'GET') {
@@ -3603,7 +3608,7 @@ async function handleRequest(req, res) {
         if (!tok.access_token) throw new Error(tok.error_description || "Google token exchange failed.");
         const uiRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` } });
         const profile = await uiRes.json();
-        const user = auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
+        const user = await auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
         auth.setSessionHeader(res, user, req);
         res.writeHead(302, { Location: '/?auth=google' });
         res.end();
@@ -3633,7 +3638,7 @@ async function handleRequest(req, res) {
         // records the status poller serves; roughly the last hour).
         jobsDone: [...processJobs.values()].filter(j => j.status === 'done').length,
         jobsFailed: [...processJobs.values()].filter(j => j.status === 'error').length,
-        billingEnabled: billing.isGatewayConfigured(),
+        billingEnabled: billing.isPurchasesEnabled(),
         cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
         proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
         // Exact payment ledger aggregates + recorded credit consumption.
@@ -3801,7 +3806,8 @@ function appendWatermarkToAss(assText, durationSec) {
     // to a founder session, in the `setup` block. The checkout key id is
     // delivered inside the create-order response, never broadcast here.
     const me = auth.getSessionUser(req);
-    const enabled = billing.isGatewayConfigured();
+    // Checkout needs the explicit purchases switch AND gateway credentials.
+    const enabled = billing.isPurchasesEnabled();
     const body = {
       enabled,
       paymentsEnabled: enabled,
@@ -3816,7 +3822,9 @@ function appendWatermarkToAss(assText, durationSec) {
         const missing = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'].filter(k => !process.env[k]);
         body.setup = {
           missing,
-          note: `Founder only: add ${missing.join(' and ')} in the server environment (Render → Environment) to enable Razorpay checkout.`,
+          note: missing.length
+            ? `Founder only: add ${missing.join(' and ')} in the server environment (Render → Environment), then set CLIPVORO_PURCHASES_ENABLED=1 to open checkout.`
+            : 'Founder only: checkout is switched off. Set CLIPVORO_PURCHASES_ENABLED=1 to open new purchases; settlement of already-accepted payments stays active.',
         };
       }
     }
@@ -4148,7 +4156,7 @@ function appendWatermarkToAss(assText, durationSec) {
           if (!tok.access_token) throw new Error(tok.error_description || 'Google token exchange failed.');
           const uiRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', { headers: { Authorization: `Bearer ${tok.access_token}` } });
           const profile = await uiRes.json();
-          const user = auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
+          const user = await auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
           auth.setSessionHeader(res, user, req);
           res.writeHead(302, { Location: '/?auth=google' });
           res.end();

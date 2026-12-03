@@ -54,6 +54,7 @@ function bootServer(extraEnv = {}) {
     await new Promise(r => srv.close(r));
     const env = { ...process.env, PORT: String(port), ENABLE_SCHEDULER: '0', DATABASE_URL: '', RATE_LIMIT: 'off', CREDIT_ENFORCEMENT: '1', TMPDIR: os.tmpdir(), ...extraEnv };
     if (!extraEnv.RAZORPAY_KEY_ID) { delete env.RAZORPAY_KEY_ID; delete env.RAZORPAY_KEY_SECRET; }
+    if (!extraEnv.CLIPVORO_PURCHASES_ENABLED) delete env.CLIPVORO_PURCHASES_ENABLED;
     delete env.GOOGLE_CLIENT_ID; delete env.GOOGLE_CLIENT_SECRET;
     const child = spawn(process.execPath, ['server/index.js'], { cwd: scratch, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const req = (method, p, { cookie, body } = {}) => fetch(`http://127.0.0.1:${port}${p}`, {
@@ -239,7 +240,7 @@ describe('HTTP: wallet truth, config gating, recovery reveal (gateway unconfigur
 describe('HTTP: configured gateway still delivers checkout config', () => {
   let child, req; const cookies = {};
   before(async () => {
-    ({ child, req } = await bootServer({ AUTH_SECRET: randomBytes(32).toString('hex'), RAZORPAY_KEY_ID: 'rzp_test_imp4_only', RAZORPAY_KEY_SECRET: '<redacted>' }));
+    ({ child, req } = await bootServer({ AUTH_SECRET: randomBytes(32).toString('hex'), RAZORPAY_KEY_ID: 'rzp_test_imp4_only', RAZORPAY_KEY_SECRET: '<redacted>', CLIPVORO_PURCHASES_ENABLED: '1' }));
     cookies.founder = (await login(req, FOUNDER)).cookie;
   });
   after(() => { child?.kill('SIGKILL'); });
@@ -254,5 +255,26 @@ describe('HTTP: configured gateway still delivers checkout config', () => {
     const fcfg = await (await req('GET', '/api/billing/config', { cookie: cookies.founder })).json();
     assert.equal(fcfg.viewerIsFounder, true);
     assert.equal(fcfg.setup, undefined, 'no setup block when the gateway is configured');
+  });
+});
+
+// ── HTTP: gateway credentials WITHOUT the purchases switch ────────────────
+// Codex P0-2: pasting Razorpay keys must not re-open checkout on its own.
+describe('HTTP: gateway credentials without the purchases switch', () => {
+  let child, req;
+  before(async () => {
+    ({ child, req } = await bootServer({ AUTH_SECRET: randomBytes(32).toString('hex'), RAZORPAY_KEY_ID: 'rzp_test_switch_only', RAZORPAY_KEY_SECRET: 'switch-only-secret' }));
+  });
+  after(() => { child?.kill('SIGKILL'); });
+  test('buyers see payments disabled and checkout is refused', async () => {
+    const cfg = await (await req('GET', '/api/billing/config')).json();
+    assert.equal(cfg.enabled, false);
+    assert.equal(cfg.paymentsEnabled, false);
+    assert.match(cfg.paymentsMessage, /not available right now/);
+    const res = await req('POST', '/api/billing/create-order', { body: { packId: 'starter', walletId: 'vc_switch_guest' } });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.match(body.error, /not available right now/);
+    assert.equal(body.keyId, undefined, 'no checkout key id is delivered while sales are off');
   });
 });

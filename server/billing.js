@@ -308,6 +308,16 @@ export function createBillingManager(dataDir, persister = null) {
     return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
   }
 
+  // Purchases are an explicit opt-in (Codex P0-2). Credentials alone must never
+  // put the product back on sale: pasting Razorpay keys into a deployment used
+  // to enable checkout as a side effect. New orders need BOTH the switch and the
+  // credentials. Settlement of payments already accepted by the gateway (verify
+  // and webhook) stays available with credentials alone, so a legitimate charge
+  // is never stranded by switching sales off.
+  function isPurchasesEnabled() {
+    return process.env.CLIPVORO_PURCHASES_ENABLED === '1' && isGatewayConfigured();
+  }
+
   // Account wallets are minted by the auth layer as `u_<user id>` where the
   // user id is sha256(email)[:16] — i.e. the wallet id is DERIVABLE from
   // the account's email address alone. Guest wallets are `vc_<random>` /
@@ -343,7 +353,7 @@ export function createBillingManager(dataDir, persister = null) {
   // OUTSIDE it (see the wrapper at the bottom of this module).
   async function createOrder(packId, rawWalletId, preparedWallet = null) {
     requireWalletWrites();
-    if (!isGatewayConfigured()) {
+    if (!isPurchasesEnabled()) {
       // Generic buyer-facing copy ONLY (Defect 13): env-var names and
       // hosting setup detail belong in the founder-gated config channel,
       // never in an error any buyer can trigger.
@@ -880,6 +890,7 @@ export function createBillingManager(dataDir, persister = null) {
   const manager = {
     packs: CREDIT_PACKS,
     isGatewayConfigured,
+    isPurchasesEnabled,
     isEnforced,
     isAccountWalletId,
     walletIdFromRecoveryCode,
@@ -923,7 +934,7 @@ export function createBillingManager(dataDir, persister = null) {
     manager[name] = (...args) => transact(() => method(...args));
   }
   manager.createOrder = async (packId, rawWalletId) => {
-    if (!isGatewayConfigured()) throw new Error(GATEWAY_UNAVAILABLE);
+    if (!isPurchasesEnabled()) throw new Error(GATEWAY_UNAVAILABLE);
     const wallet = await transact(() => getOrCreateWallet(rawWalletId));
     return createOrder(packId, rawWalletId, wallet);
   };

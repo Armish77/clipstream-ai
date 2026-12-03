@@ -21,6 +21,7 @@ import pg from 'pg';
 import { createHash, createHmac } from 'node:crypto';
 import { createBillingManager } from '../server/billing.js';
 import { createPersister, postgresOptions } from '../server/persist.js';
+import { createAuthManager } from '../server/auth.js';
 
 const PG_URL = String(process.env.REAL_PG_DATABASE_URL || '').trim();
 const SKIP = PG_URL ? false : 'REAL_PG_DATABASE_URL is not set (see scripts/real-pg-rehearsal.mjs)';
@@ -228,6 +229,7 @@ const GATEWAY_ENV = {
   RAZORPAY_KEY_ID: 'rzp_test_release',
   RAZORPAY_KEY_SECRET: 'rzp_test_secret_for_release_audit',
   RAZORPAY_WEBHOOK_SECRET: 'whsec_release_audit_secret',
+  CLIPVORO_PURCHASES_ENABLED: '1',
 };
 const CREATOR = { id: 'creator', credits: 100, amountPaise: 29900 };
 
@@ -502,4 +504,88 @@ test('launch: paid purchases are refused while no gateway is configured', { skip
     assert.equal((await billing.getOrCreateWallet(walletId)).isPaid, false);
     await persister.close();
   });
+});
+
+// ── Durable account identity (Codex P0-1) ───────────────────────────────────
+// Only real SQL proves the account row lock serialises writers; an in-memory
+// stub cannot. These run against the same throwaway PostgreSQL.
+process.env.AUTH_SECRET = process.env.AUTH_SECRET || 'real-pg-account-store-secret';
+const ACCOUNT_ENV = {
+  DATABASE_URL: PG_URL,
+  CLIPVORO_TRANSACTIONAL_WALLETS: '1',
+  CLIPVORO_WALLET_READ_ONLY: undefined,
+  CREDIT_ENFORCEMENT: '1',
+  FREE_STARTER_CREDITS: String(STARTER),
+  AUTH_SECRET: process.env.AUTH_SECRET,
+};
+
+async function accountStateRow() {
+  const client = new pg.Client(postgresOptions(PG_URL));
+  await client.connect();
+  try {
+    const res = await client.query("SELECT v FROM viracut_state WHERE k = 'users.json'");
+    return res.rows[0]?.v ?? null;
+  } finally { await client.end().catch(() => {}); }
+}
+
+test('accounts: concurrent registration of one email creates exactly one account', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'accounts-race');
+  await withEnv(t, ACCOUNT_ENV, async () => {
+    const persister = createPersister(dir);
+    assert.equal(await persister.init(['users.json']), true);
+    const auth = createAuthManager(dir, persister);
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () => auth.registerUser('race@clipvoro.test', 'password-1', 'Race')),
+    );
+    const created = results.filter(r => r.status === 'fulfilled');
+    const rejected = results.filter(r => r.status === 'rejected');
+    assert.equal(created.length, 1, 'exactly one registration wins the row lock');
+    assert.equal(rejected.length, 9);
+    assert.ok(rejected.every(r => /already exists/.test(r.reason.message)), 'the rest are honest duplicates');
+    const row = await accountStateRow();
+    assert.deepEqual(Object.keys(row), ['race@clipvoro.test'], 'the database holds one account');
+    assert.equal(Object.keys(row)[0], row['race@clipvoro.test'].email);
+    await persister.close();
+  });
+});
+
+test('accounts: the account and its wallet binding survive a restart, even with a damaged local file', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const first = tempDir(t, 'accounts-first');
+  let id;
+  let walletId;
+  await withEnv(t, ACCOUNT_ENV, async () => {
+    const persister = createPersister(first);
+    assert.equal(await persister.init(['users.json']), true);
+    const billing = createBillingManager(first, persister);
+    const auth = createAuthManager(first, persister);
+    const user = await auth.registerUser('restart@clipvoro.test', 'password-1', 'Restart');
+    id = user.id;
+    walletId = user.walletId;
+    assert.equal(walletId, `u_${id}`);
+    assert.equal((await billing.getOrCreateWallet(walletId)).credits, STARTER);
+    await persister.close();
+  });
+  // A second instance with an empty data directory, then a corrupt one: in both
+  // cases the database is authoritative for the account.
+  for (const damaged of [false, true]) {
+    const dir = tempDir(t, damaged ? 'accounts-corrupt' : 'accounts-second');
+    if (damaged) fs.writeFileSync(path.join(dir, 'users.json'), '{"restart@clipvoro.test": {"id":');
+    await withEnv(t, ACCOUNT_ENV, async () => {
+      const persister = createPersister(dir);
+      assert.equal(await persister.init(['users.json']), true);
+      const auth = createAuthManager(dir, persister);
+      const user = await auth.loginUser('restart@clipvoro.test', 'password-1');
+      assert.equal(user.id, id, 'the same identity is recovered');
+      assert.equal(user.walletId, walletId, 'the wallet binding is preserved');
+      const billing = createBillingManager(dir, persister);
+      assert.equal((await billing.getOrCreateWallet(user.walletId)).credits, STARTER, 'credits are untouched');
+      await persister.close();
+    });
+  }
 });

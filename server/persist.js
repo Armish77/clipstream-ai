@@ -65,40 +65,40 @@ export function createPersister(dataDir, options = {}) {
     code: 'BILLING_STORE_UNAVAILABLE', status: 503,
   });
 
-  async function walletTransaction(operation) {
-    if (!pool || !ready || unavailable.has('wallets.json')) throw walletUnavailable();
+  const stateUnavailable = () => Object.assign(new Error('Persistent storage is temporarily unavailable.'), {
+    code: 'PERSIST_STORE_UNAVAILABLE', status: 503,
+  });
+
+  // One locked row transaction, shared by the wallet ledger and the account
+  // store. Both rely on the same guarantees: a seeded row, a row lock so two
+  // writers cannot interleave, and a single COMMIT so a rejected mutation leaves
+  // the stored snapshot untouched.
+  async function stateTransaction(file, seed, operation) {
+    if (!pool || !ready || unavailable.has(file)) throw stateUnavailable();
     let client;
     try { client = await pool.connect(); }
-    catch { throw walletUnavailable(); }
+    catch { throw stateUnavailable(); }
     let committed = false;
     let discard = false;
     async function query(sql, parameters) {
       try { return await client.query(sql, parameters); }
-      catch { discard = true; throw walletUnavailable(); }
+      catch { discard = true; throw stateUnavailable(); }
     }
     try {
       await query('BEGIN');
       await query('SET LOCAL synchronous_commit = on');
       await query("SET LOCAL lock_timeout = '5s'");
-      // V-5 (found only against real PostgreSQL): a brand-new database has no
-      // wallet row, and validateWalletSnapshot(undefined) used to make every
-      // wallet operation fail closed forever. Seed the empty snapshot without
-      // ever overwriting an existing one, then lock the authoritative row.
-      await query(
+      if (file !== 'users.json') await query(
         'INSERT INTO viracut_state (k, v) VALUES ($1, $2::jsonb) ON CONFLICT (k) DO NOTHING',
-        ['wallets.json', JSON.stringify({ wallets: {} })],
+        [file, JSON.stringify(seed)],
       );
-      const result = await query('SELECT v FROM viracut_state WHERE k = $1 FOR UPDATE', ['wallets.json']);
-      let snapshot;
-      try { snapshot = validateWalletSnapshot(result.rows[0]?.v); }
-      catch { throw walletUnavailable(); }
-      const transaction = { snapshot, dirty: false };
+      const result = await query('SELECT v FROM viracut_state WHERE k = $1 FOR UPDATE', [file]);
+      if (!result.rows.length) throw stateUnavailable();
+      const transaction = { snapshot: result.rows[0]?.v, dirty: false };
       const value = await operation(transaction);
       if (transaction.dirty) {
-        try { validateWalletSnapshot(transaction.snapshot); }
-        catch { throw walletUnavailable(); }
         await query('UPDATE viracut_state SET v = $2::jsonb, updated_at = NOW() WHERE k = $1',
-          ['wallets.json', JSON.stringify(transaction.snapshot)]);
+          [file, JSON.stringify(transaction.snapshot)]);
       }
       await query('COMMIT');
       committed = true;
@@ -108,6 +108,29 @@ export function createPersister(dataDir, options = {}) {
         try { await client.query('ROLLBACK'); } catch { discard = true; }
       }
       client.release(discard);
+    }
+  }
+
+  async function walletTransaction(operation) {
+    try {
+      // V-5 (found only against real PostgreSQL): a brand-new database has no
+      // wallet row, and validateWalletSnapshot(undefined) used to make every
+      // wallet operation fail closed forever. The seed never overwrites a row.
+      return await stateTransaction('wallets.json', { wallets: {} }, async transaction => {
+        let snapshot;
+        try { snapshot = validateWalletSnapshot(transaction.snapshot); }
+        catch { throw walletUnavailable(); }
+        transaction.snapshot = snapshot;
+        const value = await operation(transaction);
+        if (transaction.dirty) {
+          try { validateWalletSnapshot(transaction.snapshot); }
+          catch { throw walletUnavailable(); }
+        }
+        return value;
+      });
+    } catch (err) {
+      if (err?.code === 'PERSIST_STORE_UNAVAILABLE') throw walletUnavailable();
+      throw err;
     }
   }
 
@@ -192,8 +215,12 @@ export function createPersister(dataDir, options = {}) {
             );
             hydrated.add(file);
           } catch (error) {
-            if (file === 'wallets.json') throw error;
+            if (file === 'wallets.json' || file === 'users.json') throw error;
           }
+        } else if (file === 'users.json') {
+          const wallets = byKey.get('wallets.json')?.wallets || {};
+          if (Object.keys(wallets).some(id => id.startsWith('u_'))) throw stateUnavailable();
+          await pool.query("INSERT INTO viracut_state (k,v) VALUES ($1,$2::jsonb) ON CONFLICT DO NOTHING", [file, "{}"]);
         }
       }
       ready = true;
@@ -245,6 +272,10 @@ export function createPersister(dataDir, options = {}) {
 
   return {
     init, sync, close, beginWalletWrite, walletMode, walletTransaction: transactionalWallets ? walletTransaction : null, isEnabled: () => Boolean(pool && ready),
+    // Accounts are database-authoritative whenever a database is configured —
+    // independent of the wallet mode, because a lost or truncated users.json
+    // used to read as "no accounts" and let a re-registration claim an email.
+    accountTransaction: pool ? (operation => stateTransaction('users.json', {}, operation)) : null,
     isConfigured: () => Boolean(pool),
     fileAvailable: file => !pool || (ready && !unavailable.has(file)),
     hasSnapshot: file => hydrated.has(file),
