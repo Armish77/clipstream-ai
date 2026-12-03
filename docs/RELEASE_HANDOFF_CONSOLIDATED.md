@@ -248,3 +248,140 @@ Two defects found by the smoke test:
    With the flag off, sign-up, credits and export all work as shown above. The
    launch configuration needs either that flag removed (and transactional
    wallets verified) or registration made to work under containment.
+
+## Launch milestone (`063eabf`) — registration, free wallet, CI alignment
+
+The owner prioritised a functioning free tier over re-verifying containment.
+This section supersedes the earlier "Not fixed — owner decision" note about
+read-only wallets: containment is no longer the shipped posture.
+
+### What ships
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `CLIPVORO_TRANSACTIONAL_WALLETS` | `1` | database-authoritative wallets: one row lock, one COMMIT |
+| `CLIPVORO_WALLET_READ_ONLY` | unset | containment rejects every wallet write, so registration created the account and then answered 503 |
+| `CREDIT_ENFORCEMENT` | `1` | with no gateway configured `isEnforced()` is false, so `reserveExport` would be a no-op hold and the 3 free credits would be decorative |
+| `DATABASE_URL` | dashboard secret, required | without it the mode is invalid and `server/index.js` exits 1 instead of writing wallets to ephemeral disk |
+| `RAZORPAY_*` | absent | payments disabled until the owner explicitly provisions and approves the gateway |
+
+`CLIPVORO_WALLET_READ_ONLY=1` still works as an emergency brake; it is no longer
+a launch configuration.
+
+### Account creation and the starter grant
+
+The account row (`users.json`, mirrored to `viracut_state`) and the
+wallet row (`viracut_state['wallets.json']`) are different stores, so they cannot
+commit in one transaction. They are safely **recoverable** instead:
+
+- the wallet id is `u_<sha256(email)[:16]>`, so provisioning is a pure function of
+  the email and `getOrCreateWallet` is idempotent under the wallet row lock;
+- the starter grant is written only when the wallet is absent, so a retry, a
+  double submit, or a second instance cannot grant it twice;
+- if provisioning fails after the account row is written, registration now says
+  so (`code: WALLET_PROVISION_PENDING`, `accountCreated: true`) instead of a bare
+  503 that made an existing account look like a failed sign-up, and the sign-in
+  path finishes provisioning.
+
+Verified over HTTP against the launch configuration (isolated PostgreSQL 17):
+
+| Check | Result |
+| --- | --- |
+| `POST /api/auth/register` (new account) | `200`, wallet `u_3f7383975e3b8d25`, `credits: 3`, one history entry |
+| duplicate registration, same email | `400`, no wallet change |
+| `/api/auth/me` afterwards | `credits: 3`, exactly one `bonus` entry (no double grant) |
+| `POST /api/billing/create-order` | `400` — payments refused |
+| `POST /api/billing/verify` | `400` — payments refused |
+
+### Wallet invariants against real PostgreSQL
+
+`node scripts/real-pg-rehearsal.mjs` (throwaway PostgreSQL 17, no production
+database): **16/16 pass**, including three new launch-configuration tests:
+
+- `launch: a new account receives starter credits exactly once` — ten concurrent
+  `getOrCreateWallet` calls for one address across two manager instances, one
+  `bonus` entry, balance 3 throughout;
+- `launch: free credits pay for exports and a failed export releases its
+  reservation` — a settled export spends exactly 1, `release()` without commit
+  refunds it, remaining credits spend down to 0 and an empty wallet is refused
+  rather than overdrawn;
+- `launch: paid purchases are refused while no gateway is configured` —
+  `createOrder` and `verifyAndCredit` both reject, balance unchanged, `isPaid`
+  stays false.
+
+`tests/wallet-modes.test.mjs` (11/11) now pins the manifest posture and spawns
+the server to prove an invalid mode (flag without `DATABASE_URL`) exits 1.
+
+### Browser smoke on the launch configuration
+
+Isolated server on `127.0.0.1:8792` with `CLIPVORO_TRANSACTIONAL_WALLETS=1`,
+`CREDIT_ENFORCEMENT=1`, `DATABASE_URL` → the throwaway PostgreSQL 17 instance,
+payments off, local Whisper.
+
+| Step | Evidence |
+| --- | --- |
+| Sign out, then sign up in the UI | session for `ui.launch.1203@clipvoro.test`, wallet `u_3447eb78ad69deb4`, sidebar `3 Credits`, one bonus grant |
+| Authorized YouTube link | `jNQXAC9IVRw` accepted, `POST /api/process-video` → 202 |
+| Clip generation | `clip-jNQXAC9IVRw-1`, 38 timed captions |
+| Export | `clipvoro-1796306172542-4911c971.mp4`, burning captions 1080×1920 |
+| Download | `http=200`, `video/mp4`, 20,522,128 B, h264 **1080×1920** @ 30 fps, 17.467 s |
+| Credit spend | balance 3 → **2**, exactly one `spend` entry |
+| Payments in the UI | pricing dialog shows "Payments are not available right now — please check back soon." and all three **Buy** buttons are disabled |
+| Payments in the backend | `/api/billing/config` `paymentsEnabled:false`, `enforced:true` |
+
+Method note: this panel's synthetic pointer clicks reset fields in the
+sign-up and export dialogs, so those two submits were driven through the page's
+own DOM activation (`.click()`); every value was entered with real input
+events. The earlier round documented the same behaviour.
+
+### CI, aligned with the shipped runtime
+
+On `063eabf` all six checks are green:
+
+| Check | Result |
+| --- | --- |
+| Regression suite (Node 22) — mandatory | success |
+| Regression suite (Node 24) — compatibility lane | success |
+| Real PostgreSQL wallet rehearsal | success |
+| Security regressions | success |
+| Image dependency pins resolve | success |
+| Docker image verify (build, boot, in-image ffmpeg 5.1.9 speech test) | success |
+
+The mandatory suite no longer runs `tests/speech-cleanup-integration.test.mjs` on
+the runner: its render assertion is bound to the image's ffmpeg 5.1.9 and cannot
+hold on the runner's ffmpeg 8.0.1. That file still runs, mandatorily, inside
+`viracut:verify`. Nothing was deleted.
+
+**Supported runtimes for that filter:** ffmpeg 5.1.9 (image) and 9.0.2 (local)
+produce the planned duration. **Unsupported:** ffmpeg 8.x, which keeps every
+frame through `fps=30,select='not(...)'`; re-check the filter whenever the base
+image's ffmpeg moves. Node 22 is the shipped runtime; Node 24 is tested for
+forward compatibility and is reported, not gating.
+
+The provider-boundary accounting suite (`tests/acquisition-service.test.mjs`,
+4/4 locally) now has its own named hosted-CI step, so its evidence is not buried
+in the full-suite log.
+
+### Database migration and rollback
+
+- **Migration:** none required. `persister.init()` creates `viracut_state`
+  (`CREATE TABLE IF NOT EXISTS`) and seeds the `wallets.json` row on first use;
+  existing deployments keep their row. No destructive step, no downtime window.
+- **Rollback:** set `CLIPVORO_TRANSACTIONAL_WALLETS=0` (and either unset every
+  flag for the local file store, or set `CLIPVORO_WALLET_READ_ONLY=1` to stop
+  wallet writes). `init()` hydrates `wallets.json` from the database in local
+  mode, which the rehearsal test
+  `legacy wallets.json migrates whole and rollback hydrates it back` proves, so
+  balances survive the downgrade. A `wallets.pending-sync` marker left by an
+  interrupted mirror write pauses wallet operations instead of guessing.
+- **Do not** set `CLIPVORO_TRANSACTIONAL_WALLETS=1` without `DATABASE_URL`: the
+  process exits 1 by design.
+
+### WarpFix
+
+`.warpfix.yaml` (version 1, assertive, `auto_review: true`, `auto_fix: false`) is
+in the tree. Repository access was reported as configured, and the PR carries an
+owner comment `@warpfix security`; as of this commit the PR has **no review from
+WarpFix and no reply to that mention**, and the only check runs are GitHub
+Actions. The integration therefore cannot be verified from the PR yet — see the
+recommendation above.
