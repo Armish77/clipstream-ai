@@ -9,7 +9,7 @@ for the Docker gate and WarpFix review; it is **not** merged and **not** deploye
 | --- | --- |
 | Review branch | `codex/clipvoro-consolidated-review` |
 | Correction commit | `3aaf7d5` (parent: `5ab6336`) |
-| PR base | `redesign/clipvoro-v2` (`1b2698a`) |
+| PR base | `redesign/clipvoro-v2` (`4e4b026`; the candidate is ahead of it, no rebase needed) |
 | Production baseline | `3dcc9c7` (`origin/main`) |
 | Tree integration (separate, reviewed last) | `15df474` |
 | Rollback companion | `be96d95` — tree-identical to `3dcc9c7` (`git diff` empty) |
