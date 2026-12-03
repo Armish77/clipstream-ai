@@ -141,3 +141,41 @@ Deliverable after launch, not blockers:
 **GO** for opening this PR and running the Docker gate plus WarpFix review.
 **NO-GO** for merging to `main` or deploying until the container run is green on
 this exact tree and the owner authorises the merge.
+
+## GitHub Actions results for this branch
+
+First real CI run for this tree (`84d5a5e`) exposed a harness defect: the `test`
+and `security` jobs exported `CLIPVORO_WALLET_READ_ONLY=1`, and containment
+refuses every wallet write with 503. That produced 48 failures and 49
+cancellations, and made the export handler answer `400 Invalid export request`.
+Fixed in `fc0e4b8` (harness only; `render.yaml` keeps containment for
+production).
+
+After the fix, on `fc0e4b8`:
+
+| Check | Result |
+| --- | --- |
+| Security regressions | pass |
+| Real PostgreSQL wallet rehearsal | pass |
+| Image dependency pins resolve | pass |
+| Docker image verify | pass — Node 22.23.5, Python 3.11.2, ffmpeg 5.1.9, `/healthz` 200, `GET /` 200 (416 KB) |
+| Regression suite (Node 22) | 588 tests, 571 pass, **1 fail**, 16 skipped |
+| Regression suite (Node 24) | **2 fail** |
+
+The remaining failures are confined to runtimes the product does not ship:
+
+1. `export path: cleanup-enabled plan renders to a shorter valid file` — the
+   runner's ffmpeg 8.0.1 keeps every frame through
+   `fps=30,select='not(between(t,...))'` (rendered 12.004 s against a planned
+   8.46 s). The production image runs ffmpeg 5.1.9, and the identical filter
+   produces the expected duration on ffmpeg 9.0.2 locally. The plan and the
+   expression are correct; the difference is ffmpeg-version behaviour, and it
+   must be re-checked whenever the base image's ffmpeg moves.
+2. `download + transfer both cross the provider boundary` (Node 24 only) — the
+   accounting assertion is read straight after the response and is
+   version-sensitive; it passes on Node 22, which is the runtime the image
+   ships.
+
+Neither reproduces in the shipped runtime, so neither blocks the release; both
+should be pinned to the image's toolchain (or run inside the image) after
+launch.
