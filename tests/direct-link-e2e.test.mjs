@@ -161,6 +161,17 @@ test('E2E co-located URL-to-direct-export: audio-first -> section mediaRef -> 0-
     const buf = await dlRes.arrayBuffer();
     assert.equal(buf.byteLength, 1024);
 
+    // The same signed link must also serve the complete export. Browsers and
+    // download managers issue a plain GET; a Range-only link would truncate or
+    // fail the download even though the 206 path looks healthy.
+    const fullRes = await fetch(`http://127.0.0.1:${rndPort}${signData.path}`);
+    assert.equal(fullRes.status, 200);
+    const fullBuf = await fullRes.arrayBuffer();
+    assert.equal(Number(fullRes.headers.get('content-length')), fullBuf.byteLength,
+      `complete export must advertise its real length (${fullBuf.byteLength}B)`);
+    assert.ok(fullBuf.byteLength > buf.byteLength,
+      `complete export (${fullBuf.byteLength}B) must exceed the 1 KiB range (${buf.byteLength}B)`);
+
     console.log(`[E2E] audioBytes=${audData.bytes}, segBytes=${segData.bytes}, renderUploadedBytes=0, directRangeBytes=${buf.byteLength}`);
   } finally {
     acqProc.kill('SIGKILL');

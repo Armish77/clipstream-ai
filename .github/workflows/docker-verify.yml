@@ -16,6 +16,9 @@ on:
       - 'freebuff/v2-release-fixes'
       - 'freebuff/8ad6709d6f924506f0a06d97'
       - 'codex/caption-accuracy'
+      # Consolidated V2 release-review branch: the container gate must run for
+      # the exact tree that goes to production review.
+      - 'codex/clipvoro-consolidated-review'
   workflow_dispatch:
 
 jobs:
