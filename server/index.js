@@ -3532,7 +3532,27 @@ async function handleRequest(req, res) {
     readJsonBody(req).then(async payload => {
       const user = auth.registerUser(payload.email, payload.password, payload.name);
       auth.setSessionHeader(res, user, req);
-      const wallet = await walletSummaryFor(user.walletId, user);
+      // The account record (users.json) and the wallet row (PostgreSQL) live in
+      // different stores, so account creation and the starter grant cannot be a
+      // single atomic write. They are safely RECOVERABLE instead: the wallet id
+      // is derived from the email, so getOrCreateWallet is idempotent under the
+      // wallet row lock and the sign-in path provisions the very same wallet if
+      // this request cannot. Say that plainly — the old bare 503 made an account
+      // that already existed look like a failed sign-up, and told the user
+      // nothing about the account they now had.
+      let wallet = null;
+      let walletError = null;
+      try { wallet = await walletSummaryFor(user.walletId, user); }
+      catch (err) { walletError = err; }
+      if (walletError) {
+        sendJson(res, 503, {
+          error: 'Your account was created, but starter credits could not be provisioned yet. Sign in to finish setup.',
+          code: 'WALLET_PROVISION_PENDING',
+          accountCreated: true,
+          retryable: true,
+        });
+        return;
+      }
       sendJson(res, 200, { ok: true, user, wallet });
     }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;

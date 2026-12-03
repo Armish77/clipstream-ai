@@ -11,18 +11,40 @@ services:
         value: "1"
       - key: VIRACUT_LIVE_MODE
         value: "off"
-      # V-1: read-only containment is the correct shipped posture until an
-      # isolated-PostgreSQL verification passes. Transactional wallets are
-      # deliberately NOT enabled here: the two flags are mutually exclusive
-      # (the read-only gate rejects writes before the transaction runs), and
-      # enabling them together made every wallet write fail with 503.
-      # Switch to CLIPVORO_TRANSACTIONAL_WALLETS=1 ONLY after that verification,
-      # and remove CLIPVORO_WALLET_READ_ONLY in the same change. DATABASE_URL
-      # must then be present (it is a dashboard secret, never a manifest value).
-      - key: CLIPVORO_WALLET_READ_ONLY
-        value: "1"
+      # Free-tier launch posture: database-authoritative (transactional) wallets.
+      #
+      # Registration, the one-time starter grant and export settlement each run
+      # through one row lock and one COMMIT, so a duplicate registration or two
+      # concurrent requests cannot grant starter credits twice, and a failed
+      # export releases its reservation instead of spending it.
+      #
+      # CLIPVORO_WALLET_READ_ONLY is deliberately NOT set. Containment rejects
+      # every wallet write, and registration performs the starter grant, so the
+      # account record was created while the user was told the sign-up failed
+      # with 503. It remains available as an emergency brake, but it is not a
+      # launch posture.
+      #
+      # DATABASE_URL is REQUIRED and is a dashboard secret (Render → Environment),
+      # never a manifest value. server/wallet-mode.js marks this combination
+      # invalid without it and server/index.js refuses to start, rather than
+      # silently writing wallets to ephemeral disk where every free credit would
+      # be lost on the next restart.
+      #
+      # Payments stay OFF: no RAZORPAY_* keys are declared here, so
+      # /api/billing/config reports paymentsEnabled:false, the UI shows the
+      # honest "payments are not available" notice, and both /api/billing/create-order
+      # and /api/billing/verify refuse. Purchases stay disabled until the owner
+      # explicitly provisions the gateway and approves enabling it.
       - key: CLIPVORO_TRANSACTIONAL_WALLETS
-        value: "0"
+        value: "1"
+      # The free tier is metered: three starter credits, one per export, and an
+      # export that fails releases its reservation instead of spending it.
+      # Without this flag isEnforced() is false because no gateway is
+      # configured, so reserveExport returns a no-op hold — nothing would be
+      # reserved, nothing could be released, and the 3 free credits would be
+      # decorative. Metering is what makes the free grant meaningful.
+      - key: CREDIT_ENFORCEMENT
+        value: "1"
       - key: GOOGLE_REDIRECT_URI
         value: "https://viracut.dpdns.org/drive/callback"
       - key: GROQ_API_KEY

@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createBillingManager } from '../server/billing.js';
 import { createPersister, postgresOptions } from '../server/persist.js';
 
@@ -409,5 +409,97 @@ test('read-only containment refuses wallet writes and persists nothing', { skip:
     const row = await client.query('SELECT v FROM viracut_state WHERE k = $1', ['wallets.json']);
     assert.equal(row.rows[0]?.v?.wallets?.['w-ro'], undefined, 'no wallet was written');
     await a.persister.close();
+  });
+});
+
+// ── Launch configuration (free tier, payments off) ──────────────────────────
+// render.yaml ships CLIPVORO_TRANSACTIONAL_WALLETS=1 with no gateway keys.
+// These pin the wallet invariants that posture depends on, against the real
+// database: one starter grant per account, free credits spendable on an
+// export, a failed export releasing its reservation, and payments refused.
+const LAUNCH_ENV = { ...transactionalEnv };
+delete LAUNCH_ENV.RAZORPAY_KEY_ID;
+delete LAUNCH_ENV.RAZORPAY_KEY_SECRET;
+delete LAUNCH_ENV.RAZORPAY_WEBHOOK_SECRET;
+
+// Same derivation as server/auth.js publicUser(): the wallet id is a pure
+// function of the email, which is what makes provisioning idempotent.
+const accountWalletId = email => `u_${createHash('sha256').update(String(email).trim().toLowerCase()).digest('hex').slice(0, 16)}`;
+
+test('launch: a new account receives starter credits exactly once', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'launch-register');
+  await withEnv(t, LAUNCH_ENV, async () => {
+    const a = await manager(dir);
+    const b = await manager(dir);
+    const walletId = accountWalletId('Newcomer@Clipvoro.test');
+    // Ten concurrent registration/sign-in requests for one address (double
+    // submit, retries, two instances): the grant must happen once.
+    const grants = await Promise.all(Array.from({ length: 10 }, (_, i) => (i % 2 ? a : b).manager.getOrCreateWallet(walletId)));
+    assert.ok(grants.every(w => w.credits === STARTER), 'every response reports the same balance');
+    const wallet = await b.manager.getOrCreateWallet(walletId);
+    assert.equal(wallet.credits, STARTER);
+    assert.equal(wallet.history.filter(h => h.type === 'bonus').length, 1, 'exactly one starter grant, not ten');
+    assert.equal(wallet.isPaid, false, 'free starter credits do not unlock paid tiers');
+    await a.persister.close();
+    await b.persister.close();
+  });
+});
+
+test('launch: free credits pay for exports and a failed export releases its reservation', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'launch-export');
+  await withEnv(t, LAUNCH_ENV, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    const walletId = accountWalletId('exporter@clipvoro.test');
+    await billing.getOrCreateWallet(walletId);
+
+    // A successful export settles the hold: one credit spent.
+    const paid = await billing.reserveExport(walletId, 'VOD clip export');
+    assert.ok(paid, 'a funded wallet gets a reservation');
+    assert.equal((await paid.commit()).credits, STARTER - 1);
+    assert.equal((await billing.getOrCreateWallet(walletId)).credits, STARTER - 1);
+
+    // A failed export releases the hold instead of settling it.
+    const failed = await billing.reserveExport(walletId, 'VOD clip export');
+    assert.ok(failed);
+    failed.release();
+    const afterFailure = await billing.getOrCreateWallet(walletId);
+    assert.equal(afterFailure.credits, STARTER - 1, 'a failed job refunds its reservation');
+    assert.equal(afterFailure.history.filter(h => h.type === 'spend').length, 1, 'no spend was recorded for the failure');
+
+    // Remaining free credits are still spendable, then honestly refused.
+    for (let i = 0; i < STARTER - 1; i++) {
+      const hold = await billing.reserveExport(walletId, 'VOD clip export');
+      assert.ok(hold, `free credit ${i + 2} is spendable`);
+      await hold.commit();
+    }
+    assert.equal((await billing.getOrCreateWallet(walletId)).credits, 0);
+    assert.equal(await billing.reserveExport(walletId, 'VOD clip export'), null, 'an empty wallet is refused, never overdrawn');
+    await persister.close();
+  });
+});
+
+test('launch: paid purchases are refused while no gateway is configured', { skip: SKIP }, async t => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  await resetDatabase(t);
+  const dir = tempDir(t, 'launch-payments');
+  await withEnv(t, LAUNCH_ENV, async () => {
+    const { persister, manager: billing } = await manager(dir);
+    const walletId = accountWalletId('buyer@clipvoro.test');
+    await billing.getOrCreateWallet(walletId);
+    assert.equal(billing.isGatewayConfigured(), false, 'no Razorpay keys in the launch posture');
+    await assert.rejects(() => billing.createOrder('starter', walletId), /Payments are not available/i);
+    await assert.rejects(() => billing.verifyAndCredit({
+      packId: 'starter', razorpay_order_id: 'order_launch', razorpay_payment_id: 'pay_launch', razorpay_signature: 'sig_launch',
+    }), /Payments are not available/i);
+    assert.equal((await billing.getOrCreateWallet(walletId)).credits, STARTER, 'a refused purchase moves no credits');
+    assert.equal((await billing.getOrCreateWallet(walletId)).isPaid, false);
+    await persister.close();
   });
 });
