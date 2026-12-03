@@ -75,6 +75,15 @@ jobs:
           echo "GET / -> $code, $(wc -c < /tmp/index.html) bytes"
           grep -q -i "<html" /tmp/index.html || { echo "ROOT IS NOT HTML"; exit 1; }
 
+      - name: Speech-cleanup export render on the shipped ffmpeg
+        # The host runner ships ffmpeg 8, which keeps every frame through
+        # fps+select; the image ships 5.1.9. Prove the export filter on the
+        # runtime that actually serves users.
+        run: |
+          docker run --rm viracut:verify sh -lc '
+            ffmpeg -version | head -1
+            node --test tests/speech-cleanup-integration.test.mjs
+          '
       - name: Linux caption evidence
         if: github.ref_name == 'codex/caption-accuracy'
         run: |

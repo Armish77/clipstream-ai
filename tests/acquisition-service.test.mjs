@@ -111,7 +111,16 @@ test('healthz exposes the ledger; a delivered job settles at 2x the file size', 
   const body = Buffer.from(await res.arrayBuffer());
   assert.equal(body.length, fixtureSize);
 
-  const afterHealth = await (await fetch(`${w.base}/healthz`)).json();
+  // Settlement is committed after the response has been fully piped, so the
+  // ledger can trail the client by a scheduling tick while the reservation
+  // still counts against the budget. Poll to a bounded deadline, then assert
+  // the exact accounting: the file crossed the provider boundary twice.
+  let afterHealth = await (await fetch(`${w.base}/healthz`)).json();
+  const settleDeadline = Date.now() + 5000;
+  while (afterHealth.ledger.settledBytes !== 2 * fixtureSize && Date.now() < settleDeadline) {
+    await sleep(50);
+    afterHealth = await (await fetch(`${w.base}/healthz`)).json();
+  }
   assert.equal(afterHealth.ledger.settledBytes, 2 * fixtureSize, 'download + transfer both cross the provider boundary');
   assert.equal(afterHealth.ledger.reservedBytes, 0, 'reservation fully settled');
 });
