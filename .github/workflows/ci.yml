@@ -29,9 +29,13 @@ jobs:
       # Media workers need numpy + OpenCV; CI points the app at the system
       # interpreter (the repo no longer hard-codes a workstation venv path).
       CLIPSTREAM_PYTHON: python3
-      # Keep the suite hermetic: no database, containment wallet mode.
+      # Keep the suite hermetic: no database, local JSON wallet store.
+      # Do NOT set CLIPVORO_WALLET_READ_ONLY here. Containment refuses every
+      # wallet write (503), so the wallet, billing and payment suites fail en
+      # masse and the gate can never be green. Containment keeps its own
+      # coverage in the tests that set the flag explicitly
+      # (release-security, wallet-modes, wallet-transaction-bootstrap).
       DATABASE_URL: ''
-      CLIPVORO_WALLET_READ_ONLY: '1'
       CLIPVORO_TRANSACTIONAL_WALLETS: '0'
       RATE_LIMIT: 'off'
     steps:
@@ -131,7 +135,6 @@ jobs:
     env:
       CLIPSTREAM_PYTHON: python3
       DATABASE_URL: ''
-      CLIPVORO_WALLET_READ_ONLY: '1'
       CLIPVORO_TRANSACTIONAL_WALLETS: '0'
     steps:
       - uses: actions/checkout@v4
