@@ -13,7 +13,17 @@ export function postgresOptions(connectionString) {
   catch { throw new Error('Invalid PostgreSQL configuration.'); }
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname) throw new Error('Invalid PostgreSQL configuration.');
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  const ssl = loopback && url.searchParams.get('sslmode') === 'disable' ? false : { rejectUnauthorized: true };
+  // Certificate verification needs an identity a public CA can vouch for. A bare
+  // hostname (no dot) is a private-network name: Render's internal Postgres URL
+  // is `dpg-xxxxxxxx-a` with no `sslmode`, its TLS certificate is self-signed, and
+  // Render documents that internal connections do not support verify-ca/verify-full.
+  // Forcing verification there makes the service exit 1 at boot instead of
+  // connecting, so the session is still encrypted but not chain-verified. Every
+  // dotted host (Neon, an external Render URL) keeps full verification.
+  const verifiableIdentity = url.hostname.includes('.');
+  const ssl = loopback && url.searchParams.get('sslmode') === 'disable'
+    ? false
+    : { rejectUnauthorized: verifiableIdentity };
   // The pg URL parser otherwise replaces the supplied SSL object.
   for (const key of ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert', 'uselibpqcompat', 'channel_binding', 'host', 'hostaddr']) url.searchParams.delete(key);
   return { connectionString: url.href, ssl, enableChannelBinding: Boolean(ssl) };

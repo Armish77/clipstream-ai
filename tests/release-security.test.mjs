@@ -177,3 +177,39 @@ test('node-postgres preserves authenticated TLS for a Neon-style connection stri
   assert.equal(postgresOptions('postgres://fixture@db.example/localhost?sslmode=disable').ssl.rejectUnauthorized, true);
   assert.equal(postgresOptions('postgres://fixture@localhost/fixture?sslmode=disable').ssl, false);
 });
+
+test('a Render internal database URL stays encrypted but does not demand a verifiable identity', () => {
+  // Render's internal Postgres URL is a bare service name such as dpg-abc123-a
+  // with a self-signed certificate, so verification cannot succeed; a dotted
+  // host must keep it.
+  const internal = postgresOptions('postgres://user:pass@dpg-abc123-a:5432/viracut');
+  assert.deepEqual(internal.ssl, { rejectUnauthorized: false });
+  assert.equal(internal.enableChannelBinding, true);
+  const external = postgresOptions('postgres://user:pass@dpg-abc123-a.oregon-postgres.render.com:5432/viracut');
+  assert.deepEqual(external.ssl, { rejectUnauthorized: true });
+  assert.equal(postgresOptions('postgres://user:pass@dpg-abc123-a/viracut?sslmode=disable').ssl.rejectUnauthorized, false);
+});
+
+test('a fresh deploy with a configured database generates and mirrors the session signing key', t => {
+  const dir = temp(t);
+  const synced = [];
+  const persister = { sync: (file, value) => synced.push([file, value]) };
+  const saved = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = 'postgres://user:pass@dpg-abc123-a/viracut';
+  t.after(() => {
+    if (saved === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = saved;
+  });
+  // No AUTH_SECRET, no key file: registration must still be able to sign a session.
+  const auth = createAuthManager(dir, persister);
+  const grant = auth.signMediaAccess('/exports/sample.mp4');
+  assert.equal(auth.verifyMediaAccess('/exports/sample.mp4', grant.exp, grant.sig), true);
+  assert.equal(synced.length, 1);
+  assert.equal(synced[0][0], 'auth-secret.key');
+  assert.equal(synced[0][1], fs.readFileSync(path.join(dir, 'auth-secret.key'), 'utf8').trim());
+  // A restart over the same directory reuses the persisted key rather than rotating it,
+  // so existing sessions stay valid.
+  const restarted = createAuthManager(dir, persister);
+  assert.equal(restarted.verifyMediaAccess('/exports/sample.mp4', grant.exp, grant.sig), true);
+  assert.equal(synced.length, 1);
+});

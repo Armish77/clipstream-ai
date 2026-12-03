@@ -377,11 +377,85 @@ in the full-suite log.
 - **Do not** set `CLIPVORO_TRANSACTIONAL_WALLETS=1` without `DATABASE_URL`: the
   process exits 1 by design.
 
-### WarpFix
+### WarpFix — waived by the owner
 
 `.warpfix.yaml` (version 1, assertive, `auto_review: true`, `auto_fix: false`) is
-in the tree. Repository access was reported as configured, and the PR carries an
-owner comment `@warpfix security`; as of this commit the PR has **no review from
-WarpFix and no reply to that mention**, and the only check runs are GitHub
-Actions. The integration therefore cannot be verified from the PR yet — see the
-recommendation above.
+in the tree, and the PR carries owner comments `@warpfix security`. The integration
+produced no review on PR #1 and never answered those mentions, so the owner has
+declared it **not a release requirement**. The independent security review now runs
+through Codex: `docs/CODEX_SECURITY_REVIEW.md` pins the exact candidate, its scope
+and the commands that reproduce the evidence.
+
+## Production configuration audit — Render, TLS, session key
+
+This round audited the **actual Render shape**, not the local rehearsal, and found
+two defects that would have broken a real deploy. Both are fixed on the branch.
+
+### 1. Render internal Postgres TLS (would have exited 1 at boot)
+
+Render's internal database URL is a bare service name (`dpg-xxxxxxxx-a`) with **no
+`sslmode`**, and Render documents that internal TLS uses self-signed certificates
+and does **not** support `verify-ca`/`verify-full`. `postgresOptions()` forced
+`{ rejectUnauthorized: true }` for every non-loopback host, so the handshake would
+fail, `persister.init()` would throw, and `server/index.js` exits 1 because
+`CLIPVORO_TRANSACTIONAL_WALLETS=1` but PostgreSQL is unavailable.
+
+`postgresOptions()` now keeps full certificate verification for every dotted host
+(Neon, an external Render URL — the existing security test still asserts
+`rejectUnauthorized: true` there) and only skips chain verification for a bare
+private-network hostname, where there is no public identity to check. The session
+still uses TLS; it is never plaintext. A loopback URL with `sslmode=disable`
+remains the only plaintext path, exactly as before.
+
+### 2. Session signing key on a deploy with no `AUTH_SECRET`
+
+`server/auth.js` returned `null` when `DATABASE_URL` was set and no
+`auth-secret.key` existed. On Render the data directory is ephemeral and a fresh
+database mirror has no key row, so `signingSecret()` threw and registration
+answered `503 Authentication signing is temporarily unavailable.` The earlier smoke
+passed only because a local `data/auth-secret.key` already existed.
+
+The key is now generated atomically **and mirrored through the persister**
+(`auth-secret.key` is already in the hydration list), so a restart with a
+configured database rehydrates the same key instead of refusing to sign. Setting
+`AUTH_SECRET` as a dashboard secret remains the recommended production setting:
+it is deterministic across instances and deploys.
+
+### PostgreSQL compatibility and rollback
+
+- Render Postgres offers major versions 13–19 for new databases (18 is the current
+  default); this release is tested against **17**. The wallet path uses only
+  standard SQL — `BEGIN`/`COMMIT`/`ROLLBACK`, `SET LOCAL`, `INSERT ... ON CONFLICT`,
+  `SELECT ... FOR UPDATE`, `JSONB` — and no extensions, so no version-specific
+  behaviour is relied on.
+- **Rollback:** no down migration exists and none is needed. The database stays
+  authoritative while `CLIPVORO_TRANSACTIONAL_WALLETS=1`; setting it to `0` returns
+  to the local-file store with the asynchronous mirror, and `init()` hydrates the
+  local file from the database first, so balances survive the downgrade (proved by
+  `legacy wallets.json migrates whole and rollback hydrates it back`).
+
+### Evidence on the production configuration
+
+Isolated PostgreSQL 17 on a **fresh database**, with the data directory's
+`users.json`, `wallets.json` and `auth-secret.key` moved aside, so the run started
+exactly as a first Render deploy does: no `AUTH_SECRET`, no key file, empty wallet
+state.
+
+| Step | Result |
+| --- | --- |
+| `GET /healthz` | `200` |
+| `POST /api/auth/register` (new account) | `200`, `3` credits, one `bonus` entry |
+| PostgreSQL wallet row | `u_9fa882ef2ea54221`, 3 credits, one `bonus` entry |
+| `auth-secret.key` mirrored | present, 64 characters |
+| duplicate registration | `400`, no wallet change |
+| `GET /api/auth/me` | `3` credits, one `bonus` entry |
+| `/api/billing/config` | `paymentsEnabled:false`, `enforced:true` |
+| `POST /api/billing/create-order` | `400` — payments refused |
+| clip generation | `clip-jNQXAC9IVRw-1`, 38 timed captions, window 0.9–18.36s |
+| export | `202` → `done`, `clipvoro-1796308453868-79b067d7.mp4` |
+| download | `200 video/mp4`, 17,077,165 B, h264 **1080×1920** @ 30 fps, 17.467 s |
+| credit spend | 3 → **2**, exactly one `spend` entry |
+
+The same fresh-deploy state on the previous commit (`c611f19`) was reproduced in
+isolation and fails with `Authentication signing is temporarily unavailable.` — so
+this is the regression the fix removes, not a difference in the test setup.

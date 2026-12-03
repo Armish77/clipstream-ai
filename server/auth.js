@@ -21,7 +21,7 @@ export function createAuthManager(dataDir, persister = null) {
       const stored = fs.readFileSync(secretFile, 'utf8').trim();
       return usableKey(stored) ? (cachedSecret = stored) : null;
     } catch (error) {
-      if (error.code !== 'ENOENT' || process.env.DATABASE_URL) return null;
+      if (error.code !== 'ENOENT') return null;
     }
     const temporary = secretFile + '.' + randomBytes(8).toString('hex') + '.tmp';
     try {
@@ -29,6 +29,12 @@ export function createAuthManager(dataDir, persister = null) {
       fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(temporary, generated, { mode: 0o600, flag: 'wx', flush: true });
       fs.linkSync(temporary, secretFile);
+      // On ephemeral hosting the key file is lost on every restart. Mirror the
+      // generated key through the persister so a fresh deploy with a configured
+      // database rehydrates the SAME key instead of refusing to sign sessions:
+      // returning null here made registration answer 503 on any instance that had
+      // not already written the file. AUTH_SECRET still wins when it is set.
+      persister?.sync?.('auth-secret.key', generated);
       return (cachedSecret = generated);
     } catch (error) {
       if (error.code === 'EEXIST') {
