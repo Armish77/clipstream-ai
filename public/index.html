@@ -714,7 +714,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     <!-- Ordinary publisher placement; separate from the game and all rewards. -->
     <section id="cv-processing-ad" hidden aria-label="Advertisement" style="background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:12px;min-width:0;overflow:hidden">
       <div style="font-size:11px;color:var(--ink-2);margin-bottom:8px">Advertisement</div>
-      <div id="container-1ebcae2a651d24d6e2413734875c0fce" style="width:100%;min-width:0;overflow:hidden"></div>
+      <div id="container-1160e5926c49635600245b9ce982bbaf" style="width:100%;min-width:0;overflow:hidden"></div>
     </section>
     <!-- GAME SECTION CONTAINER: "Play While You Wait!" -->
     <div class="border border-white/10 rounded-2xl p-4 sm:p-5 bg-gradient-to-b from-[#1C1624] to-[#121017] space-y-4">
@@ -803,6 +803,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       </label>
     </div>
     <div id="clips-grid" aria-label="Generated clips"></div>
+    <section id="cv-results-banner" hidden aria-label="Advertisement" style="margin-top:20px;max-width:100%;text-align:center;overflow:hidden"><p class="text-xs cv-dim" style="margin:0 0 8px">Advertisement</p><div id="cv-results-banner-content" style="max-width:100%"></div></section>
   </div>
 
   <!-- Recent projects: a LIST (the preview column carries the visuals) -->
@@ -6563,7 +6564,11 @@ let adClaimLabel = 'Remove Watermark & Continue';
 let adsterraNativeLoaded = false;
 let adsterraSocialLoaded = false;
 window.clipvoroAdWalletId = null;
-function canLoadClipvoroAds(){return Boolean(currentUser?.walletId && window.clipvoroAdWalletId === currentUser.walletId && !window.isPaidUser && !currentUser.isAdmin);}
+// Publisher selected adult-enabled inventory; fail closed until safe public inventory is confirmed.
+const CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE = false;
+// Synchronous banner scripts require provider confirmation for nested iframe delivery.
+const CLIPVORO_IFRAME_BANNER_APPROVED = false;
+function canLoadClipvoroAds(){return Boolean(CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE && currentUser?.walletId && window.clipvoroAdWalletId === currentUser.walletId && !window.isPaidUser && !currentUser.isAdmin);}
 
 function ensureAdsterraNativeLoaded() {
   if (!canLoadClipvoroAds() || !isClipProcessing()) return;
@@ -6576,9 +6581,10 @@ function ensureAdsterraNativeLoaded() {
   const s = document.createElement('script');
   s.async = true;
   s.id='clipvoro-native-ad-script';
+  s.setAttribute('fetchpriority','high');
   s.addEventListener('error',()=>{slot.dataset.unavailable='true';slot.hidden=true;},{once:true});
   s.setAttribute('data-cfasync', 'false');
-  s.src = 'https://bauval.org/21/1ebcae2a651d24d6e2413734875c0fce';
+  s.src = 'https://bauval.org/21/1160e5926c49635600245b9ce982bbaf';
   document.head.appendChild(s);
 }
 
@@ -6590,10 +6596,33 @@ function ensureAdsterraSocialBarLoaded() {
   s.setAttribute('data-cfasync', 'false');
   s.id = 'clipvoro-social-ad-script';
   s.async = true;
-  s.src = 'https://bauval.org/14/c11815021ae0876db1fbbac1c7a1f3be';
+  s.src = 'https://bauval.org/14/73a6b848ee5b6a7de566c244bbc36700';
   document.body.appendChild(s);
 }
 
+// Keep one banner per results page. Its synchronous atOptions is isolated
+// from the application and from other banner sizes.
+function ensureAdsterraResultsBanner(){
+  const slot=document.getElementById('cv-results-banner');
+  const content=document.getElementById('cv-results-banner-content');
+  if(!slot||!content)return;
+  if(!CLIPVORO_IFRAME_BANNER_APPROVED||!canLoadClipvoroAds()||!generatedClips.length){
+    slot.hidden=true;content.replaceChildren();return;
+  }
+  if(content.firstElementChild)return;
+  const available=slot.parentElement.clientWidth;
+  const mobile=window.matchMedia('(max-width:767px)').matches;
+  const spec=mobile?{key:'0bffd9815cea3c51cf3bcf5cbecd05a3',width:320,height:50}:{key:'f4379286237334008fed312bc8e9e955',width:300,height:250};
+  if(available<spec.width)return;
+  const frame=document.createElement('iframe');
+  frame.title='Advertisement';frame.width=String(spec.width);frame.height=String(spec.height);
+  frame.style.cssText='display:block;border:0;margin:auto;max-width:100%';
+  frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
+  frame.setAttribute('data-ad-size',spec.width+'x'+spec.height);
+  const opts=JSON.stringify({key:spec.key,format:'iframe',height:spec.height,width:spec.width,params:{}});
+  frame.srcdoc='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><script>var atOptions='+opts+';<\/script><script data-cfasync="false" src="https://bauval.org/22/'+spec.key+'"><\/script></body></html>';
+  content.append(frame);slot.hidden=false;window.clipvoroAdScriptLoaded=true;
+}
 function getValidAdToken() {
   try {
     const raw = JSON.parse(localStorage.getItem('viracut_ad_unlock') || 'null');
@@ -6612,6 +6641,7 @@ function syncWatermarkBadges() {
   if (canLoadClipvoroAds() && typeof generatedClips !== 'undefined' && generatedClips.length > 0) {
     ensureAdsterraSocialBarLoaded();
   }
+  ensureAdsterraResultsBanner();
   document.querySelectorAll('[id^="wm-row-"]').forEach(row => {
     row.classList.add('hidden');
     row.classList.remove('flex'); // No incentivized ad impressions or unverified unlock promises.
