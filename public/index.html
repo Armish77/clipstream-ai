@@ -710,6 +710,11 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       <div id="prog-bar" class="h-2 rounded-full w-0 transition-all duration-300" style="background:var(--accent)"></div>
     </div>
 
+    <!-- Ordinary publisher placement; separate from the game and all rewards. -->
+    <section id="cv-processing-ad" hidden aria-label="Advertisement" style="background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:12px;min-width:0;overflow:hidden">
+      <div style="font-size:11px;color:var(--ink-2);margin-bottom:8px">Advertisement</div>
+      <div id="container-1ebcae2a651d24d6e2413734875c0fce" style="width:100%;min-width:0;overflow:hidden"></div>
+    </section>
     <!-- GAME SECTION CONTAINER: "Play While You Wait!" -->
     <div class="border border-white/10 rounded-2xl p-4 sm:p-5 bg-gradient-to-b from-[#1C1624] to-[#121017] space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
@@ -3816,6 +3821,7 @@ function showProgress() {
   document.getElementById('clips-section').classList.add('hidden');
   document.getElementById('error-card').classList.add('hidden');
   startWaitFun();
+  if(typeof syncWatermarkBadges==='function') syncWatermarkBadges();
 }
 function hideProgress() {
   document.getElementById('progress-card').classList.add('hidden');
@@ -5469,7 +5475,7 @@ function applyWalletUpdate(w) {
   if (w.walletId?.startsWith('u_') && w.walletId !== currentUser?.walletId) return;
   if (typeof w.isPaid === 'boolean') {
     window.isPaidUser = w.isPaid;
-    adEligibleWalletId = !w.isPaid && currentUser && !currentUser.isAdmin && w.walletId === currentUser.walletId ? currentUser.walletId : null;
+    window.clipvoroAdWalletId = !w.isPaid && currentUser && !currentUser.isAdmin && w.walletId === currentUser.walletId ? currentUser.walletId : null;
   }
   if (w.planName !== undefined) window.currentPlanName = w.planName || null;
 
@@ -6204,8 +6210,8 @@ async function submitAuthForm(e) {
 }
 async function logoutUser() {
   walletGeneration++;
-  adEligibleWalletId = null;
-  const hadAds = adsterraSocialLoaded || adsterraNativeLoaded;
+  window.clipvoroAdWalletId = null;
+  const hadAds = Boolean(window.clipvoroAdScriptLoaded);
   const signout = fetch('/api/auth/logout', { method: 'POST' });
   currentUser = null;
   walletUnlimited = false;
@@ -6514,9 +6520,7 @@ refreshAuth();
 
     <!-- Ad Creative Slot (Adsterra Native Banner — free-tier only) -->
     <div id="ad-slot" class="rounded-2xl p-4 text-center space-y-3" style="background:var(--surface-2);border:1px solid var(--border)">
-      <div id="container-1ebcae2a651d24d6e2413734875c0fce" class="min-h-[96px] w-full overflow-hidden rounded-xl flex items-center justify-center text-[11px] text-[#B8A99A]">
-        Loading sponsored offer…
-      </div>
+      <div class="text-xs" style="color:var(--ink-2)">Rewarded ads are unavailable.</div>
       <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
         <div id="ad-progress-bar" class="h-full w-0 transition-all duration-300" style="background:var(--accent)"></div>
       </div>
@@ -6541,15 +6545,21 @@ let adPendingCallback = null;
 let adClaimLabel = 'Remove Watermark & Continue';
 let adsterraNativeLoaded = false;
 let adsterraSocialLoaded = false;
-let adEligibleWalletId = null;
-function canLoadClipvoroAds(){return Boolean(currentUser?.walletId && adEligibleWalletId === currentUser.walletId && !window.isPaidUser && !currentUser.isAdmin);}
+window.clipvoroAdWalletId = null;
+function canLoadClipvoroAds(){return Boolean(currentUser?.walletId && window.clipvoroAdWalletId === currentUser.walletId && !window.isPaidUser && !currentUser.isAdmin);}
 
 function ensureAdsterraNativeLoaded() {
-  if (adsterraNativeLoaded || window.isPaidUser || currentUser?.isAdmin) return;
+  if (!canLoadClipvoroAds() || !isClipProcessing()) return;
+  const slot=document.getElementById('cv-processing-ad');
+  if(!slot || slot.dataset.unavailable==='true')return;
+  slot.hidden=false;
+  if(adsterraNativeLoaded)return;
   adsterraNativeLoaded = true;
+  window.clipvoroAdScriptLoaded = true;
   const s = document.createElement('script');
   s.async = true;
-  s.setAttribute('fetchpriority', 'high');
+  s.id='clipvoro-native-ad-script';
+  s.addEventListener('error',()=>{slot.dataset.unavailable='true';slot.hidden=true;},{once:true});
   s.setAttribute('data-cfasync', 'false');
   s.src = 'https://bauval.org/21/1ebcae2a651d24d6e2413734875c0fce';
   document.head.appendChild(s);
@@ -6558,6 +6568,7 @@ function ensureAdsterraNativeLoaded() {
 function ensureAdsterraSocialBarLoaded() {
   if (adsterraSocialLoaded || !canLoadClipvoroAds() || !generatedClips.length) return;
   adsterraSocialLoaded = true;
+  window.clipvoroAdScriptLoaded = true;
   const s = document.createElement('script');
   s.setAttribute('data-cfasync', 'false');
   s.id = 'clipvoro-social-ad-script';
@@ -6574,8 +6585,12 @@ function getValidAdToken() {
   return null;
 }
 
+function isClipProcessing(){const el=document.getElementById('progress-card');return Boolean(el&&!el.classList.contains('hidden'));}
 function syncWatermarkBadges() {
   const isPaid = !!window.isPaidUser || !!currentUser?.isAdmin;
+  const placement=document.getElementById('cv-processing-ad');
+  if(placement && !canLoadClipvoroAds())placement.hidden=true;
+  if(canLoadClipvoroAds() && isClipProcessing())ensureAdsterraNativeLoaded();
   // Zero-friction first visit: only load Social Bar after user has generated clips
   if (canLoadClipvoroAds() && typeof generatedClips !== 'undefined' && generatedClips.length > 0) {
     ensureAdsterraSocialBarLoaded();
