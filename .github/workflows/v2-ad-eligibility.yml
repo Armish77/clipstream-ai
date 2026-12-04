@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8ef1daa5a5b1837f7c696e297a0b63e5e871b55e
+          ref: 74644d06befa1ab5705d93f80388b79fe26f6680
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,8 +30,10 @@ jobs:
           import {chromium} from 'playwright';
           import assert from 'node:assert/strict';
           const browser=await chromium.launch({headless:true});
-          for(const role of ['free','paid','founder','guest','unknown']){
-            const page=await browser.newPage({viewport:{width:1440,height:900}});
+          for(const scenario of ['blocked','free','mobile','paid','founder','guest','unknown']){
+            const role=['blocked','mobile'].includes(scenario)?'free':scenario;
+            const eligible=role==='free'&&scenario!=='blocked';
+            const page=await browser.newPage({viewport:{width:scenario==='mobile'?430:1440,height:900}});
             const errors=[];let mockAdLoads=0;
             page.on('pageerror',e=>errors.push(e.message));
             // No live ad requests, impressions, clicks or credits.
@@ -42,6 +44,12 @@ jobs:
                 return route.fulfill({status:200,contentType:'application/javascript',body:'/* isolated test stub */'});
               }
               if(u.hostname!=='127.0.0.1')return route.abort();
+              if(u.pathname==='/'&&scenario!=='blocked'){
+                // Test-only source substitution; no production gate is enabled.
+                const response=await route.fetch();
+                const body=(await response.text()).replace('const CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE = false;','const CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE = true;').replace('const CLIPVORO_IFRAME_BANNER_APPROVED = false;','const CLIPVORO_IFRAME_BANNER_APPROVED = true;');
+                return route.fulfill({response,body});
+              }
               if(!u.pathname.startsWith('/api/'))return route.continue();
               const user=role==='guest'?null:{id:'fixture',walletId:'u_fixture',name:'Fixture user',email:'fixture@example.com',isAdmin:role==='founder'};
               const wallet={walletId:'u_fixture',credits:3,...(role==='unknown'?{}:{isPaid:role==='paid'})};
@@ -57,22 +65,30 @@ jobs:
             assert.equal(await page.locator('#clipvoro-social-ad-script').count(),0,'No initial-page ad');
             assert.equal(await page.locator('#clipvoro-native-ad-script').count(),0,'No initial-page native ad');
             await page.evaluate(()=>{document.getElementById('progress-card').classList.remove('hidden');syncWatermarkBadges();});
-            assert.equal(await page.locator('#clipvoro-native-ad-script').count(),role==='free'?1:0,'Processing ad eligibility '+role);
-            assert.equal(await page.locator('#cv-processing-ad').isVisible(),role==='free','Waiting-room slot visibility '+role);
+            assert.equal(await page.locator('#clipvoro-native-ad-script').count(),eligible?1:0,'Processing ad eligibility '+role);
+            assert.equal(await page.locator('#cv-processing-ad').isVisible(),eligible,'Waiting-room slot visibility '+role);
             await page.evaluate(()=>{syncWatermarkBadges();document.getElementById('progress-card').classList.add('hidden');});
-            assert.equal(await page.locator('#clipvoro-native-ad-script').count(),role==='free'?1:0,'No repeated native loads');
+            assert.equal(await page.locator('#clipvoro-native-ad-script').count(),eligible?1:0,'No repeated native loads');
             await page.evaluate(()=>renderClips([{title:'Original clip',startTime:0,endTime:20,duration:20,reason:'Fixture',videoUrl:'/sample-clip.mp4',timedCaptions:[],viralScore:75}],'Fixture',null));
-            if(role==='free')await page.waitForFunction(()=>document.getElementById('clipvoro-social-ad-script'));
-            const expected=role==='free'?1:0;
+            if(eligible)await page.waitForFunction(()=>document.getElementById('clipvoro-social-ad-script'));
+            const expected=eligible?1:0;
             assert.equal(await page.locator('#clipvoro-social-ad-script').count(),expected,'Eligibility '+role);
             await page.evaluate(()=>{syncWatermarkBadges();syncWatermarkBadges();});
             assert.equal(await page.locator('#clipvoro-social-ad-script').count(),expected,'No duplicate script');
+            assert.equal(await page.locator('#cv-results-banner iframe').count(),expected,'Banner eligibility '+scenario);
+            if(eligible){
+              assert.equal(await page.locator('#clipvoro-native-ad-script').getAttribute('src'),'https://bauval.org/21/1160e5926c49635600245b9ce982bbaf');
+              assert.equal(await page.locator('#clipvoro-social-ad-script').getAttribute('src'),'https://bauval.org/14/73a6b848ee5b6a7de566c244bbc36700');
+              assert.equal(await page.locator('#cv-results-banner iframe').getAttribute('data-ad-size'),scenario==='mobile'?'320x50':'300x250');
+              assert.match(await page.locator('#cv-results-banner iframe').getAttribute('srcdoc'),scenario==='mobile'?/0bffd9815cea3c51cf3bcf5cbecd05a3/:/f4379286237334008fed312bc8e9e955/);
+            }
+            if(scenario==='blocked')assert.equal(mockAdLoads,0,'Production gate must block all ad requests');
             assert.equal(await page.locator('#ad-reward-credit-box').isVisible(),false);
             assert.equal(await page.locator('#wm-row-0').isVisible(),false);
             assert.equal(await page.locator('#ad-modal').isVisible(),false);
             await page.evaluate(()=>openAdModal());
             assert.equal(await page.locator('#ad-modal').isVisible(),false);
-            if(role==='free'){
+            if(scenario==='blocked'){
               await page.evaluate(()=>cv3SelectClip(0,{autoplay:false,scroll:false}));
               assert.equal(await page.locator('#home-stage-video').evaluate(v=>getComputedStyle(v).objectFit),'cover','Portrait preview must fill frame');
               const result=await page.evaluate(async()=>{
@@ -94,7 +110,7 @@ jobs:
               console.log('PASS browser successful export initiates download and updates balance');
             }
             assert.equal(errors.length,0,errors.join(';'));
-            console.log('PASS role='+role+' script elements='+expected+' mocked ad requests='+mockAdLoads+' rewards hidden');
+            console.log('PASS scenario='+scenario+' script elements='+expected+' mocked ad requests='+mockAdLoads+' rewards hidden');
             await page.close();
           }
           await browser.close();
