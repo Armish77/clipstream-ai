@@ -133,7 +133,17 @@ export function createAuthManager(dataDir, persister = null) {
         if (err?.status === 503) throw accountUnavailable();
         throw err;
       }
-      writeUsersFile(users);
+      // The transaction has COMMITTED: PostgreSQL holds the authoritative
+      // account row, and the local file is only a mirror of it (init()
+      // rehydrates the file from the database at boot). A mirror failure
+      // here must not deny a registration that is already durable, nor
+      // leave this process validating sessions against the stale snapshot
+      // — adopt the committed snapshot as the cache and warn. (The
+      // no-database path below keeps the strict behaviour: there the file
+      // IS the store, so its write failure fails the mutation.)
+      cachedUsers = users;
+      try { writeUsersFile(users); }
+      catch { console.warn('Account committed to PostgreSQL, but the local users.json mirror could not be written.'); }
       return value;
     }
     const users = JSON.parse(JSON.stringify(loadUsers()));
