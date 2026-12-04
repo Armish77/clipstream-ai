@@ -476,6 +476,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       </button>
     </div>
 
+    <p id="vod-input-error" role="alert" class="hidden text-red-700 font-semibold"></p>
     <!-- Supported sources (honest wording) -->
     <div class="cv3-srcrow" aria-label="Supported sources">
       <span class="text-xs font-semibold cv-dim">Sources:</span>
@@ -2177,6 +2178,7 @@ function resumeRemoteLive() {
 
 // ── Navigation ───────────────────────────────────────────────────────────────
 function goToPage(page) {
+  toggleMobileAccountMenu(true);
   // Founder Console is founder-only: never render its shell for anyone
   // else (the server APIs are 403-gated as well; this is the UX guard).
   if (page === 'admin' && !currentUser?.isAdmin) page = 'vod';
@@ -2250,6 +2252,12 @@ function updateMobileAccount() {
   if (authItem) authItem.classList.add('hidden');
   if (outItem) outItem.classList.remove('hidden');
 }
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && document.getElementById('mobile-account-btn')?.getAttribute('aria-expanded') === 'true') {
+    toggleMobileAccountMenu(true);
+    document.getElementById('mobile-account-btn').focus();
+  }
+});
 function toggleMobileAccountMenu(forceClose) {
   const menu = document.getElementById('mobile-account-menu');
   const btn = document.getElementById('mobile-account-btn');
@@ -2407,6 +2415,16 @@ function paintLangBoxes() {
   if (dev) dev.className = chosenLang === 'hi' ? on : off;
 }
 function openCaptionModal() {
+  const input = document.getElementById('vod-url');
+  const error = document.getElementById('vod-input-error');
+  const url = URL.canParse(input.value.trim()) ? new URL(input.value.trim()) : null;
+  if (!pendingUploadFile && (!url || url.protocol !== 'https:' || !url.hostname.includes('.') || url.username || url.password)) {
+    error.textContent = 'Paste a complete public HTTPS video link or choose a video file.';
+    error.classList.remove('hidden');
+    input.focus();
+    return;
+  }
+  error.classList.add('hidden');
   if (!currentUser) {
     openAuthModal(() => openCaptionModal());
     return;
@@ -2434,9 +2452,9 @@ function openCaptionModal() {
   paintLangBoxes();
   pickStyle(chosenStyle, true);
   paintTemplateCards();
-  modal.classList.remove('hidden');
+  cvDialogOpen('caption-modal');
 }
-function closeModal() { document.getElementById('caption-modal').classList.add('hidden'); }
+function closeModal() { cvDialogClose('caption-modal'); }
 
 // Keyboard access for the clickable picker cards (caption style / template):
 // they are divs with onclick, so Enter/Space must trigger the same click.
@@ -2864,6 +2882,7 @@ async function exportPodcastClip(clip, card, previewOnly = false) {
   const status = card.querySelector('.podcast-export-status');
   status.textContent = previewOnly ? 'Rendering preview…' : 'Rendering speaker, gameplay and captions…';
   try {
+    const exportGeneration = walletGeneration;
     const data = await requestClipExport({
       startTime: clip.startTime, duration: clip.duration, videoUrl: clip.videoUrl,
       timedCaptions: clip.timedCaptions, captionStyle: clip.captionStyle || 'podcast',
@@ -3558,7 +3577,7 @@ async function exportClip(idx) {
       document.getElementById('export-modal-desc').textContent = 'Burning captions · 1080×1920 HD · ' + progress + '%';
     });
     hideExportModal();
-    if (typeof data.credits === 'number') applyWalletUpdate({ walletId: getWalletId(), credits: data.credits });
+    if (exportGeneration === walletGeneration && typeof data.credits === 'number') applyWalletUpdate({ walletId: getWalletId(), credits: data.credits });
 
     if (data.reactionApplied) {
       const s = document.getElementById('drive-status');
@@ -5319,6 +5338,7 @@ void initLiveDashboard();
 </div>
 
 <script>
+let walletGeneration = 0;
 let billingConfig = { enabled: false, enforced: false, packs: [] };
 // Defect 14: the raw recovery code is NEVER persisted. Older versions
 // stored it in localStorage — remove any such leftover on load.
@@ -5363,9 +5383,11 @@ function renderWalletHistory(history) {
 }
 function applyWalletUpdate(w) {
   if (!w) return;
+  if (w.walletId?.startsWith('u_') && w.walletId !== currentUser?.walletId) return;
   if (typeof w.isPaid === 'boolean') window.isPaidUser = w.isPaid;
   if (w.planName !== undefined) window.currentPlanName = w.planName || null;
-  if (w.walletId) localStorage.setItem('viracut_wallet_id', w.walletId);
+
+  if (!currentUser && w.walletId && !w.walletId.startsWith('u_')) localStorage.setItem('viracut_wallet_id', w.walletId);
   // Defect 12: unlimited comes from the SERVER summary flag, and every
   // balance surface (sidebar, dialog, mobile pill) renders from it.
   if (w.unlimited === true) walletUnlimited = true;
@@ -5402,13 +5424,24 @@ function applyWalletUpdate(w) {
 }
 async function refreshBilling() {
   try {
-    if (!currentUser) await ensureGuestWalletId();
+    if (!currentUser) {
+      const generation = walletGeneration;
+      const config = await (await fetch('/api/billing/config')).json();
+      if (currentUser || generation !== walletGeneration) return;
+      billingConfig = config;
+      renderCreditPacks();
+      return;
+    }
+    const generation = walletGeneration;
+    const owner = currentUser.walletId;
     const [cfgRes, walRes] = await Promise.all([
       fetch('/api/billing/config'),
       fetch(`/api/billing/wallet?id=${encodeURIComponent(getWalletId())}`)
     ]);
-    billingConfig = await cfgRes.json();
+    const config = await cfgRes.json();
     const wallet = await walRes.json();
+    if (generation !== walletGeneration || owner !== currentUser?.walletId) return;
+    billingConfig = config;
     applyWalletUpdate(wallet);
     renderCreditPacks();
   } catch {}
@@ -5463,6 +5496,7 @@ function closeCreditsModal() {
   cvDialogClose('credits-modal');
 }
 async function fetchRecoveryCode() {
+  const generation = walletGeneration;
   const res = await fetch('/api/billing/reveal-recovery', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -5470,6 +5504,7 @@ async function fetchRecoveryCode() {
   });
   const data = await safeReadJson(res);
   if (!res.ok) throw new Error(data.error || 'Could not load your recovery key.');
+  if (generation !== walletGeneration) throw Error('Sign in again to view a recovery key.');
   return data.recoveryCode || '';
 }
 async function revealRecoveryKey() {
@@ -5570,7 +5605,7 @@ async function buyCreditPack(packId) {
     alert(err.message);
   }
 }
-refreshBilling();
+// Billing refresh follows auth bootstrap or an explicit wallet open.
 
 // ── PeakCut-Style Instant URL Preview & Sidebar Streamers ───────────────────
 let oembedTimer = null;
@@ -5903,6 +5938,10 @@ function openAuthModal(onSuccess = null) {
   cvDialogOpen('auth-modal', () => closeAuthModal());
 }
 function closeAuthModal() {
+  document.getElementById('auth-form').reset();
+  document.getElementById('auth-password').type = 'password';
+  document.getElementById('auth-pw-toggle').textContent = 'Show';
+  setAuthMode('login');
   document.getElementById('auth-modal')?.classList.add('hidden');
   pendingAuthAction = null;
 }
@@ -5989,6 +6028,7 @@ function renderAuthSidebar() {
   // server summary's unlimited flag (defect 12) — no string overrides.
 }
 async function refreshAuth() {
+  const generation = walletGeneration;
   // Post-OAuth landing (?auth=google / ?auth_error=...): clean the marker
   // params so a manual refresh does not replay them, and surface a Google
   // error in the auth modal if one came back.
@@ -6020,6 +6060,7 @@ async function refreshAuth() {
       const body = await safeReadJson(r);
       if (r.ok && body && !body._nonJson && ('user' in body) && ('googleEnabled' in body)) d = body;
     } catch { /* network error — fall through to the next attempt */ }
+    if (generation !== walletGeneration) return;
     if (!d) continue;
     currentUser = d.user || null;
     if (!currentUser?.isAdmin) walletUnlimited = false;
@@ -6032,6 +6073,7 @@ async function refreshAuth() {
     if (gDiv) gDiv.classList.toggle('hidden', oauthOff);
     renderAuthSidebar();
     if (d.wallet) applyWalletUpdate(d.wallet);
+    if (currentUser) void refreshBilling();
     if (typeof loadTwitchPanel === 'function') loadTwitchPanel();
     return;
   }
@@ -6060,6 +6102,7 @@ async function submitAuthForm(e) {
     if (!currentUser?.isAdmin) walletUnlimited = false;
     renderAuthSidebar();
     if (d.wallet) applyWalletUpdate(d.wallet);
+    if (currentUser) void refreshBilling();
     const cb = pendingAuthAction;
     closeAuthModal();
     if (cb) cb();
@@ -6074,7 +6117,8 @@ async function submitAuthForm(e) {
   }
 }
 async function logoutUser() {
-  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  walletGeneration++;
+  const signout = fetch('/api/auth/logout', { method: 'POST' });
   currentUser = null;
   walletUnlimited = false;
   revealedRecoveryCode = '';
@@ -6090,8 +6134,26 @@ async function logoutUser() {
   window.isPaidUser = false;
   window.currentPlanName = null;
   renderAuthSidebar();
+  localStorage.removeItem('viracut_wallet_id');
+  guestMintPromise = null;
+  billingConfig = { enabled:false, packs:[] };
+  renderCreditPacks();
+  renderWalletHistory([]);
+  for (const id of ['credits-balance-label','mobile-credits-label','modal-wallet-balance','modal-wallet-id','wallet-recovery-masked']) {
+    document.getElementById(id).textContent = '—';
+  }
+  const recovery = document.getElementById('wallet-recovery-input');
+  recovery.value = '';
+  recovery.classList.add('hidden');
+  document.getElementById('wallet-recovery-masked').classList.remove('hidden');
+  const reveal = document.getElementById('wallet-recovery-reveal-btn');
+  reveal.disabled = false;
+  reveal.textContent = 'Reveal';
+  document.getElementById('restore-code-input').value = '';
+  closeAuthModal();
   if (currentPage === 'admin') goToPage('vod');
-  refreshBilling();
+  try { if (!(await signout).ok) throw Error(); }
+  catch { alert('Sign-out could not be confirmed. Retry before leaving this device.'); }
 }
 async function loadAdminOverview() {
   const statsEl = document.getElementById('admin-stats');

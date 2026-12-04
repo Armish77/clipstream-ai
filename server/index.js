@@ -484,7 +484,16 @@ function isBotwallError(err) {
   return !!err && (err.code === 'YT_BOTWALL' || err.code === ERROR_CODES.BOTWALL || BOTWALL_RE.test(String(err.message || '')));
 }
 function publicErrorMessage(err) {
-  return isBotwallError(err) ? BOTWALL_PUBLIC_MESSAGE : String((err && err.message) || 'Processing failed.');
+  if (isBotwallError(err)) return BOTWALL_PUBLIC_MESSAGE;
+  const message = String(err?.message || 'Processing failed.');
+  if (err instanceof AcquisitionError || /yt[_-]dlp|^ERROR:|Traceback \(most recent call|Command failed:/im.test(message)) {
+    const diagnostic = message.replace(/https?:\/\/[^\s]+/gi, '[URL]').replace(/(?:--cookies|--password|--proxy)\s+\S+/gi, '[redacted]');
+    console.warn('[media acquisition]', err?.code || 'download', diagnostic.slice(-1500));
+    if (err?.code === ERROR_CODES.QUOTA_EXHAUSTED) return 'The import allowance has been reached. Try again after it resets.';
+    if (err?.code === ERROR_CODES.INVALID_URL || err?.code === ERROR_CODES.SSRF_BLOCKED) return 'Choose a public HTTPS video link.';
+    return 'The source could not be imported. Check that the video is publicly available or choose a video file.';
+  }
+  return message;
 }
 // BOTWALL stops the job. Empty by default: no timed re-attempts against a source
 // that has explicitly refused us. An operator can still opt in explicitly.

@@ -38,7 +38,7 @@ function runScenario(fetchScript, search = '') {
   const calls = { fetch: 0, sidebar: 0, wallet: [], modal: 0, replaced: [] };
   let step = 0;
   const sandbox = {
-    URLSearchParams, setTimeout, Promise, JSON, Object,
+    walletGeneration: 0, refreshBilling() {}, URLSearchParams, setTimeout, Promise, JSON, Object,
     location: { search, pathname: '/', hash: '' },
     history: { replaceState: (...a) => calls.replaced.push(a) },
     document: { getElementById: el },
