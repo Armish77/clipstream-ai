@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1327ffdf443be8ee15d1f5c1914b3f1844b364f8
+          ref: 8696c90c051793411ae089f042dadf1949f3e37e
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -55,6 +55,12 @@ jobs:
               if(role!=='unknown'&&role!=='guest')applyWalletUpdate({walletId:'u_fixture',credits:3,isPaid:role==='paid'});
             },role);
             assert.equal(await page.locator('#clipvoro-social-ad-script').count(),0,'No initial-page ad');
+            assert.equal(await page.locator('#clipvoro-native-ad-script').count(),0,'No initial-page native ad');
+            await page.evaluate(()=>{document.getElementById('progress-card').classList.remove('hidden');syncWatermarkBadges();});
+            assert.equal(await page.locator('#clipvoro-native-ad-script').count(),role==='free'?1:0,'Processing ad eligibility '+role);
+            assert.equal(await page.locator('#cv-processing-ad').isVisible(),role==='free','Waiting-room slot visibility '+role);
+            await page.evaluate(()=>{syncWatermarkBadges();document.getElementById('progress-card').classList.add('hidden');});
+            assert.equal(await page.locator('#clipvoro-native-ad-script').count(),role==='free'?1:0,'No repeated native loads');
             await page.evaluate(()=>renderClips([{title:'Original clip',startTime:0,endTime:20,duration:20,reason:'Fixture',videoUrl:'/sample-clip.mp4',timedCaptions:[],viralScore:75}],'Fixture',null));
             if(role==='free')await page.waitForFunction(()=>document.getElementById('clipvoro-social-ad-script'));
             const expected=role==='free'?1:0;
