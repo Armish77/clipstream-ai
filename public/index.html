@@ -3270,7 +3270,7 @@ function renderClips(clips, title, heatMap) {
           </button>
           <p class="text-[10px] text-zinc-500">Optional — sticker and reaction are burned into the export, like the editor in the reel you sent.</p>
         </div>
-        <div id="wm-row-${idx}" class="${(window.isPaidUser || currentUser?.isAdmin) ? 'hidden' : 'flex'} items-center justify-between gap-2 px-3 py-2 rounded-xl bg-brand-bg border border-brand-border text-[11px]">
+        <div id="wm-row-${idx}" class="hidden items-center justify-between gap-2 px-3 py-2 rounded-xl bg-brand-bg border border-brand-border text-[11px]">
           <label class="inline-flex items-center gap-2 cursor-pointer select-none font-semibold text-zinc-200">
             <input id="wm-remove-${idx}" type="checkbox" onchange="onWatermarkToggle(${idx})" class="rounded accent-[#B98A56] w-3.5 h-3.5">
             <span>Remove Clipvoro watermark</span>
@@ -3402,6 +3402,7 @@ function renderClips(clips, title, heatMap) {
     requestAnimationFrame(syncCaptionFrame);
   });
   if(clips.length && window.matchMedia('(min-width:1280px)').matches) cv3SelectClip(0,{autoplay:false,scroll:false});
+  if(typeof syncWatermarkBadges==='function') syncWatermarkBadges();
 }
 
 // ── Video Controls ────────────────────────────────────────────────────────────
@@ -3622,7 +3623,7 @@ async function exportClip(idx) {
     return;
   }
 
-  const wantsNoWatermark = !!document.getElementById(`wm-remove-${idx}`)?.checked;
+  const wantsNoWatermark = false; // Rewarded watermark removal awaits a supported verification integration.
   let adToken = getValidAdToken();
   if (wantsNoWatermark && !window.isPaidUser && !currentUser?.isAdmin && !adToken) {
     openAdModal(() => exportClip(idx));
@@ -5466,7 +5467,10 @@ function renderWalletHistory(history) {
 function applyWalletUpdate(w) {
   if (!w) return;
   if (w.walletId?.startsWith('u_') && w.walletId !== currentUser?.walletId) return;
-  if (typeof w.isPaid === 'boolean') window.isPaidUser = w.isPaid;
+  if (typeof w.isPaid === 'boolean') {
+    window.isPaidUser = w.isPaid;
+    adEligibleWalletId = !w.isPaid && currentUser && !currentUser.isAdmin && w.walletId === currentUser.walletId ? currentUser.walletId : null;
+  }
   if (w.planName !== undefined) window.currentPlanName = w.planName || null;
 
   if (!currentUser && w.walletId && !w.walletId.startsWith('u_')) localStorage.setItem('viracut_wallet_id', w.walletId);
@@ -5492,7 +5496,7 @@ function applyWalletUpdate(w) {
   const adLimitNote = document.getElementById('ad-credit-limit-note');
   const adCreditBtn = document.getElementById('watch-ad-credit-btn');
   const isPaid = !!window.isPaidUser || !!currentUser?.isAdmin;
-  if (adBox) adBox.classList.toggle('hidden', isPaid);
+  if (adBox) adBox.classList.add('hidden'); // Ad-credit verification is not implemented server-side.
   if (!isPaid && typeof w.adCreditsRemainingToday === 'number') {
     const rem = w.adCreditsRemainingToday;
     if (adLimitNote) adLimitNote.textContent = `Watch a 15s ad to earn +1 free export credit (${rem} of 3 left today).`;
@@ -5758,7 +5762,7 @@ function openPolicyModal(kind) {
   const content = {
     pricing: ['Pricing & Credits', '<p><b>Starter Pack:</b> ₹99 for 25 HD vertical clip exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Creator Pack:</b> ₹299 for 100 HD exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Studio Pro:</b> ₹699 for 300 HD exports, plus Live Studio 120 live minutes/month (30 min per session).</p><p>New accounts receive 3 free starter credits to test VOD, Podcast, and Live Clipping.</p>'],
     terms: ['Terms of Service', '<p>By using Clipvoro, you confirm you own or have permission to clip and repurpose the videos or streams you submit. Credits are consumed per clip generation / live session and never expire.</p>'],
-    privacy: ['Privacy Policy', '<p>We process submitted video URLs, audio transcripts, and optional Google Drive OAuth tokens solely to generate and export your clips. We do not sell user data or share uploaded media with third parties.</p>'],
+    privacy: ['Privacy Policy', '<p>We process submitted video URLs, audio transcripts, and optional Google Drive OAuth tokens solely to generate and export your clips. We do not sell user data or share uploaded media with third parties. Advertising on free accounts is provided by Adsterra; its advertising scripts may process browser and device information and use cookies for ad delivery. See <a href="https://adsterra.com/privacy-policy/" target="_blank" rel="noopener noreferrer">Adsterra’s privacy policy</a> for details.</p>'],
     refund: ['Refund & Cancellation Policy', '<p>Unused credit packs purchased within 7 days are eligible for a full refund if no credits from the pack were consumed, or if a verified technical failure prevented clip generation. Contact support with your Razorpay Payment ID.</p>'],
     contact: ['Contact & Support', '<p>For billing, refunds, or technical support, please contact the Clipvoro team through the app.</p>'],
   }[kind] || ['Info', ''];
@@ -6200,6 +6204,8 @@ async function submitAuthForm(e) {
 }
 async function logoutUser() {
   walletGeneration++;
+  adEligibleWalletId = null;
+  const hadAds = adsterraSocialLoaded || adsterraNativeLoaded;
   const signout = fetch('/api/auth/logout', { method: 'POST' });
   currentUser = null;
   walletUnlimited = false;
@@ -6234,7 +6240,7 @@ async function logoutUser() {
   document.getElementById('restore-code-input').value = '';
   closeAuthModal();
   if (currentPage === 'admin') goToPage('vod');
-  try { if (!(await signout).ok) throw Error(); }
+  try { if (!(await signout).ok) throw Error(); if(hadAds) location.reload(); }
   catch { alert('Sign-out could not be confirmed. Retry before leaving this device.'); }
 }
 async function loadAdminOverview() {
@@ -6535,6 +6541,8 @@ let adPendingCallback = null;
 let adClaimLabel = 'Remove Watermark & Continue';
 let adsterraNativeLoaded = false;
 let adsterraSocialLoaded = false;
+let adEligibleWalletId = null;
+function canLoadClipvoroAds(){return Boolean(currentUser?.walletId && adEligibleWalletId === currentUser.walletId && !window.isPaidUser && !currentUser.isAdmin);}
 
 function ensureAdsterraNativeLoaded() {
   if (adsterraNativeLoaded || window.isPaidUser || currentUser?.isAdmin) return;
@@ -6548,10 +6556,12 @@ function ensureAdsterraNativeLoaded() {
 }
 
 function ensureAdsterraSocialBarLoaded() {
-  if (adsterraSocialLoaded || window.isPaidUser || currentUser?.isAdmin) return;
+  if (adsterraSocialLoaded || !canLoadClipvoroAds() || !generatedClips.length) return;
   adsterraSocialLoaded = true;
   const s = document.createElement('script');
   s.setAttribute('data-cfasync', 'false');
+  s.id = 'clipvoro-social-ad-script';
+  s.async = true;
   s.src = 'https://bauval.org/14/c11815021ae0876db1fbbac1c7a1f3be';
   document.body.appendChild(s);
 }
@@ -6567,12 +6577,12 @@ function getValidAdToken() {
 function syncWatermarkBadges() {
   const isPaid = !!window.isPaidUser || !!currentUser?.isAdmin;
   // Zero-friction first visit: only load Social Bar after user has generated clips
-  if (!isPaid && typeof generatedClips !== 'undefined' && generatedClips.length > 0) {
+  if (canLoadClipvoroAds() && typeof generatedClips !== 'undefined' && generatedClips.length > 0) {
     ensureAdsterraSocialBarLoaded();
   }
   document.querySelectorAll('[id^="wm-row-"]').forEach(row => {
-    row.classList.toggle('hidden', isPaid);
-    row.classList.toggle('flex', !isPaid);
+    row.classList.add('hidden');
+    row.classList.remove('flex'); // No incentivized ad impressions or unverified unlock promises.
   });
   const unlocked = !!getValidAdToken() || isPaid;
   document.querySelectorAll('[id^="wm-badge-"]').forEach(el => {
@@ -6594,6 +6604,9 @@ function onWatermarkToggle(idx) {
 }
 
 async function openAdModal(onUnlocked = null, opts = {}) {
+  // The current publisher format does not verify rewarded completions.
+  if (document.getElementById('ad-error')) document.getElementById('ad-error').textContent = 'Rewarded ads are currently unavailable.';
+  return;
   adPendingCallback = typeof onUnlocked === 'function' ? onUnlocked : null;
   adClaimLabel = opts.claimLabel || 'Remove Watermark & Continue';
   const badgeEl = document.getElementById('ad-modal-badge');
