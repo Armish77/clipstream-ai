@@ -1,0 +1,84 @@
+name: V2 results responsive browser verification
+on:
+  push:
+    branches: ['verify/hosted-groq-55d55b4']
+    paths: ['.github/workflows/v2-results-browser.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f0c037eebef7bf2eee6eee524f8d037d59e0d580
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate shipped HTML
+        run: node scripts/build-web.mjs
+      - name: Install isolated browser test tools
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Test responsive results and clip selection
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory public > /tmp/ui-http.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          mkdir -p /tmp/ui-proof
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({headless:true});
+          const fixture = [0, 1, 2].map((i)=>({
+            title:'Clip '+(i+1)+' — Example repeated title',hook:['A surprising opening moment','A meaningful second highlight','A clear closing takeaway'][i],
+            startTime:i*10,endTime:i*10+8,duration:8,reason:'Transcript highlight',viralScore:75+i,heatScore:60+i,
+            scoreBreakdown:{hook:65,pacing:90,engagement:70},videoUrl:'/sample-clip.mp4',
+            captionText:'A useful moment to share',timedCaptions:[{start:0,end:8,text:'A useful moment to share',activeIndex:1}],
+            previewPath:[],previewCenters:[50],captionStyle:'hormozi'
+          }));
+          for(const width of [1440,1024,390,360]){
+            const page=await browser.newPage({viewport:{width,height:900}});
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.message));
+            await page.route('**/api/**',async route=>{
+              const p=new URL(route.request().url()).pathname;
+              const body=p==='/api/auth/me'?{user:{id:'fixture',name:'Test creator',email:'fixture@example.com',walletId:'fixture-wallet'},wallet:{credits:3},googleEnabled:false}:p==='/api/billing/config'?{paymentsEnabled:false,enforced:true,packs:[]}:p==='/api/billing/wallet'?{credits:3,walletId:'fixture-wallet'}:{ok:true,connected:false};
+              await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
+            });
+            await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+            await page.waitForFunction(()=>typeof renderClips==='function');
+            await page.evaluate(clips=>{goToPage('vod');renderClips(clips,'Fixture source',null);},fixture);
+            await page.locator('#clip-card-0').scrollIntoViewIfNeeded();
+            const result=await page.evaluate(()=>{
+              const cards=[...document.querySelectorAll('#clips-grid .cv-result-card')];
+              const grid=document.getElementById('clips-grid');
+              return {count:cards.length,titles:cards.map(c=>c.querySelector('.cv-result-title').textContent),cardWidths:cards.map(c=>c.getBoundingClientRect().width),gridWidth:grid.clientWidth,overflow:document.documentElement.scrollWidth>innerWidth+2,open:cards.some(c=>c.querySelector('.cv-result-more').open),exports:cards.map(c=>Boolean(c.querySelector('[id^="expbtn-"]'))),list:getComputedStyle(grid).flexDirection};
+            });
+            assert.equal(result.count,3);assert.equal(new Set(result.titles).size,3);assert.equal(result.list,'column');assert.equal(result.open,false);assert(result.exports.every(Boolean));assert(!result.overflow,'horizontal document overflow at '+width);assert(result.cardWidths.every(v=>v<=result.gridWidth+2));
+            await page.locator('#clip-card-0 .cv-result-more summary').click();
+            assert(await page.locator('#clip-card-0 .cv-result-more').evaluate(d=>d.open));
+            assert(await page.locator('#ratio-0').isVisible());
+            await page.locator('#clip-card-0 .cv-result-more summary').click();
+            await page.evaluate(()=>cv3SelectClip(1,{autoplay:false,scroll:false,sheet:innerWidth<768}));
+            assert(await page.locator('#clip-card-1').evaluate(c=>c.classList.contains('is-selected')));
+            assert.equal(await page.locator('#home-ctx-title').textContent(),fixture[1].hook);
+            const stage=await page.locator('#home-stage').evaluate(el=>{const r=el.getBoundingClientRect();return {ratio:r.width/r.height,fit:getComputedStyle(document.getElementById('home-stage-video')).objectFit};});
+            assert(Math.abs(stage.ratio-9/16)<.015,'incorrect stage aspect ratio at '+width);
+            assert.equal(stage.fit,'contain');
+            await page.screenshot({path:'/tmp/ui-proof/results-'+width+'.png',fullPage:false,animations:'disabled'});
+            console.log('PASS viewport',width,JSON.stringify(result),'stage',JSON.stringify(stage),'page errors',errors.slice(0,5));
+            assert.equal(errors.length,0,'Unhandled browser exceptions');
+            await page.close();
+          }
+          await browser.close();
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-ui-screenshots
+          path: /tmp/ui-proof
+          retention-days: 3
