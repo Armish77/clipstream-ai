@@ -1,0 +1,74 @@
+name: V2 advertising eligibility browser verification
+on:
+  push:
+    branches: ['verify/hosted-groq-55d55b4']
+    paths: ['.github/workflows/v2-ad-eligibility.yml']
+permissions:
+  contents: read
+jobs:
+  ad-eligibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1327ffdf443be8ee15d1f5c1914b3f1844b364f8
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/build-web.mjs
+      - run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Verify trigger and reward suppression without generating ad traffic
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory public > /tmp/ad-ui-http.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({headless:true});
+          for(const role of ['free','paid','founder','guest','unknown']){
+            const page=await browser.newPage({viewport:{width:1440,height:900}});
+            const errors=[];let mockAdLoads=0;
+            page.on('pageerror',e=>errors.push(e.message));
+            // No live ad requests, impressions, clicks or credits.
+            await page.route('**/*',async route=>{
+              const u=new URL(route.request().url());
+              if(u.hostname==='bauval.org'){
+                mockAdLoads++;
+                return route.fulfill({status:200,contentType:'application/javascript',body:'/* isolated test stub */'});
+              }
+              if(u.hostname!=='127.0.0.1')return route.abort();
+              if(!u.pathname.startsWith('/api/'))return route.continue();
+              const user=role==='guest'?null:{id:'fixture',walletId:'u_fixture',name:'Fixture user',email:'fixture@example.com',isAdmin:role==='founder'};
+              const wallet={walletId:'u_fixture',credits:3,...(role==='unknown'?{}:{isPaid:role==='paid'})};
+              const body=u.pathname==='/api/auth/me'?{user,wallet,googleEnabled:false}:u.pathname==='/api/billing/wallet'?wallet:u.pathname==='/api/billing/config'?{enabled:false,paymentsEnabled:false,enforced:true,packs:[]}:{ok:true,connected:false};
+              return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
+            });
+            await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+            await page.waitForFunction(()=>typeof renderClips==='function'&&typeof syncWatermarkBadges==='function');
+            await page.evaluate(role=>{
+              currentUser=role==='guest'?null:{id:'fixture',walletId:'u_fixture',name:'Fixture user',email:'fixture@example.com',isAdmin:role==='founder'};
+              if(role!=='unknown'&&role!=='guest')applyWalletUpdate({walletId:'u_fixture',credits:3,isPaid:role==='paid'});
+            },role);
+            assert.equal(await page.locator('#clipvoro-social-ad-script').count(),0,'No initial-page ad');
+            await page.evaluate(()=>renderClips([{title:'Original clip',startTime:0,endTime:20,duration:20,reason:'Fixture',videoUrl:'/sample-clip.mp4',timedCaptions:[],viralScore:75}],'Fixture',null));
+            if(role==='free')await page.waitForFunction(()=>document.getElementById('clipvoro-social-ad-script'));
+            const expected=role==='free'?1:0;
+            assert.equal(await page.locator('#clipvoro-social-ad-script').count(),expected,'Eligibility '+role);
+            await page.evaluate(()=>{syncWatermarkBadges();syncWatermarkBadges();});
+            assert.equal(await page.locator('#clipvoro-social-ad-script').count(),expected,'No duplicate script');
+            assert.equal(await page.locator('#ad-reward-credit-box').isVisible(),false);
+            assert.equal(await page.locator('#wm-row-0').isVisible(),false);
+            assert.equal(await page.locator('#ad-modal').isVisible(),false);
+            await page.evaluate(()=>openAdModal());
+            assert.equal(await page.locator('#ad-modal').isVisible(),false);
+            assert.equal(errors.length,0,errors.join(';'));
+            console.log('PASS role='+role+' script elements='+expected+' mocked ad requests='+mockAdLoads+' rewards hidden');
+            await page.close();
+          }
+          await browser.close();
+          JS
