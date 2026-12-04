@@ -1,0 +1,108 @@
+name: Live Clipvoro V2 production smoke
+on:
+  push:
+    branches: ['verify/hosted-groq-55d55b4']
+    paths: ['.github/workflows/live-v2-production-smoke.yml']
+permissions:
+  contents: read
+concurrency:
+  group: clipvoro-single-production-smoke
+  cancel-in-progress: false
+jobs:
+  production-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Generate original synthetic video
+        run: |
+          set -euo pipefail
+          if ! command -v espeak-ng >/dev/null || ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends espeak-ng ffmpeg
+          fi
+          espeak-ng -v en-us -s 140 -w /tmp/smoke.wav "A small creator starts with an idea. The first step is to record a clear conversation. The second step is to find the most useful moment. A good short video explains one thought in a natural way. Keep the message simple. Clear captions help a viewer understand the story. Check the final result before sharing. A useful clip makes the audience curious and gives them a reason to keep watching."
+          ffmpeg -v error -y -f lavfi -i color=c=navy:s=1280x720:r=25 -i /tmp/smoke.wav -shortest -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/smoke.mp4
+      - name: Single live production export and settlement
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error, time, subprocess, pathlib, secrets, uuid
+          base = 'https://clipvoro.net'
+          cookie = ''
+          def request(path, payload=None, raw=None, anonymous=False, headers=None, timeout=240):
+              h = dict(headers or {})
+              if cookie and not anonymous:
+                  h['Cookie'] = cookie
+              if payload is not None:
+                  raw = json.dumps(payload).encode()
+                  h['Content-Type'] = 'application/json'
+              req = urllib.request.Request(base+path, data=raw, headers=h)
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as res:
+                      return res.status, res.headers, res.read()
+              except urllib.error.HTTPError as exc:
+                  return exc.code, exc.headers, exc.read()
+          def obj(path, expected=200, **kw):
+              status, h, raw = request(path, **kw)
+              assert status == expected, f'{path}: HTTP {status}, expected {expected}'
+              return json.loads(raw), h
+          health, _ = obj('/healthz')
+          assert health.get('ok') is True and health.get('brand') == 'Clipvoro' and not health.get('maintenance')
+          assert 'Groq' in health.get('asr',''), 'Groq missing from production health'
+          assert health['heavy']['active'] == 0 and health['heavy']['queued'] == 0, 'production busy; do not start smoke'
+          config, _ = obj('/api/billing/config')
+          assert config['paymentsEnabled'] is False and config['enforced'] is True, 'unexpected billing posture'
+          print('Public health and billing posture: PASS (purchases disabled; enforcement active)', flush=True)
+          email = 'production-smoke-'+uuid.uuid4().hex[:12]+'@example.com'
+          password = secrets.token_urlsafe(24)
+          reg, h = obj('/api/auth/register', payload={'email':email,'password':password,'name':'Clipvoro release smoke test'})
+          print('Synthetic test account created:',email,flush=True)
+          cookie = h['Set-Cookie'].split(';',1)[0]
+          wallet = reg['user']['walletId']
+          assert reg['wallet']['credits'] == 3, 'starter credits'
+          def balance():
+              return obj('/api/billing/wallet?id='+wallet)[0]['credits']
+          assert balance() == 3
+          login, h = obj('/api/auth/login', payload={'email':email,'password':password})
+          cookie = h['Set-Cookie'].split(';',1)[0]
+          assert login['user']['walletId'] == wallet and balance() == 3, 'login or duplicate starter grant'
+          assert request('/api/billing/wallet?id='+wallet,anonymous=True)[0] == 403
+          print('Registration, re-login, wallet authorization and starter credits: PASS', flush=True)
+          result, _ = obj('/api/process-upload?captionLang=english&captionStyle=hormozi&framingStyle=center',
+              raw=pathlib.Path('/tmp/smoke.mp4').read_bytes(),
+              headers={'Content-Type':'video/mp4','X-File-Name':'synthetic.mp4'})
+          assert 'groq/whisper-large-v3' in result.get('transcriptSource','').lower(), 'hosted transcription model not evidenced'
+          clip = next((c for c in result['clips'] if 15 <= float(c['duration']) <= 60 and c.get('timedCaptions')), None)
+          assert clip is not None, 'no eligible timed clip'
+          assert balance() == 3, 'processing must not debit'
+          print('Hosted Groq timed captions:', len(clip['timedCaptions']), flush=True)
+          job, _ = obj('/api/export-high-res', expected=202, payload={
+              'videoUrl': result['videoUrl'], 'startTime': clip['startTime'], 'duration': clip['duration'],
+              'timedCaptions': clip['timedCaptions'], 'captionStyle':'hormozi',
+              'framingStyle':'center','template':'full','quality':'standard','walletId':wallet})
+          poll = '/api/export-high-res/'+job['jobId']
+          for _ in range(90):
+              state, _ = obj(poll)
+              assert state['status'] != 'error', 'export failed'
+              if state['status'] == 'done':
+                  break
+              time.sleep(2)
+          else:
+              raise AssertionError('export timed out')
+          url = state['downloadUrl']
+          assert url.startswith('/exports/')
+          assert request(url,anonymous=True)[0] in (401,403,404), 'anonymous download must be denied'
+          status, _, data = request(url)
+          assert status == 200 and len(data)>10000
+          pathlib.Path('/tmp/verified.mp4').write_bytes(data)
+          info = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=width,height,codec_name:format=duration','-of','json','/tmp/verified.mp4']))
+          stream = info['streams'][0]
+          assert (stream['width'],stream['height']) == (1080,1920)
+          subprocess.run(['ffmpeg','-v','error','-xerror','-i','/tmp/verified.mp4','-f','null','-'],check=True)
+          for _ in range(3):
+              obj(poll)
+              assert balance() == 2, 'exactly one debit'
+          bad, _ = obj('/api/export-high-res', expected=400, payload={'startTime':0,'duration':1})
+          assert balance() == 2, 'rejected request must not debit'
+          print('Production export PASS:',stream['width'],stream['height'],info['format']['duration'],'seconds; 3 -> 2 credits; anonymous denied', flush=True)
+          PY
