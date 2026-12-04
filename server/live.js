@@ -49,6 +49,11 @@ import { fileURLToPath } from 'url';
 import { execFile, execSync, spawn } from 'child_process';
 import os from 'os';
 import { wrapTwitchPlaylistUrl } from './adskip.js';
+// Live resolution and ingest are downstream egress paths too: yt-dlp here used
+// to run with `--proxy ''` while the guard was wired only into the acquisition
+// service, and the ffmpeg/ffprobe children fetched resolved stream URLs with no
+// address policy at all. Both now share the guard.
+import { childEgressEnv, fetchGuarded, resolveProxyUrl } from './egress-guard.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,8 +80,8 @@ function clamp(n, lo, hi, fallback) {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 }
 
-function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024, signal) {
-  return new Promise((resolve, reject) => execFile(bin, args, { timeout, maxBuffer, windowsHide: true, signal },
+function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024, signal, env = null) {
+  return new Promise((resolve, reject) => execFile(bin, args, { timeout, maxBuffer, windowsHide: true, signal, ...(env ? { env } : {}) },
     (err, stdout, stderr) => err ? reject(new Error((stderr || err.message || '').slice(-1600))) : resolve({ stdout, stderr })));
 }
 
@@ -122,6 +127,8 @@ async function pythonBin() {
 
 async function runYtDlp(args, timeout = 90000, directOnly = false) {
   const bin = await pythonBin();
+  const proxyUrl = String(resolveProxyUrl(process.env) || '').trim();
+  const liveProxyFlags = () => (proxyUrl ? ['--proxy', proxyUrl] : []);
   if (directOnly) {
     try {
       return (await execFileP(bin, ['-m', 'yt_dlp', '--ignore-config', '--no-plugin-dirs',
@@ -129,14 +136,17 @@ async function runYtDlp(args, timeout = 90000, directOnly = false) {
         // design; without this, every yt-dlp connection first stalls on a
         // dead IPv6 route (~80s per call, measured on the pilot worker).
         '--force-ipv4',
-        '--proxy', '', '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024)).stdout.trim();
+        // Never disable the proxy here: the guard (or the operator's proxy) is
+        // the only thing that stops a resolved URL from reaching a private
+        // address.
+        ...liveProxyFlags(), '--js-runtimes', `node:${process.execPath}`, ...args], timeout, 16 * 1024 * 1024, undefined, childEgressEnv())).stdout.trim();
     } catch {
       throw new Error('The source denied access, timed out, or has no permitted format within the live limits.');
     }
   }
   const cookiesPath = path.join(PROJECT_DATA_DIR, 'cookies.txt');
   const cookieArgs = (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
-  const rawProxy = (process.env.YTDLP_PROXY || '').trim();
+  const rawProxy = String(resolveProxyUrl(process.env) || '').trim();
   const normProxy = (() => {
     if (!rawProxy) return '';
     if (/^[a-z]+:\/\//i.test(rawProxy)) return rawProxy;
@@ -271,6 +281,52 @@ async function segmentDuration(filePath) {
   } catch { return SEGMENT_SECONDS; }
 }
 
+// Probed container duration in seconds, or null when the probe itself
+// fails (callers must not treat a failed probe as a measured duration).
+export async function probeDurationSec(filePath) {
+  try {
+    const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
+      '-of', 'default=noprint_wrappers=1:nokey=1', filePath], 30000);
+    const d = Number(stdout.trim());
+    return Number.isFinite(d) && d > 0 ? d : null;
+  } catch { return null; }
+}
+
+// Delivered-duration contract for live clips: the file handed to the user
+// must match the requested length within CLIP_DURATION_TOLERANCE_SEC.
+// The trim in exportWindowClip bounds the window with input -ss/-t, which
+// operate in the assembled file's timestamp space: when the stream-copy
+// concatenation of .ts segments carries a timestamp offset or stretch
+// (broadcaster A/V offsets survive -c copy), the encoded file can come
+// out materially longer than requested (field report: 30s requested,
+// 58.4s delivered). So the finished render is measured, and an
+// out-of-tolerance file gets ONE corrective re-encode bounded by an
+// output-side -t (output timestamps, which start at zero on a finished
+// file). If it is still out of tolerance — or far too short, which no
+// trim can invent content for — this throws and the clip fails honestly
+// instead of silently delivering the wrong length.
+export const CLIP_DURATION_TOLERANCE_SEC = 1.5;
+export async function correctClipDuration(outputPath, durationSec, toleranceSec = CLIP_DURATION_TOLERANCE_SEC) {
+  const actual = await probeDurationSec(outputPath);
+  if (actual === null) return null; // probe failed: nothing truthful to enforce against
+  if (Math.abs(actual - durationSec) <= toleranceSec) return actual;
+  if (actual < durationSec - toleranceSec) {
+    throw new Error(`Rendered clip is ${actual.toFixed(1)}s but ${durationSec}s was requested.`);
+  }
+  const fixedPath = outputPath.replace(/\.mp4$/, '.duration-fixed.mp4');
+  await execFileP('ffmpeg', ['-y', '-i', outputPath, '-t', String(durationSec),
+    '-vf', 'setpts=PTS-STARTPTS', '-af', 'asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0',
+    ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100',
+    '-movflags', '+faststart', fixedPath], 600000);
+  const corrected = await probeDurationSec(fixedPath);
+  if (corrected === null || Math.abs(corrected - durationSec) > toleranceSec) {
+    try { fs.rmSync(fixedPath, { force: true }); } catch { /* best effort */ }
+    throw new Error(`Rendered clip is ${actual.toFixed(1)}s but ${durationSec}s was requested, and the duration correction did not converge (${corrected === null ? 'unprobeable' : corrected.toFixed(1)}s).`);
+  }
+  fs.renameSync(fixedPath, outputPath);
+  return corrected;
+}
+
 // PeakCut-style jump check: the last few seconds against the trailing
 // baseline (which leaves out the most recent seconds). Works on plain
 // amplitudes so a percentage means something. Returns the jump ratio or null
@@ -399,6 +455,33 @@ export function normalizeLiveUrl(rawUrl) {
 // further failure (baseMs → maxMs cap); any success resets the counter.
 // "Stream is simply offline" (is_live=false) is NOT a failure — the
 // platform answered fine — and callers must not record it as one.
+// ── Render-slot acquisition ─────────────────────────────────────────────
+// The whole app shares ONE render slot (index.js tryAcquireRender). A
+// manual clip request may fail fast — a human is watching and can retry.
+// An AUTOMATIC clip has no human: when it met a busy slot it used to throw
+// before any clip record existed, so the peak stayed in 'clipping'
+// forever and the clip vanished silently (defect-correction mission
+// 2026-12-02: 13/13 auto-clips lost on the preview while one render held
+// the slot for ~14 minutes). Auto clips therefore WAIT for the slot,
+// bounded by RENDER_SLOT_WAIT_MS, and the caller surfaces a final failure.
+export const RENDER_SLOT_WAIT_MS = 10 * 60_000;
+export const RENDER_SLOT_POLL_MS = 1_500;
+const delayMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+export async function acquireRenderSlot(deps, { signal = null, wait = false } = {}) {
+  if (!deps?.tryAcquireRender) return undefined;
+  let release = deps.tryAcquireRender();
+  if (release || !wait) return release;
+  const waitMs = deps.renderSlotWaitMs ?? RENDER_SLOT_WAIT_MS;
+  const pollMs = deps.renderSlotPollMs ?? RENDER_SLOT_POLL_MS;
+  const deadline = Date.now() + waitMs;
+  while (!release && Date.now() < deadline) {
+    await delayMs(pollMs);
+    signal?.throwIfAborted();
+    release = deps.tryAcquireRender();
+  }
+  return release;
+}
+
 export function createResolveBreaker({ threshold = 5, baseMs = 60_000, maxMs = 30 * 60_000, now = Date.now } = {}) {
   const state = new Map(); // url -> { failures, blockedUntil }
   return {
@@ -597,7 +680,7 @@ export function createLiveManager(deps) {
         await execFileP('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', assembled], 300000, undefined, signal);
         const relStart = startSec - segStartAt(s, chosen[0].index);
         const trimmed = path.join(workDir, 'clip-source.mp4');
-        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000, undefined, signal);
+        await execFileP('ffmpeg', ['-y', '-ss', String(Math.max(0, relStart)), '-t', String(durationSec), '-i', assembled, '-t', String(durationSec), ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '160k', trimmed], 300000, undefined, signal);
 
         // Real captions only: transcribe this window with the VOD ASR worker.
         let asr = { segments: [] };
@@ -639,6 +722,11 @@ export function createLiveManager(deps) {
         args.push('-af', 'aresample=async=1:first_pts=0,loudnorm=I=-14:TP=-1.5:LRA=11', ...getH264EncoderArgs('12000k'), '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', outputPath);
         await execFileP('ffmpeg', args, 600000, undefined, signal);
         signal?.throwIfAborted();
+        // Enforce the requested duration on the finished file (see
+        // correctClipDuration): a wrong-length render fails here with an
+        // explicit error rather than being delivered as-is.
+        await correctClipDuration(outputPath, durationSec);
+        signal?.throwIfAborted();
         clip.framingMode = framing.mode;
         clip.downloadUrl = `/exports/${filename}`;
         clip.filename = filename;
@@ -663,6 +751,17 @@ export function createLiveManager(deps) {
     return clip;
   }
 
+  // Surface an automatic clip's failure where a human can see it: the peak
+  // (when there is one) is marked clip-failed with the reason, and a
+  // live_error is broadcast. Before this existed, auto-clip queue rejections
+  // were unhandled — the peak stayed in 'clipping' forever, no clip record
+  // was created, and nothing anywhere reported the loss.
+  function noteAutoClipFailure(s, peak, err) {
+    if (peak) { peak.status = 'clip-failed'; peak.error = err.message; }
+    persist();
+    broadcast('live_error', { sessionId: s.id, peakId: peak?.id ?? null, error: err.message });
+  }
+
   function queueClip(s, opts) {
     // Any clip — judged, manual, trigger, requested — resets the must-clip
     // clock (PeakCut measures "no clip for a while" from the last clip made).
@@ -672,7 +771,7 @@ export function createLiveManager(deps) {
     for (const { name } of reserved) s.inUse.set(name, (s.inUse.get(name) || 0) + 1);
     const run = s.clipChain.then(async () => {
       opts.signal?.throwIfAborted();
-      const release = deps.tryAcquireRender?.();
+      const release = await acquireRenderSlot(deps, { signal: opts.signal, wait: !!opts.waitForSlot });
       if (deps.tryAcquireRender && !release) throw new Error('Another video is rendering. Try again shortly.');
       try { return await exportWindowClip(s, opts); }
       finally { release?.(); }
@@ -733,12 +832,13 @@ export function createLiveManager(deps) {
       s.lastClipMadeAt = atSec;
       addVerdict(s, atSec, `Auto-cut: ${reason}`);
       peak.status = 'clipping';
-      queueClip(s, { startSec, durationSec, score: 88, reason })
+      queueClip(s, { startSec, durationSec, score: 88, reason, waitForSlot: true })
         .then(clip => {
           peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed';
           peak.clipId = clip.id;
           persist();
-        });
+        })
+        .catch(err => noteAutoClipFailure(s, peak, err));
       return;
     }
     // The AI judges the stretch around the jump once its transcript is ready.
@@ -777,8 +877,9 @@ export function createLiveManager(deps) {
         addVerdict(s, windowEnd, `Clipped from audio peak: ${why}`);
         const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
         if (peak) peak.status = 'clipping';
-        queueClip(s, { startSec, durationSec, score: 85, reason })
-          .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } });
+        queueClip(s, { startSec, durationSec, score: 85, reason, waitForSlot: true })
+          .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } })
+          .catch(err => noteAutoClipFailure(s, peak, err));
         return;
       }
       addVerdict(s, windowEnd, `Skipped: not enough speech in the window (${why})`);
@@ -834,8 +935,9 @@ export function createLiveManager(deps) {
     addVerdict(s, windowEnd, `Clipped: ${how}`);
     const peak = peakId ? s.peaks.find(p => p.id === peakId) : null;
     if (peak) peak.status = 'clipping';
-    queueClip(s, { startSec: Math.max(0, m.start), durationSec, score, reason })
-      .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } });
+    queueClip(s, { startSec: Math.max(0, m.start), durationSec, score, reason, waitForSlot: true })
+      .then(clip => { if (peak) { peak.status = clip.status === 'ready' ? 'clipped' : 'clip-failed'; peak.clipId = clip.id; persist(); } })
+      .catch(err => noteAutoClipFailure(s, peak, err));
   }
 
   // ── Triggers in new transcript cues (shared by both transcription paths) ──
@@ -854,7 +956,8 @@ export function createLiveManager(deps) {
       s.lastTriggerAt = hit.t;
       s.lastClipMadeAt = hit.t; // the judges' min-gap now measures from here too
       addVerdict(s, hit.t, `Clipped: trigger phrase "${hit.phrase}" — no AI check`);
-      queueClip(s, { startSec: Math.max(0, hit.t - 30), durationSec: 32, reason: `Trigger phrase: "${hit.phrase}"` });
+      queueClip(s, { startSec: Math.max(0, hit.t - 30), durationSec: 32, reason: `Trigger phrase: "${hit.phrase}"`, waitForSlot: true })
+        .catch(err => { addVerdict(s, hit.t, `Clip failed: ${err.message}`); noteAutoClipFailure(s, null, err); });
     }
   }
 
@@ -887,6 +990,23 @@ export function createLiveManager(deps) {
     fs.writeFileSync(filePath, Buffer.concat([header, pcm]));
   }
 
+  // Flush the audio-pipe loudness bucket into s.loudnessHistory as one
+  // per-segment aggregate entry (mean-power RMS + peak), mirroring the
+  // entries analyzeSegment pushes on the fallback path.
+  function flushLoudnessBucket(s) {
+    const bucket = s.loudnessBucket;
+    s.loudnessBucket = null;
+    if (!bucket?.dbs.length) return;
+    const meanPower = bucket.dbs.reduce((a, db) => a + Math.pow(10, db / 10), 0) / bucket.dbs.length;
+    s.loudnessHistory.push({
+      segment: `seg-${String(Math.floor(bucket.start / SEGMENT_SECONDS)).padStart(5, '0')}.ts`,
+      at: bucket.start,
+      rmsDb: Number((10 * Math.log10(Math.max(meanPower, 1e-9))).toFixed(2)),
+      peakDb: Number(Math.max(...bucket.dbs).toFixed(2)),
+    });
+    if (s.loudnessHistory.length > 600) s.loudnessHistory.splice(0, s.loudnessHistory.length - 600);
+  }
+
   function feedAudio(s, chunk) {
     if (!chunk?.length || s.status !== 'recording') return;
     s.audioPipeSeen = true;
@@ -907,6 +1027,15 @@ export function createLiveManager(deps) {
       while (s.levelsDb.length < secIndex) s.levelsDb.push(-70);
       s.levelsDb[secIndex] = Number(db.toFixed(1));
       s.audioLevelSec += 1;
+      // Keep the per-segment loudness aggregates (loudnessHistory /
+      // lastLoudness in the status payload) populated on this primary
+      // path too: they were previously only filled by the per-segment
+      // fallback analyser, so on the audio-pipe path they stayed empty
+      // and the client's dB readout never showed a value. Same entry
+      // shape and ~one-entry-per-segment cadence as analyzeSegment.
+      if (!s.loudnessBucket) s.loudnessBucket = { start: secIndex, dbs: [] };
+      s.loudnessBucket.dbs.push(db);
+      if (s.loudnessBucket.dbs.length >= SEGMENT_SECONDS) flushLoudnessBucket(s);
     }
     if (s.levelsDb.length) {
       const last = s.levelsDb[s.levelsDb.length - 1];
@@ -1130,7 +1259,7 @@ export function createLiveManager(deps) {
     for (const u of urls) {
       try {
         const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type',
-          '-of', 'default=noprint_wrappers=1:nokey=1', u], 45000);
+          '-of', 'default=noprint_wrappers=1:nokey=1', u], 45000, 32 * 1024 * 1024, undefined, childEgressEnv());
         const types = stdout.split(/\r?\n/).map(x => x.trim());
         if (types.includes('video')) hasVideo = true;
         if (types.includes('audio')) hasAudio = true;
@@ -1171,6 +1300,22 @@ export function createLiveManager(deps) {
     s.proc = null;
   }
 
+  // Remove a session directory, tolerating the short window in which Windows
+  // still holds handles to a child process's just-closed files.
+  async function removeDirWithRetry(dir, attempts = 8, delayMs = 250) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); return true; }
+      catch (error) {
+        if (attempt === attempts) {
+          console.warn(`Live segment cleanup deferred (${error.code || error.message}).`);
+          return false;
+        }
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+    return false;
+  }
+
   function beginIngest(s, mediaUrls, startNumber) {
     fs.mkdirSync(segmentDir(s), { recursive: true });
     if (s.audioStartSec == null) s.audioStartSec = startNumber > 0 ? segStartAt(s, startNumber) : 0;
@@ -1190,7 +1335,7 @@ export function createLiveManager(deps) {
     args.push(segPattern);
     if (s.hasAudioPipe !== false) args.push('-vn', '-ac', '1', '-ar', String(AUDIO_SR), '-f', 's16le', 'pipe:1');
     else s.audioDead = true;
-    const proc = spawn('ffmpeg', args, { windowsHide: true });
+    const proc = spawn('ffmpeg', args, { windowsHide: true, env: childEgressEnv() });
     if (bounds) {
       s.deadline = setTimeout(() => stop(s.id, 'Live session time limit reached.').catch(() => {}),
         bounds.seconds * 1000);
@@ -1238,7 +1383,8 @@ export function createLiveManager(deps) {
       if (covered) {
         old.error = 'Server restarted while this clip was rendering — it has been re-queued.';
         queueClip(s, { startSec: old.startSec, durationSec: old.duration, score: old.score ?? null,
-                       reason: `${old.reason || 'Live clip'} (recovered after restart)`, sponsor: old.sponsor || null });
+                       reason: `${old.reason || 'Live clip'} (recovered after restart)`, sponsor: old.sponsor || null, waitForSlot: true })
+          .catch(err => { old.error = `Re-queued clip failed: ${err.message}`; persist(); broadcast('live_error', { sessionId: s.id, clipId: old.id, error: err.message }); });
       } else {
         old.error = 'Server restarted while this clip was rendering, and its part of the buffer is no longer on disk.';
       }
@@ -1404,11 +1550,15 @@ export function createLiveManager(deps) {
           .catch(err => console.warn('Final transcription flush failed:', err.message));
       }
       if (bounds) {
-        void Promise.allSettled([recordingClosed, s.analysisChain, s.clipChain]).then(() => {
-          try { fs.rmSync(segmentDir(s), { recursive: true, force: true }); } catch {}
+        // Windows can still hold the just-closed segment file for a moment, so
+        // a single rmSync throws EBUSY. This used to run in a floating promise
+        // where that rejection was unhandled (a process-killing crash in
+        // production). Retry briefly and never leave the promise rejected.
+        void Promise.allSettled([recordingClosed, s.analysisChain, s.clipChain]).then(async () => {
+          await removeDirWithRetry(segmentDir(s));
           s.audioBuf = Buffer.alloc(0);
           s.segmentBytes?.clear();
-        });
+        }).catch(error => console.warn('Live segment cleanup failed:', error.message));
       }
       persist();
       pruneEndedSessions();
@@ -1611,23 +1761,22 @@ export function createLiveManager(deps) {
           liveUrl = liveUrl.replace(/\/+$/, '') + '/live';
         }
         try {
-          const res = await fetch(liveUrl, {
+          const res = await fetchGuarded(liveUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-            redirect: 'follow',
-            signal: AbortSignal.timeout(8000)
+            timeoutMs: 8000,
           });
-          const html = await res.text();
+          const html = res.text;
           const isLive = html.includes('"isLive":true') || (res.url.includes('/watch?v=') && !html.includes('LIVE_STREAM_OFFLINE') && !html.includes('"isUpcoming":true'));
           channelState.set(url, { live: isLive, checkedAt: Date.now() });
           return isLive;
         } catch { /* fallback */ }
       } else if (u.includes('twitch.tv')) {
         try {
-          const res = await fetch(url, {
+          const res = await fetchGuarded(url, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-            signal: AbortSignal.timeout(8000)
+            timeoutMs: 8000,
           });
-          const html = await res.text();
+          const html = res.text;
           const isLive = html.includes('"isLiveBroadcast":true') || html.includes('"status":"live"');
           channelState.set(url, { live: isLive, checkedAt: Date.now() });
           return isLive;
@@ -1636,12 +1785,12 @@ export function createLiveManager(deps) {
         try {
           const slug = u.split('kick.com/')[1]?.split('/')[0]?.split('?')[0];
           if (slug) {
-            const res = await fetch(`https://kick.com/api/v2/channels/${slug}`, {
+            const res = await fetchGuarded(`https://kick.com/api/v2/channels/${slug}`, {
               headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-              signal: AbortSignal.timeout(8000)
+              timeoutMs: 8000,
             });
-            if (res.ok) {
-              const data = await res.json();
+            if (res.status >= 200 && res.status < 300) {
+              const data = JSON.parse(res.text);
               const isLive = !!data.livestream;
               channelState.set(url, { live: isLive, checkedAt: Date.now() });
               return isLive;

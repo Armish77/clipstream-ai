@@ -1,0 +1,111 @@
+name: Docker image verify
+
+# Zero-cost container gate for the Clipvoro V2 release: builds the real
+# image on a free GitHub-hosted runner, checks the pinned runtime stack
+# (node, ffmpeg, ffprobe, yt-dlp, numpy, cv2), boots the container, polls
+# /healthz and serves the static page. Verification only — it never
+# deploys and needs no repository secrets.
+
+# Verification-only workflow (branch scope): builds the production Dockerfile
+# and checks the runtime dependencies the server shells out to. It does not
+# deploy anything and never runs on main unless this file is merged there.
+on:
+  push:
+    branches:
+      - 'freebuff/v2-final-release'
+      - 'freebuff/v2-release-fixes'
+      - 'freebuff/8ad6709d6f924506f0a06d97'
+      - 'codex/caption-accuracy'
+      # Consolidated V2 release-review branch: the container gate must run for
+      # the exact tree that goes to production review.
+      - 'codex/clipvoro-consolidated-review'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build the production image
+        run: |
+          set -o pipefail
+          docker build -t viracut:verify . 2>&1 | tail -40
+
+      - name: Runtime binaries and Python modules inside the image
+        run: |
+          docker run --rm viracut:verify sh -lc '
+            set +e
+            echo "node: $(node -v)"
+            echo "python: $(python3 --version 2>&1)"
+            echo "ffmpeg: $(ffmpeg -version 2>/dev/null | head -1)"
+            echo "ffprobe: $(ffprobe -version 2>/dev/null | head -1)"
+            echo "yt-dlp module: $(python3 -m yt_dlp --version 2>&1 | tail -1)"
+            python3 -c "import numpy; print(\"numpy\", numpy.__version__)" 2>&1 | tail -1
+            python3 -c "import cv2; print(\"cv2\", cv2.__version__)" 2>&1 | tail -1
+            python3 -c "import faster_whisper; print(\"faster_whisper present\")" 2>&1 | tail -1
+            python3 -c "import av; print(\"av\", av.__version__)" 2>&1 | tail -1
+            python3 -c "import socks; print(\"PySocks present\")" 2>&1 | tail -1
+            test -e /opt/bgutil && echo "bgutil: PRESENT (should be gone)" || echo "bgutil: absent"
+            test -e /opt/warp && echo "warp: PRESENT (should be gone)" || echo "warp: absent"
+            test -e server/asr_worker.py && echo "asr_worker.py: present" || echo "asr_worker.py: MISSING"
+            test -e server/face_worker.py && echo "face_worker.py: present" || echo "face_worker.py: MISSING"
+          '
+
+      - name: Boot the container and ask /healthz
+        run: |
+          docker run -d --name viracut -p 7860:7860 -e PORT=7860 -e LOW_MEMORY=1 viracut:verify
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 http://127.0.0.1:7860/healthz > /tmp/health.json 2>/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          echo "healthz reachable: $ok"
+          cat /tmp/health.json 2>/dev/null || true
+          echo
+          echo "--- container log ---"
+          docker logs viracut 2>&1 | tail -30
+          test "$ok" = "1" || { echo "SERVER DID NOT ANSWER /healthz"; exit 1; }
+
+      - name: Static frontend is served
+        run: |
+          code=$(curl -s -o /tmp/index.html -w '%{http_code}' --max-time 10 http://127.0.0.1:7860/)
+          echo "GET / -> $code, $(wc -c < /tmp/index.html) bytes"
+          grep -q -i "<html" /tmp/index.html || { echo "ROOT IS NOT HTML"; exit 1; }
+
+      - name: Speech-cleanup export render on the shipped ffmpeg
+        # The host runner ships ffmpeg 8, which keeps every frame through
+        # fps+select; the image ships 5.1.9. Prove the export filter on the
+        # runtime that actually serves users.
+        run: |
+          docker run --rm viracut:verify sh -lc '
+            ffmpeg -version | head -1
+            node --test tests/speech-cleanup-integration.test.mjs
+          '
+      - name: Linux caption evidence
+        if: github.ref_name == 'codex/caption-accuracy'
+        run: |
+          mkdir -p caption-evidence
+          docker run --rm -v "$PWD/caption-evidence:/evidence" viracut:verify sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends espeak-ng
+            if ! python3 -c "import faster_whisper"; then
+              echo "Production image lacks local Whisper; installing it for this test only." | tee /evidence/asr-runtime.txt
+              pip3 install --no-cache-dir --break-system-packages faster-whisper
+            fi
+            node tests/linux-caption-verify.mjs
+          '
+
+      - name: Caption evidence artifacts
+        if: always() && github.ref_name == 'codex/caption-accuracy'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-caption-evidence
+          path: caption-evidence/
+          retention-days: 3
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f viracut 2>/dev/null || true

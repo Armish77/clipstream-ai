@@ -1,0 +1,49 @@
+services:
+  - type: web
+    name: viracut
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "7860"
+      - key: LOW_MEMORY
+        value: "1"
+      - key: VIRACUT_LIVE_MODE
+        value: "off"
+      # Free-tier launch posture: database-authoritative (transactional) wallets.
+      #
+      # Registration, the one-time starter grant and export settlement each run
+      # through one row lock and one COMMIT, so a duplicate registration or two
+      # concurrent requests cannot grant starter credits twice, and a failed
+      # export releases its reservation instead of spending it.
+      #
+      # CLIPVORO_WALLET_READ_ONLY is deliberately NOT set. Containment rejects
+      # every wallet write, and registration performs the starter grant, so the
+      # account record was created while the user was told the sign-up failed
+      # with 503. It remains available as an emergency brake, but it is not a
+      # launch posture.
+      #
+      # DATABASE_URL is REQUIRED and is a dashboard secret (Render → Environment),
+      # never a manifest value. server/wallet-mode.js marks this combination
+      # invalid without it and server/index.js refuses to start, rather than
+      # silently writing wallets to ephemeral disk where every free credit would
+      # be lost on the next restart.
+      #
+      # Existing accepted payments may settle. New orders require explicit opt-in.
+      - key: CLIPVORO_PURCHASES_ENABLED
+        value: "0"
+      - key: CLIPVORO_TRANSACTIONAL_WALLETS
+        value: "1"
+      # The free tier is metered: three starter credits, one per export, and an
+      # export that fails releases its reservation instead of spending it.
+      # Without this flag isEnforced() is false because no gateway is
+      # configured, so reserveExport returns a no-op hold — nothing would be
+      # reserved, nothing could be released, and the 3 free credits would be
+      # decorative. Metering is what makes the free grant meaningful.
+      - key: CREDIT_ENFORCEMENT
+        value: "1"
+      - key: GOOGLE_REDIRECT_URI
+        value: "https://viracut.dpdns.org/drive/callback"
+      - key: GROQ_API_KEY
+        sync: false

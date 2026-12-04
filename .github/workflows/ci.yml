@@ -1,0 +1,210 @@
+name: CI
+
+# Zero additional cost: standard GitHub-hosted runners only (free for public
+# repositories), no paid services, no external database, no deployment step.
+on:
+  push:
+    branches: [main, master, 'release/**', 'freebuff/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Regression suite (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Node 22 is the runtime the Docker image ships (and the only mandatory
+    # release gate here). Node 24 is a forward-compatibility lane: its result is
+    # still reported and still prints failing test names, but it cannot block a
+    # release the product does not run on. Nothing is skipped silently in either
+    # lane — see the ffmpeg note on the suite step.
+    continue-on-error: ${{ matrix.node != '22' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+        include:
+          - node: '22'
+            lane: mandatory (shipped runtime)
+          - node: '24'
+            lane: compatibility (not shipped)
+    env:
+      # Media workers need numpy + OpenCV; CI points the app at the system
+      # interpreter (the repo no longer hard-codes a workstation venv path).
+      CLIPSTREAM_PYTHON: python3
+      # Keep the suite hermetic: no database, local JSON wallet store.
+      # Do NOT set CLIPVORO_WALLET_READ_ONLY here. Containment refuses every
+      # wallet write (503), so the wallet, billing and payment suites fail en
+      # masse and the gate can never be green. Containment keeps its own
+      # coverage in the tests that set the flag explicitly
+      # (release-security, wallet-modes, wallet-transaction-bootstrap).
+      # The launch posture itself (transactional + DATABASE_URL) is covered by
+      # the real-postgres job below.
+      DATABASE_URL: ''
+      CLIPVORO_TRANSACTIONAL_WALLETS: '0'
+      RATE_LIMIT: 'off'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install media toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip
+          python3 -m pip install --break-system-packages --no-cache-dir \
+            "numpy==2.4.0" "opencv-python-headless==4.14.0.94"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Web build
+        run: npm run build
+
+      - name: Provider-boundary accounting (hosted CI)
+        # Named explicitly so the release evidence for this suite does not have
+        # to be dug out of the full-suite log. It asserts the exact delivered
+        # byte total and that reservedBytes returns to 0 after settlement.
+        run: node --test --test-concurrency=1 tests/acquisition-service.test.mjs
+
+      - name: Full regression suite (shipped runtime)
+        # tests/speech-cleanup-integration.test.mjs is deliberately not part of
+        # this runner. Its render assertion is bound to the ffmpeg that actually
+        # serves users (5.1.9 in the image): this runner ships ffmpeg 8.0.1,
+        # which keeps every frame through `fps=30,select='not(...)'`, so the
+        # rendered duration can never match the plan there. The same two tests
+        # run MANDATORILY inside `viracut:verify` in
+        # .github/workflows/docker-verify.yml, on the shipped binary, where the
+        # test and the runtime cannot drift apart. Nothing is deleted or
+        # skipped silently; ffmpeg >= 8 is documented as unsupported for that
+        # filter in docs/RELEASE_HANDOFF_CONSOLIDATED.md.
+        run: |
+          set +e
+          # Word splitting is intended: `files` is a list of test paths.
+          files=$(ls tests/*.test.mjs | grep -v '/speech-cleanup-integration\.test\.mjs$')
+          node --test --test-concurrency=1 --test-reporter=tap $files > "$RUNNER_TEMP/regression.tap" 2>&1
+          status=$?
+          echo "--- summary and failing tests ---"
+          grep -E '^(not ok|# (tests|pass|fail|skipped|cancelled))' "$RUNNER_TEMP/regression.tap" || true
+          exit $status
+
+  real-postgres:
+    name: Real PostgreSQL wallet rehearsal
+    # Zero cost: GitHub-hosted runner plus the public postgres:17 image, no
+    # managed database and no secrets. This is the only job that exercises the
+    # wallet SQL against a real server (seed, row locks, lock_timeout, jsonb
+    # round-trip, migration and rollback hydration) AND the launch
+    # configuration itself (starter grant exactly once, free-credit export,
+    # reservation release, payments disabled).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      REAL_PG_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      CLIPVORO_WALLET_READ_ONLY: ''
+      CLIPVORO_TRANSACTIONAL_WALLETS: ''
+      DATABASE_URL: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Wallet durability against real PostgreSQL
+        run: node --test --test-concurrency=1 tests/wallet-real-postgres.test.mjs
+
+  docker-pins:
+    name: Image dependency pins resolve
+    # Static proof that the Dockerfile's pinned media stack has wheels for the
+    # interpreter the image actually ships (bookworm -> Python 3.11). numpy 2.5.x
+    # required >=3.12 and silently made `docker build` unsatisfiable; this job
+    # fails fast on that class of drift without needing a container runtime.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Read pins from the Dockerfile
+        id: pins
+        run: |
+          numpy=$(grep -oP 'ARG NUMPY_VERSION=\K\S+' Dockerfile)
+          opencv=$(grep -oP 'ARG OPENCV_VERSION=\K\S+' Dockerfile)
+          ytdlp=$(grep -oP 'ARG YT_DLP_VERSION=\K\S+' Dockerfile)
+          ejs=$(grep -oP 'ARG YT_DLP_EJS_VERSION=\K\S+' Dockerfile)
+          echo "numpy=$numpy" >> "$GITHUB_OUTPUT"
+          echo "opencv=$opencv" >> "$GITHUB_OUTPUT"
+          echo "ytdlp=$ytdlp" >> "$GITHUB_OUTPUT"
+          echo "ejs=$ejs" >> "$GITHUB_OUTPUT"
+      - name: Pinned stack installs on the image interpreter
+        run: |
+          python -m pip install --no-cache-dir --only-binary=:all:             "numpy==${{ steps.pins.outputs.numpy }}"             "opencv-python-headless==${{ steps.pins.outputs.opencv }}"             "yt-dlp[default]==${{ steps.pins.outputs.ytdlp }}"             "yt-dlp-ejs==${{ steps.pins.outputs.ejs }}"
+      - name: Application import smoke test
+        run: python -c "import cv2, numpy; print('opencv', cv2.__version__, 'numpy', numpy.__version__)"
+
+  security:
+    name: Security regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLIPSTREAM_PYTHON: python3
+      DATABASE_URL: ''
+      CLIPVORO_TRANSACTIONAL_WALLETS: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install media toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip
+          python3 -m pip install --break-system-packages --no-cache-dir \
+            "numpy==2.4.0" "opencv-python-headless==4.14.0.94"
+      - run: npm ci
+      - name: Wallet, auth, media and SSRF regressions
+        run: |
+          node --test --test-concurrency=1 \
+            tests/release-security.test.mjs \
+            tests/p1b-security.test.mjs \
+            tests/wallet-modes.test.mjs \
+            tests/wallet-recovery.test.mjs \
+            tests/wallet-transaction.test.mjs \
+            tests/wallet-transaction-bootstrap.test.mjs \
+            tests/wallet-guard.test.mjs \
+            tests/wallet-guard-prod.test.mjs \
+            tests/billing-security.test.mjs \
+            tests/billing-concurrency.test.mjs \
+            tests/payment-webhook.test.mjs \
+            tests/payment-verify.test.mjs \
+            tests/rate-limit.test.mjs \
+            tests/session-revocation.test.mjs \
+            tests/media-access.test.mjs \
+            tests/media-ownership.test.mjs \
+            tests/exports-storage-owner-gate.test.mjs \
+            tests/studio-owner-gate.test.mjs \
+            tests/egress-guard.test.mjs

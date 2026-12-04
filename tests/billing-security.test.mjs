@@ -50,6 +50,54 @@ test('recovery still restores a genuinely lost wallet (C1)', () => {
   assert.equal(restored.credits, 10); // 3 starter + 7 granted, from the code
 });
 
+test('an invalid existing key disables recovery without blocking credit spending', t => {
+  const { dir, billing } = freshManager();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const key = path.join(dir, 'billing-secret.key');
+  fs.writeFileSync(key, 'viracut-ephemeral-secret');
+  assert.equal(billing.getWalletSummary('existing-wallet').hasRecoveryCode, false);
+  assert.throws(() => billing.revealRecoveryCode('existing-wallet'), /temporarily unavailable/);
+  assert.throws(() => billing.restoreWallet('VC1.payload.signature'), /temporarily unavailable/);
+  assert.equal(billing.reserveExport('existing-wallet', 'test').commit().credits, 2);
+  assert.equal(fs.readFileSync(key, 'utf8'), 'viracut-ephemeral-secret');
+});
+
+test('local keys persist and are reused across billing manager restarts', t => {
+  const { dir, billing } = freshManager();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const first = billing.revealRecoveryCode('restart-wallet');
+  assert.match(first.recoveryCode, /^VC1\./);
+  const second = createBillingManager(dir).revealRecoveryCode('restart-wallet');
+  assert.equal(second.recoveryCode, first.recoveryCode);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(dir, 'billing-secret.key')).mode & 0o777, 0o600);
+  }
+});
+
+test('a key read failure never produces or replaces a signing key', t => {
+  const { dir, billing } = freshManager();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const key = path.join(dir, 'billing-secret.key');
+  fs.mkdirSync(key);
+  assert.equal(billing.getWalletSummary('unreadable-key-wallet').hasRecoveryCode, false);
+  assert.throws(() => billing.restoreWallet('VC1.payload.signature'), /temporarily unavailable/);
+  assert.ok(fs.statSync(key).isDirectory());
+});
+
+test('hosted recovery waits for a stable key and never seeds a replacement', t => {
+  const { dir, billing } = freshManager();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const previous = process.env.RENDER;
+  process.env.RENDER = 'true';
+  t.after(() => { if (previous === undefined) delete process.env.RENDER; else process.env.RENDER = previous; });
+  assert.equal(billing.getWalletSummary('cloud-wallet').hasRecoveryCode, false);
+  assert.equal(fs.existsSync(path.join(dir, 'billing-secret.key')), false);
+  assert.throws(() => billing.revealRecoveryCode('cloud-wallet'), /temporarily unavailable/);
+  fs.writeFileSync(path.join(dir, 'billing-secret.key'), 'stable-test-fixture-signing-value');
+  const first = billing.revealRecoveryCode('cloud-wallet').recoveryCode;
+  assert.equal(createBillingManager(dir).revealRecoveryCode('cloud-wallet').recoveryCode, first);
+});
+
 test('referral rewards stop at the per-referrer cap (H3)', () => {
   const { billing } = freshManager();
   billing.getOrCreateWallet('referrer-1');

@@ -9,28 +9,24 @@
 // cache read requires exact identity equality.
 //
 // These tests exercise the REAL cache read/write path of
-// transcribeCachedSource, not only a string builder. server/index.js
-// resolves its Python via process.env.CLIPSTREAM_PYTHON (PYTHON_EXE) at
-// import time, so this file points CLIPSTREAM_PYTHON at a small stub
-// executable BEFORE importing it. The stub stands in for asr_worker.py:
-// it ignores the real worker arguments, counts its own invocations, and
-// prints a canned JSON transcript whose segment text encodes the env it
-// was invoked under (fallback value / backend value / Groq-key presence,
-// inherited from the server process env). That lets the tests count
-// worker invocations and distinguish which configuration produced a
-// cached transcript. What is being tested is Node's cache identity, not
-// the Python worker's transcription behaviour.
-import { test, before } from 'node:test';
+// transcribeCachedSource, not only a string builder. An isolated server copy
+// runs a fixture asr_worker.py through the platform's actual Python executable.
+// The fixture counts invocations and records the inherited ASR configuration.
+import { test, before, after } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'asr-cache-identity-'));
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const work = fs.mkdtempSync(path.join(repo, 'asr-cache-identity-'));
+after(() => fs.rmSync(work, { recursive: true, force: true }));
 const counterPath = path.join(work, 'counter.txt');
 fs.writeFileSync(counterPath, '0');
 
-const stubPath = path.join(work, 'stub-python');
+fs.cpSync(path.join(repo, 'server'), path.join(work, 'server'), { recursive: true });
+fs.writeFileSync(path.join(work, 'package.json'), '{"type":"module"}');
+const stubPath = path.join(work, 'server', 'asr_worker.py');
 fs.writeFileSync(stubPath, [
   '#!/usr/bin/env python3',
   'import os, json',
@@ -52,13 +48,13 @@ fs.chmodSync(stubPath, 0o755);
 
 process.env.VIRACUT_NO_LISTEN = '1';
 process.env.ENABLE_SCHEDULER = '0';
-process.env.CLIPSTREAM_PYTHON = stubPath;
+process.env.CLIPSTREAM_PYTHON = process.platform === 'win32' ? 'python' : 'python3';
 process.env.ASR_STUB_COUNTER = counterPath;
 
 let transcribeCachedSource;
 let resolveAsrCacheConfig;
 before(async () => {
-  ({ transcribeCachedSource, resolveAsrCacheConfig } = await import('../server/index.js'));
+  ({ transcribeCachedSource, resolveAsrCacheConfig } = await import(pathToFileURL(path.join(work, 'server', 'index.js')).href));
 });
 
 const ENV_KEYS = ['CLIPSTREAM_GROQ_SCRIPT_FALLBACK', 'CLIPSTREAM_ASR_BACKEND', 'GROQ_API_KEY', 'CLIPSTREAM_ASR_MODEL'];

@@ -10,52 +10,147 @@ export function createAuthManager(dataDir, persister = null) {
   const secretFile = path.join(dataDir, 'auth-secret.key');
 
   let cachedSecret = null;
+  const usableKey = value => typeof value === 'string' && value.trim() === value &&
+    Buffer.byteLength(value) >= 16 && new Set(value).size > 1 &&
+    !/^(?:viracut(?:-[a-z]+)*-secret|change[-_ ]?me|default[-_ ]?secret)$/i.test(value);
   function getSecret() {
+    const configured = process.env.AUTH_SECRET || process.env.BILLING_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    if (configured) return usableKey(configured) ? configured : null;
     if (cachedSecret) return cachedSecret;
-    if (process.env.AUTH_SECRET) return (cachedSecret = process.env.AUTH_SECRET);
-    if (process.env.BILLING_SECRET) return (cachedSecret = process.env.BILLING_SECRET);
-    if (process.env.RAZORPAY_KEY_SECRET) return (cachedSecret = process.env.RAZORPAY_KEY_SECRET);
     try {
-      if (fs.existsSync(secretFile)) return (cachedSecret = fs.readFileSync(secretFile, 'utf8').trim());
-      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
-      const gen = envSeed
-        ? createHash('sha256').update(`viracut-auth:${envSeed}`).digest('hex')
-        : randomBytes(32).toString('hex');
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(secretFile, gen, 'utf8');
-      persister?.sync('auth-secret.key', gen);
-      return (cachedSecret = gen);
-    } catch {
-      // Degraded mode (no env secret, data dir unusable): NEVER fall back
-      // to a constant string — anyone who has read the source could forge
-      // a session for any account, including the owner. Derive from an
-      // env secret when one exists; otherwise use a per-process random
-      // secret: logins then last only until the next restart, but they
-      // cannot be forged.
-      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
-      cachedSecret = envSeed
-        ? createHash('sha256').update(`viracut-auth:${envSeed}`).digest('hex')
-        : randomBytes(32).toString('hex');
-      return cachedSecret;
+      const stored = fs.readFileSync(secretFile, 'utf8').trim();
+      return usableKey(stored) ? (cachedSecret = stored) : null;
+    } catch (error) {
+      if (error.code !== 'ENOENT') return null;
     }
+    const temporary = secretFile + '.' + randomBytes(8).toString('hex') + '.tmp';
+    try {
+      const generated = randomBytes(32).toString('hex');
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(temporary, generated, { mode: 0o600, flag: 'wx', flush: true });
+      fs.linkSync(temporary, secretFile);
+      // On ephemeral hosting the key file is lost on every restart. Mirror the
+      // generated key through the persister so a fresh deploy with a configured
+      // database rehydrates the SAME key instead of refusing to sign sessions:
+      // returning null here made registration answer 503 on any instance that had
+      // not already written the file. AUTH_SECRET still wins when it is set.
+      persister?.sync?.('auth-secret.key', generated);
+      return (cachedSecret = generated);
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        try {
+          const stored = fs.readFileSync(secretFile, 'utf8').trim();
+          return usableKey(stored) ? (cachedSecret = stored) : null;
+        } catch {}
+      }
+      return null;
+    } finally { try { fs.rmSync(temporary, { force: true }); } catch {} }
+  }
+
+  function signingSecret() {
+    const key = getSecret();
+    if (!key) throw new Error('Authentication signing is temporarily unavailable.');
+    return key;
+  }
+
+  // ── Durable account identity (Codex P0-1) ─────────────────────────────────
+  // The account store used to answer `{}` for ANY read failure, so a truncated
+  // file, a half-written mirror or an unreachable database looked exactly like
+  // "no accounts exist": registration succeeded for an existing email, the
+  // wallet id derived from that email was re-provisioned, and the real account
+  // was locked out. Every path below is now fail-closed, and whenever a
+  // database is configured PostgreSQL holds the authoritative account row.
+  const ACCOUNT_UNAVAILABLE = 'ACCOUNT_STORE_UNAVAILABLE';
+  const accountUnavailable = () => Object.assign(new Error('Account storage is temporarily unavailable.'), {
+    code: ACCOUNT_UNAVAILABLE, status: 503,
+  });
+  let cachedUsers = null;
+
+  function assertStoreReady() {
+    if (persister?.isConfigured?.() && !persister?.isEnabled?.()) throw accountUnavailable();
+  }
+
+  // Structural validation: anything that is not an email-keyed map of records
+  // with a stable id is corruption, not an empty store.
+  function parseUsers(raw) {
+    if (raw === undefined || raw === null) throw accountUnavailable();
+    let parsed = raw;
+    if (typeof raw === 'string') {
+      try { parsed = JSON.parse(raw); } catch { throw accountUnavailable(); }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw accountUnavailable();
+    for (const [email, record] of Object.entries(parsed)) {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) throw accountUnavailable();
+      if (typeof record.id !== 'string' || !record.id) throw accountUnavailable();
+      if (!email || normEmail(record.email) !== email) throw accountUnavailable();
+    }
+    return parsed;
   }
 
   function loadUsers() {
-    try {
-      if (fs.existsSync(usersFile)) {
-        const parsed = JSON.parse(fs.readFileSync(usersFile, 'utf8'));
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch {}
-    return {};
+    if (cachedUsers) return cachedUsers;
+    assertStoreReady();
+    let raw;
+    try { raw = fs.readFileSync(usersFile, 'utf8'); }
+    catch (error) {
+      if (error.code === 'ENOENT') return (cachedUsers = {}); // genuinely no accounts yet
+      throw accountUnavailable();
+    }
+    cachedUsers = parseUsers(raw);
+    return cachedUsers;
   }
 
-  function saveUsers(users) {
+  function writeUsersFile(users) {
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
     const tmp = `${usersFile}.${randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(users, null, 2), 'utf8');
     fs.renameSync(tmp, usersFile);
-    persister?.sync('users.json', users);
+    cachedUsers = users;
+  }
+
+  // One mutation path for every account write. With a database configured the
+  // write happens inside the `users.json` row lock and a single COMMIT, so two
+  // concurrent registrations for one email cannot both succeed, and a failed
+  // commit leaves the stored snapshot exactly as it was. Without a database the
+  // local file is written atomically and the mirror is still maintained.
+  async function mutateUsers(mutator) {
+    assertStoreReady();
+    if (persister?.accountTransaction) {
+      let users = null;
+      let value;
+      try {
+        value = await persister.accountTransaction(async transaction => {
+          const snapshot = parseUsers(transaction.snapshot);
+          const result = mutator(snapshot);
+          users = snapshot;
+          transaction.snapshot = snapshot;
+          transaction.dirty = true;
+          return result;
+        });
+      } catch (err) {
+        // Storage faults are 503s; a domain rejection (duplicate email, bad
+        // password) is rethrown untouched and never writes.
+        if (err?.status === 503) throw accountUnavailable();
+        throw err;
+      }
+      // The transaction has COMMITTED: PostgreSQL holds the authoritative
+      // account row, and the local file is only a mirror of it (init()
+      // rehydrates the file from the database at boot). A mirror failure
+      // here must not deny a registration that is already durable, nor
+      // leave this process validating sessions against the stale snapshot
+      // — adopt the committed snapshot as the cache and warn. (The
+      // no-database path below keeps the strict behaviour: there the file
+      // IS the store, so its write failure fails the mutation.)
+      cachedUsers = users;
+      try { writeUsersFile(users); }
+      catch { console.warn('Account committed to PostgreSQL, but the local users.json mirror could not be written.'); }
+      return value;
+    }
+    const users = JSON.parse(JSON.stringify(loadUsers()));
+    const value = mutator(users);
+    writeUsersFile(users);
+    try { persister?.sync?.('users.json', users); } catch {}
+    return value;
   }
 
   function normEmail(email) {
@@ -92,7 +187,7 @@ export function createAuthManager(dataDir, persister = null) {
     };
   }
 
-  function registerUser(email, password, name = '') {
+  async function registerUser(email, password, name = '') {
     const cleanEmail = normEmail(email);
     if (cleanEmail === ADMIN_EMAIL) {
       // The admin identity is Google-sign-in only. If password registration
@@ -106,60 +201,63 @@ export function createAuthManager(dataDir, persister = null) {
     if (String(password || '').length < 6) {
       throw new Error('Password must be at least 6 characters.');
     }
-    const users = loadUsers();
-    if (users[cleanEmail]) {
-      throw new Error('An account with this email already exists. Sign in instead.');
-    }
     const id = createHash('sha256').update(cleanEmail).digest('hex').slice(0, 16);
     const now = new Date().toISOString();
-    users[cleanEmail] = {
-      id,
-      email: cleanEmail,
-      name: String(name || '').trim().slice(0, 60) || cleanEmail.split('@')[0],
-      passwordHash: hashPassword(password),
-      provider: 'email',
-      createdAt: now,
-      lastLoginAt: now,
-    };
-    saveUsers(users);
-    return publicUser(users[cleanEmail]);
-  }
-
-  function loginUser(email, password) {
-    const cleanEmail = normEmail(email);
-    const users = loadUsers();
-    const u = users[cleanEmail];
-    if (!u || !u.passwordHash || !verifyPassword(password, u.passwordHash)) {
-      throw new Error('Invalid email or password.');
-    }
-    u.lastLoginAt = new Date().toISOString();
-    saveUsers(users);
-    return publicUser(u);
-  }
-
-  function upsertGoogleUser(email, name = '', picture = '') {
-    const cleanEmail = normEmail(email);
-    if (!cleanEmail) throw new Error('Google account email is missing.');
-    const users = loadUsers();
-    const now = new Date().toISOString();
-    const id = createHash('sha256').update(cleanEmail).digest('hex').slice(0, 16);
-    if (!users[cleanEmail]) {
+    const created = await mutateUsers(users => {
+      if (users[cleanEmail]) {
+        throw new Error('An account with this email already exists. Sign in instead.');
+      }
       users[cleanEmail] = {
         id,
         email: cleanEmail,
         name: String(name || '').trim().slice(0, 60) || cleanEmail.split('@')[0],
-        picture: String(picture || ''),
-        provider: 'google',
+        passwordHash: hashPassword(password),
+        provider: 'email',
         createdAt: now,
         lastLoginAt: now,
       };
-    } else {
-      users[cleanEmail].lastLoginAt = now;
-      if (name) users[cleanEmail].name = String(name).trim().slice(0, 60);
-      if (picture) users[cleanEmail].picture = String(picture);
-    }
-    saveUsers(users);
-    return publicUser(users[cleanEmail]);
+      return users[cleanEmail];
+    });
+    return publicUser(created);
+  }
+
+  async function loginUser(email, password) {
+    const cleanEmail = normEmail(email);
+    const found = await mutateUsers(users => {
+      const u = users[cleanEmail];
+      if (!u || !u.passwordHash || !verifyPassword(password, u.passwordHash)) {
+        throw new Error('Invalid email or password.');
+      }
+      u.lastLoginAt = new Date().toISOString();
+      return u;
+    });
+    return publicUser(found);
+  }
+
+  async function upsertGoogleUser(email, name = '', picture = '') {
+    const cleanEmail = normEmail(email);
+    if (!cleanEmail) throw new Error('Google account email is missing.');
+    const now = new Date().toISOString();
+    const id = createHash('sha256').update(cleanEmail).digest('hex').slice(0, 16);
+    const record = await mutateUsers(users => {
+      if (!users[cleanEmail]) {
+        users[cleanEmail] = {
+          id,
+          email: cleanEmail,
+          name: String(name || '').trim().slice(0, 60) || cleanEmail.split('@')[0],
+          picture: String(picture || ''),
+          provider: 'google',
+          createdAt: now,
+          lastLoginAt: now,
+        };
+      } else {
+        users[cleanEmail].lastLoginAt = now;
+        if (name) users[cleanEmail].name = String(name).trim().slice(0, 60);
+        if (picture) users[cleanEmail].picture = String(picture);
+      }
+      return users[cleanEmail];
+    });
+    return publicUser(record);
   }
 
   function signSession(user) {
@@ -168,7 +266,7 @@ export function createAuthManager(dataDir, persister = null) {
       iat: Date.now(),
       exp: Date.now() + 30 * 24 * 3600 * 1000,
     })).toString('base64url');
-    const sig = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const sig = createHmac('sha256', signingSecret()).update(payload).digest('base64url').slice(0, 32);
     return `${payload}.${sig}`;
   }
 
@@ -183,7 +281,7 @@ export function createAuthManager(dataDir, persister = null) {
   function signMediaAccess(pathname, ttlMs = 60 * 60 * 1000, bind = null) {
     const exp = Date.now() + ttlMs;
     const payload = bind == null ? `media:${pathname}:${exp}` : `media:${pathname}:${bind}:${exp}`;
-    const sig = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const sig = createHmac('sha256', signingSecret()).update(payload).digest('base64url').slice(0, 32);
     return { exp, sig };
   }
 
@@ -191,7 +289,9 @@ export function createAuthManager(dataDir, persister = null) {
     const e = Number(exp || 0);
     if (!e || Date.now() > e || !sig) return false;
     const payload = bind == null ? `media:${pathname}:${e}` : `media:${pathname}:${bind}:${e}`;
-    const expected = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const key = getSecret();
+    if (!key) return false;
+    const expected = createHmac('sha256', key).update(payload).digest('base64url').slice(0, 32);
     const a = Buffer.from(String(sig));
     const b = Buffer.from(expected);
     return a.length === b.length && timingSafeEqual(a, b);
@@ -215,7 +315,9 @@ export function createAuthManager(dataDir, persister = null) {
     if (!token || !token.includes('.')) return null;
     const [payload, sig] = token.split('.');
     if (!payload || !sig) return null;
-    const expected = createHmac('sha256', getSecret()).update(payload).digest('base64url').slice(0, 32);
+    const key = getSecret();
+    if (!key) return null;
+    const expected = createHmac('sha256', key).update(payload).digest('base64url').slice(0, 32);
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
@@ -234,11 +336,10 @@ export function createAuthManager(dataDir, persister = null) {
         if (revokedBefore && Number(data.iat || 0) < revokedBefore) return null;
         return publicUser(u);
       }
-      // Re-hydrate minimal session if Render ephemeral disk restarted
-      if (normEmail(data.email) === ADMIN_EMAIL) {
-        return upsertGoogleUser(ADMIN_EMAIL, 'Armish Khochikar');
-      }
-      return publicUser({ id: createHash('sha256').update(normEmail(data.email)).digest('hex').slice(0, 16), email: normEmail(data.email) });
+      // Fail closed: a valid cookie for an address with no durable account record
+      // is not a session. The old fallback minted a login from the cookie alone,
+      // which resurrected deleted accounts and served them a fresh wallet.
+      return null;
     } catch {
       return null;
     }
@@ -260,13 +361,16 @@ export function createAuthManager(dataDir, persister = null) {
   // survives restarts through the same disk + Postgres mirror as all
   // other user state. Note: persister.sync is fire-and-forget (the same
   // durability class as every state write in this app).
-  function revokeSessions(email) {
-    const users = loadUsers();
-    const u = users[normEmail(email)];
-    if (!u) return false;
-    u.revokedBefore = Date.now();
-    saveUsers(users);
-    return true;
+  async function revokeSessions(email) {
+    const cleanEmail = normEmail(email);
+    let found = false;
+    await mutateUsers(users => {
+      const u = users[cleanEmail];
+      if (!u) return;
+      u.revokedBefore = Date.now();
+      found = true;
+    });
+    return found;
   }
 
   function listUsers() {
