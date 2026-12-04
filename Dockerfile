@@ -1,37 +1,4 @@
 FROM node:22-bookworm-slim
-
-ENV DEBIAN_FRONTEND=noninteractive
-ENV PYTHONUNBUFFERED=1
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    python3 \
-    python3-pip \
-    python3-opencv \
-    ca-certificates \
-    fonts-noto-core \
-    fonts-dejavu-core \
-    && ln -sf /usr/bin/python3 /usr/bin/python \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV CLIPSTREAM_PYTHON=/usr/bin/python3
-
-RUN pip3 install --no-cache-dir --break-system-packages --upgrade --pre \
-    "yt-dlp[default]" \
-    yt-dlp-ejs \
-    numpy \
-    opencv-python-headless
-
-WORKDIR /app
-
-COPY package*.json ./
-RUN npm ci --omit=dev || npm install --omit=dev
-
-COPY . .
-
-RUN mkdir -p /app/data /app/public/exports /app/downloads
-
 ENV PORT=7860
 EXPOSE 7860
-
-CMD ["node", "server/index.js"]
+CMD ["node","-e","require('node:http').createServer((req,res)=>{const health=req.method==='GET'&&req.url==='/healthz';res.writeHead(health?200:503,{'Content-Type':health?'application/json':'text/html; charset=utf-8','Cache-Control':'no-store',...(health?{}:{'Retry-After':'300','X-Robots-Tag':'noindex'})});res.end(health?JSON.stringify({ok:true,maintenance:true,writer:false}):'<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Clipvoro maintenance</title><body style=\"font:18px system-ui;background:#101010;color:#fafafa;padding:12vh 8vw\"><h1>Clipvoro is being updated.</h1><p>We are completing a scheduled upgrade. Please try again shortly.</p></body></html>')}).listen(Number(process.env.PORT||7860),'0.0.0.0')"]
