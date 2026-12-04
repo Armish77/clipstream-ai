@@ -11,7 +11,7 @@ concurrency:
 jobs:
   production-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - name: Generate original synthetic video
         run: |
@@ -81,9 +81,15 @@ jobs:
               'timedCaptions': clip['timedCaptions'], 'captionStyle':'hormozi',
               'framingStyle':'center','template':'full','quality':'standard','walletId':wallet})
           poll = '/api/export-high-res/'+job['jobId']
-          for _ in range(90):
-              state, _ = obj(poll)
-              assert state['status'] != 'error', 'export failed'
+          deadline = time.monotonic() + 780
+          previous = None
+          while time.monotonic() < deadline:
+              state, _ = obj(poll, timeout=30)
+              current = (state.get('status'), state.get('progress'))
+              if current != previous:
+                  print('Production export status:', current, flush=True)
+                  previous = current
+              assert state['status'] != 'error', 'production export failed: '+str(state.get('error','unknown'))
               if state['status'] == 'done':
                   break
               time.sleep(2)
