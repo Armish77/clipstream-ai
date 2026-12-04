@@ -276,6 +276,76 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 #prog-bar{background:var(--accent)!important;background-image:none!important;box-shadow:none!important}
 #prog-pct{background:none!important;-webkit-background-clip:initial!important;-webkit-text-fill-color:var(--accent-text)!important;color:var(--accent-text)!important}
 </style>
+
+<style id="cv-results-polish">
+/* Results workspace: a single readable list and a separate selected-clip player. */
+#page-vod:has(#clips-section:not(.hidden)) .cv3-work,
+#clips-section {max-width:none;min-width:0}
+.cv3-home:has(#clips-section:not(.hidden)) .cv3-work{max-width:none}
+@media(min-width:1280px){.cv3-home:has(#clips-section:not(.hidden)){grid-template-columns:minmax(0,1fr) minmax(290px,340px);gap:24px}}
+#clips-section .cv-results-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#clips-section .cv-results-heading h2{font-size:clamp(20px,2vw,26px);letter-spacing:-.035em;line-height:1.25;overflow-wrap:anywhere;color:var(--ink)}
+#clips-section .cv-results-heading p{font-size:13px;color:var(--muted,#a8a29e);margin-top:5px}
+#clips-section .cv-results-sort{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink);white-space:nowrap}
+#clips-grid{display:flex!important;flex-direction:column;gap:12px!important}
+#clips-grid .cv-result-card{display:grid!important;grid-template-columns:clamp(112px,22%,154px) minmax(0,1fr);grid-template-rows:auto 1fr auto;gap:12px 18px;padding:16px!important;min-width:0;border:1px solid var(--line,#494037)!important;border-radius:14px;background:var(--surface,#201b15);box-shadow:none;align-items:start;margin:0!important;outline:none!important}
+#clips-grid .cv-result-card>*{margin:0!important;min-width:0}
+#clips-grid .cv-result-card.is-selected{border-color:var(--accent-strong,#b98a56)!important;box-shadow:0 0 0 1px var(--accent-strong,#b98a56)}
+.cv-result-media{grid-column:1;grid-row:1 / 4;width:100%;aspect-ratio:9/16;position:relative;overflow:hidden;background:#151515;border-radius:10px;border:1px solid #ffffff14;isolation:isolate}
+.cv-result-media video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cv-result-media .cv-media-placeholder{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;color:#ded9d1;background:linear-gradient(145deg,#302a23,#161616);font-size:11px;pointer-events:none;text-align:center;padding:8px}
+.cv-result-media.is-ready .cv-media-placeholder{display:none}
+.cv-result-media .cv-card-controls{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(transparent,#000d);padding:20px 7px 7px;z-index:30}
+.cv-result-media .cv-card-controls input{margin:0 0 5px;width:100%;accent-color:#d3b078}
+.cv-result-media .cv-card-controls button{background:#171717dc!important;color:#fff!important;border:1px solid #ffffff26!important;min-width:28px;min-height:28px;padding:4px!important}
+.cv-result-media .cv-card-controls button span{display:none}
+.cv-result-media .cv-card-controls .cv-card-time{font-size:10px;color:#fff}
+.cv-result-media .caption-overlay{top:clamp(25%,var(--caption-y,72%),72%);left:5%;right:5%;overflow:hidden}
+.cv-result-media .caption-presentation,#home-stage .caption-presentation{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.cv-result-head{grid-column:2;grid-row:1;display:flex;flex-direction:column;gap:7px;min-width:0}
+.cv-result-kicker{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11px;font-weight:700;letter-spacing:.035em;color:var(--muted,#a8a29e)}
+.cv-result-kicker .cv-result-num{color:var(--accent-strong,#d3b078)}
+.cv-result-title{font-size:clamp(15px,1.4vw,18px);font-weight:700;line-height:1.35;color:var(--ink);overflow-wrap:anywhere}
+.cv-result-meta{color:var(--muted,#a8a29e);font-size:12px;line-height:1.5}
+.cv-result-score{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted,#a8a29e)}
+.cv-result-score strong{font-size:13px;color:var(--ink)}
+.cv-result-score details{font-size:11px;min-width:0}
+.cv-result-score summary,.cv-result-more summary{cursor:pointer;color:var(--ink);font-weight:600;list-style:none}
+.cv-result-score summary::-webkit-details-marker,.cv-result-more summary::-webkit-details-marker{display:none}
+.cv-result-score summary::after,.cv-result-more summary::after{content:" +";color:var(--accent-strong,#b98a56)}
+.cv-result-score details[open]>summary::after,.cv-result-more[open]>summary::after{content:" −"}
+.cv-result-score details[open]{flex-basis:100%}
+.cv-result-actions{grid-column:2;grid-row:2;align-self:end;display:flex;gap:8px;flex-wrap:wrap}
+.cv-result-actions button{flex:1 1 auto;min-height:42px;padding:9px 10px!important;white-space:nowrap;font-size:12px!important}
+.cv-result-actions .cv-result-view{flex-basis:100%;justify-content:center}
+.cv-result-more{grid-column:2;grid-row:3;min-width:0;border-top:1px solid var(--line,#494037);padding-top:10px;font-size:12px}
+.cv-result-more[open]{grid-column:1 / -1;grid-row:4}
+.cv-result-more>summary{min-height:32px;display:flex;align-items:center;gap:6px}
+.cv-result-options{padding-top:8px;display:flex;flex-direction:column;gap:10px}
+.cv3-home:has(#clips-section:not(.hidden)) .cv3-recent-wrap{display:none!important}
+.cv3-home:has(#clips-section:not(.hidden)) .cv3-qa-wrap{display:none!important}
+.cv3-stagecard{border:1px solid var(--line,#494037)}
+#home-stage{width:min(100%,315px,calc(52dvh * .5625));max-width:none;max-height:none;aspect-ratio:9/16;border-radius:12px;background:#080808}
+#home-stage video,#home-stage img{object-fit:contain!important;object-position:center!important}
+#home-stage .cv-selected-caption{left:5%;right:5%;top:clamp(25%,var(--caption-y,72%),72%);z-index:3;overflow:hidden}
+#home-stage .cv-selected-caption .caption-text{max-width:100%;color:#fff}
+#home-stage .cv-selected-caption .caption-presentation{line-height:1.12}
+#home-preview-col.cv-selected #home-stage-styles,#home-preview-col.cv-selected #home-stage-note{display:none}
+#home-preview-col:not(.cv-selected) #home-stage-selected-note{display:none}
+#home-ctx-actions{flex-wrap:wrap}
+#home-ctx-actions button{flex:1 1 auto}
+@media(max-width:767.98px){
+  #clips-grid .cv-result-card{grid-template-columns:112px minmax(0,1fr);gap:8px 12px;padding:12px!important}
+  .cv-result-title{font-size:15px}
+  .cv-result-actions{gap:6px}
+  .cv-result-actions button{min-height:44px;font-size:11px!important}
+  .cv-result-more{grid-column:1/-1;grid-row:4}
+  #home-preview-col:not(.is-sheet).cv-selected #home-stage{width:min(100%,260px)}
+  #home-preview-col.is-sheet #home-stage{width:min(100%,260px,calc(48dvh * .5625));max-height:none}
+}
+@media(max-width:380px){#clips-grid .cv-result-card{grid-template-columns:96px minmax(0,1fr);gap:8px}.cv-result-actions button{flex-basis:100%}}
+</style>
+
 </head>
 <body class="font-sans min-h-screen flex flex-col md:flex-row overflow-x-hidden">
 
@@ -716,17 +786,16 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
     </div>
 
     <!-- Clips Grid -->
-    <div class="flex items-center justify-between">
-      <h2 id="clips-title" class="text-lg font-bold text-zinc-50">Viral Highlights</h2>
-      <label class="text-xs text-zinc-300">Order
+    <div class="cv-results-heading">
+      <div style="min-width:0"><h2 id="clips-title">Your highlights</h2><p id="clips-count"></p></div>
+      <label class="cv-results-sort">Sort
         <select id="clip-order" onchange="orderClipCards(this.value)" class="bg-brand-card border border-brand-border rounded-lg px-2 py-1.5">
           <option value="original">Original</option><option value="score">Highest score</option>
           <option value="heat">Hottest first</option><option value="time">Timeline</option>
         </select>
       </label>
-      <span id="clips-count" class="text-xs text-zinc-400"></span>
     </div>
-    <div id="clips-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+    <div id="clips-grid" aria-label="Generated clips"></div>
   </div>
 
   <!-- Recent projects: a LIST (the preview column carries the visuals) -->
@@ -764,6 +833,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       <div class="cv3-stage" id="home-stage">
         <img id="home-stage-img" class="hidden" src="/img-poster-sample.jpg" alt="Sample frame with caption style preview">
         <video id="home-stage-video" src="/sample-clip.mp4" poster="/img-poster-sample.jpg" playsinline autoplay muted loop preload="metadata" aria-label="Sample clip — a real Clipvoro clip with captions burned in"></video>
+        <div id="home-stage-selected-caption" class="caption-overlay cv-selected-caption" hidden><span class="caption-text" id="home-stage-selected-text"></span></div>
         <div class="cv3-capline" id="home-stage-capline" style="display:none"><span id="home-stage-caption">yeh moment sabko hasa dega, pakka</span></div>
       </div>
       <div class="cv3-styleswitch" role="group" aria-label="Caption style preview" id="home-stage-styles">
@@ -772,7 +842,8 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
         <button type="button" data-stage-style="karaoke" onclick="cv3StageStyle('karaoke',this)">Bold pop</button>
         <button type="button" data-stage-style="minimal" onclick="cv3StageStyle('minimal',this)">Minimal</button>
       </div>
-      <p class="text-xs cv-dim" style="margin-top:8px">A real sample clip made by Clipvoro, playing with its captions burned in. Pick a caption style to preview that style on a still frame — or pick one of your own clips and it plays here at full 9:16.</p>
+      <p id="home-stage-note" class="text-xs cv-dim" style="margin-top:8px">A real sample clip made by Clipvoro, playing with its captions burned in. Pick a caption style to preview that style on a still frame — or pick one of your own clips to review.</p>
+      <p id="home-stage-selected-note" class="text-xs cv-dim" style="margin-top:8px">Clip preview · full source frame is preserved here. The export uses your selected framing.</p>
     </section>
     <section class="cv3-ctx" id="home-ctx" aria-live="polite">
       <h3 id="home-ctx-title">Nothing selected yet</h3>
@@ -2269,7 +2340,11 @@ function toggleMobileAccountMenu(forceClose) {
   if (btn) btn.setAttribute('aria-expanded', show ? 'true' : 'false');
 }
 let cv3SelectedClip = -1;
+let cv3StageCleanup = null;
+function cv3ClearStageClip(){ if(cv3StageCleanup){cv3StageCleanup();cv3StageCleanup=null;} document.getElementById('home-preview-col')?.classList.remove('cv-selected'); const overlay=document.getElementById('home-stage-selected-caption'); if(overlay)overlay.hidden=true; }
+
 function cv3StageStyle(style, btn) {
+  cv3ClearStageClip();
   const cap = document.getElementById('home-stage-capline');
   const txt = document.getElementById('home-stage-caption');
   const img = document.getElementById('home-stage-img');
@@ -2287,6 +2362,7 @@ function cv3StageStyle(style, btn) {
   document.querySelectorAll('#home-stage-styles button').forEach(b => b.classList.toggle('on', b === btn));
 }
 function cv3ShowSample() {
+  cv3ClearStageClip();
   const img = document.getElementById('home-stage-img');
   const vid = document.getElementById('home-stage-video');
   const cap = document.getElementById('home-stage-capline');
@@ -2295,6 +2371,7 @@ function cv3ShowSample() {
   if (cap) cap.style.display = 'none';
   vid.classList.remove('hidden');
   vid.controls = false;
+  vid.setAttribute('poster','/img-poster-sample.jpg');
   vid.muted = true;
   vid.loop = true;
   if (vid.getAttribute('src') !== '/sample-clip.mp4') vid.src = '/sample-clip.mp4';
@@ -2303,23 +2380,34 @@ function cv3ShowSample() {
   const title = document.getElementById('home-stage-title');
   if (title) title.textContent = 'Preview — your captions will look like this';
 }
-function cv3SetStageVideo(src) {
-  const img = document.getElementById('home-stage-img');
-  const vid = document.getElementById('home-stage-video');
-  const cap = document.getElementById('home-stage-capline');
-  if (!vid) return;
-  if (src) {
-    if (img) img.classList.add('hidden');
-    vid.classList.remove('hidden');
-    vid.controls = true;
-    vid.loop = false;
-    if (cap) cap.style.display = 'none';
-    if (vid.getAttribute('src') !== src) vid.src = src;
-    if (vid.play) vid.play().catch(() => {});
-  } else {
-    // No clip selected: the stage returns to the sample clip state.
-    cv3ShowSample();
-  }
+function cv3SetStageVideo(src, clip, autoplay = true) {
+  const vid=document.getElementById('home-stage-video');
+  if(!vid)return;
+  cv3ClearStageClip();
+  if(!src||!clip){cv3ShowSample();return;}
+  document.getElementById('home-stage-img')?.classList.add('hidden');
+  const demo=document.getElementById('home-stage-capline');if(demo)demo.style.display='none';
+  const overlay=document.getElementById('home-stage-selected-caption');
+  const caption=document.getElementById('home-stage-selected-text');
+  document.getElementById('home-preview-col')?.classList.add('cv-selected');
+  vid.pause();vid.classList.remove('hidden');vid.controls=true;vid.loop=false;vid.muted=true;
+  vid.removeAttribute('poster');
+  let base=clip.previewUrl?(Number(clip.startTime)||0):0;
+  let from=Number(clip.startTime)-base,to=Number(clip.endTime)-base;
+  let frame=0;
+  const seekStart=()=>{try{vid.currentTime=Math.max(0,from);}catch{}};
+  const update=()=>{if(!overlay||!caption)return;overlay.hidden=false;overlay.style.setProperty('--caption-y',((clip.timedCaptions?.[0]?.presentation?.y||1510)/19.2)+'%');caption.innerHTML=previewCaptionAt(clip,vid.currentTime+base,vid.seeking||vid.readyState<2);};
+  const tick=()=>{if(vid.currentTime>=to||vid.currentTime<from-.25)seekStart();update();};
+  const ready=()=>{seekStart();update();if(autoplay)vid.play().catch(()=>{});};
+  const onPlay=()=>{document.querySelectorAll('video[id^="vid-"]').forEach(v=>v.pause());};
+  const onEnd=()=>{seekStart();vid.pause();update();};
+  const onError=()=>{if(base&&clip.videoUrl&&vid.getAttribute('src')!==clip.videoUrl){base=0;from=Number(clip.startTime);to=Number(clip.endTime);vid.src=clip.videoUrl;}};
+  const listeners=[['loadedmetadata',ready],['timeupdate',tick],['seeked',tick],['play',onPlay],['ended',onEnd],['error',onError]];
+  listeners.forEach(([ev,fn])=>vid.addEventListener(ev,fn));
+  const animate=()=>{if(!vid.paused)update();frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
+  cv3StageCleanup=()=>{cancelAnimationFrame(frame);listeners.forEach(([ev,fn])=>vid.removeEventListener(ev,fn));if(caption)caption.textContent='';};
+  vid.src=src;
+  if(vid.readyState>=1)ready();
 }
 function cv3SelectClip(idx, opts) {
   opts = opts || {};
@@ -2329,10 +2417,10 @@ function cv3SelectClip(idx, opts) {
   document.querySelectorAll('#home-recent-list .cv3-projrow').forEach(r => r.classList.toggle('is-selected', Number(r.dataset.clipIdx) === idx));
   document.querySelectorAll('#clips-grid > div').forEach(c => { c.style.outline = ''; });
   const card = document.getElementById('clip-card-' + idx);
-  if (card) card.style.outline = '2px solid var(--accent-strong)';
-  cv3SetStageVideo(clip.previewUrl || clip.videoUrl || activeVideoUrl || '');
+  document.querySelectorAll('#clips-grid .cv-result-card').forEach(c=>c.classList.toggle('is-selected',c===card));
+  cv3SetStageVideo(clip.previewUrl || clip.videoUrl || activeVideoUrl || '',clip,opts.autoplay!==false);
   const title = document.getElementById('home-stage-title');
-  if (title) title.textContent = 'Preview — now playing your clip';
+  if (title) title.textContent = 'Selected clip';
   const ct = document.getElementById('home-ctx-title');
   const cd = document.getElementById('home-ctx-desc');
   const ca = document.getElementById('home-ctx-actions');
@@ -2350,7 +2438,7 @@ function cv3SelectClip(idx, opts) {
   const col = document.getElementById('home-preview-col');
   if (col && window.matchMedia('(max-width: 767.98px)').matches) {
     if (opts.sheet) col.classList.add('is-sheet');
-    else col.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else if(opts.scroll!==false) col.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }
 function cv3CloseSheet() {
@@ -3069,12 +3157,13 @@ function renderClips(clips, title, heatMap) {
   const titleEl = document.getElementById('clips-title') || document.getElementById('clips-heading');
   if (titleEl) titleEl.textContent = title || 'Transcript Highlights';
   const countEl = document.getElementById('clips-count');
-  if (countEl) countEl.textContent = `${clips.length} Clips Ready`;
+  if (countEl) countEl.textContent = `${clips.length} clips ready · Select a clip to review, edit or export`;
   const sec = document.getElementById('clips-section');
   if (sec) sec.classList.remove('hidden');
 
   const grid = document.getElementById('clips-grid') || document.getElementById('clips-list');
   if (!grid) return;
+  cv3ClearStageClip();
   grid.innerHTML = clips.map((clip, idx) => {
     // Prefer the bounded per-clip preview rendition (P0c): it holds only
     // this clip's window, so its timeline is clip-relative and `base`
@@ -3090,41 +3179,21 @@ function renderClips(clips, title, heatMap) {
     // native loop restarts at 0:00 of the SOURCE, not the clip start.
     // The clip window is enforced in JS below (seek on load, loop-back
     // on timeupdate/ended), which is deterministic in every browser.
-    const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${videoSrc}" playsinline preload="none" aria-label="Clip preview ${idx + 1}"></video>`;
+    const videoMarkup = `<video id="vid-${idx}" class="w-full h-full object-cover" style="object-position:${centers[0] ?? 50}% center" src="${escapeAttribute(videoSrc)}" playsinline preload="none" aria-label="Clip preview ${idx + 1}"></video>`;
 
     return `
-    <div id="clip-card-${idx}" class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4 flex flex-col hover:border-purple-500/50 transition">
-
-      <!-- Header -->
-      <div class="space-y-1.5">
-        <div class="flex items-center justify-between">
-          <span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-violet-500/10 text-violet-300 border border-violet-500/30 flex items-center gap-1">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-gold"></i>STORY MOMENT
-          </span>
-          <span class="text-xs font-mono text-zinc-400">${Math.round(clip.duration)}s Short</span>
-        </div>
-        <h3 class="text-sm font-bold text-zinc-50 line-clamp-2">${escapeHtml(clip.title)}</h3>
-        <p class="text-[11px] text-zinc-500 leading-relaxed" title="${escapeHtml(clip.reason)}">${escapeHtml(clip.reason)} · ${clip.startTime.toFixed(1)}s–${clip.endTime.toFixed(1)}s</p>
-        ${(clip.description || (clip.hashtags && clip.hashtags.length)) ? `<div class="flex items-center justify-between gap-2 bg-black/30 border border-white/5 rounded-lg px-2.5 py-1.5 text-[11px]">
-          <span class="text-zinc-300 truncate">${escapeHtml((clip.hashtags || []).join(' '))}</span>
-          <button type="button" onclick="copyClipPostText(${idx}, this)" class="text-violet-300 hover:text-white font-semibold shrink-0">Copy post</button>
-        </div>` : ''}
-        ${clip.chatSpike ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="messages-square" class="w-3.5 h-3.5"></i>CHAT SPIKE · ${clip.chatSpike.peakCount} msgs in 10s · ${clip.chatSpike.multiple}× normal</div>` : ''}
-        ${clip.heatScore != null ? `<div class="flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold ${clip.heatScore >= 70 ? 'bg-rose-50 text-rose-700 border border-rose-200' : clip.heatScore >= 45 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-zinc-800 text-zinc-300 border border-zinc-800'}"><i data-lucide="flame" class="w-3.5 h-3.5"></i>HEAT ${clip.heatScore}</div>` : ''}
+    <div id="clip-card-${idx}" class="cv-result-card">
+      <div class="cv-result-head">
+        <div class="cv-result-kicker"><span class="cv-result-num">CLIP ${String(idx+1).padStart(2,'0')}</span><span>· ${Math.round(clip.duration)}s</span><span>· 9:16</span></div>
+        <h3 class="cv-result-title">${escapeHtml(clip.title || ('Highlight '+(idx+1)))}</h3>
+        <p class="cv-result-meta">${clip.startTime.toFixed(1)}s – ${clip.endTime.toFixed(1)}s in source</p>
+        ${clip.viralScore!=null ? `<div class="cv-result-score"><strong>Score ${clip.viralScore}/100</strong><details><summary>Score details</summary><p class="cv-result-meta">Estimated engagement, not a guarantee of views.</p>${[['Hook',clip.scoreBreakdown?.hook],['Pacing',clip.scoreBreakdown?.pacing],['Engagement',clip.scoreBreakdown?.engagement]].filter(([,v])=>v!=null).map(([label,v])=>`<p class="cv-result-meta">${label}: ${v}/100</p>`).join('')}</details></div>`:''}
       </div>
 
-      <!-- Viral Score (hook / pacing / engagement breakdown) -->
-      ${clip.viralScore != null ? `<div class="space-y-1.5 bg-brand-bg border border-brand-border rounded-xl p-3">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Viral Score</span>
-          <span class="text-sm font-bold ${clip.viralScore >= 70 ? 'text-green-700' : clip.viralScore >= 45 ? 'text-amber-600' : 'text-zinc-300'}">${clip.viralScore}/100</span>
-        </div>
-        ${[['Hook', clip.scoreBreakdown?.hook], ['Pacing', clip.scoreBreakdown?.pacing], ['Engagement', clip.scoreBreakdown?.engagement]].map(([label, v]) => v == null ? '' : `<div class="flex items-center gap-2 text-[10px] text-zinc-400"><span class="w-16">${label}</span><div class="flex-1 h-1.5 bg-zinc-700 rounded-full overflow-hidden"><div class="h-full bg-brand rounded-full" style="width:${v}%"></div></div><span class="w-6 text-right font-mono">${v}</span></div>`).join('')}
-      </div>` : ''}
-
       <!-- 9:16 Video Preview (100% Vertical Full Screen Shorts Format) -->
-      <div class="w-full aspect-[9/16] bg-black rounded-2xl overflow-hidden relative border-2 border-brand-border phone-shadow">
+      <div class="cv-result-media">
         ${videoMarkup}
+        <div class="cv-media-placeholder"><i data-lucide="play-circle" class="w-6 h-6"></i><span>Preview clip</span></div>
 
         <!-- Caption overlay — inside the frame, bottom-center -->
         <div class="caption-overlay" style="--caption-y:${(clip.timedCaptions?.[0]?.presentation?.y || 1510) / 19.2}%">
@@ -3132,25 +3201,29 @@ function renderClips(clips, title, heatMap) {
         </div>
 
         <!-- Controls Bar -->
-        <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 space-y-1.5 z-30">
+        <div class="cv-card-controls">
           <input id="scrub-${idx}" type="range" min="${winStart}" max="${winEnd}" value="${winStart}" step="0.5"
                  oninput="seekTo(${idx}, this.value)" class="w-full h-1.5 bg-zinc-700 rounded-lg accent-purple-500 cursor-pointer">
           <div class="flex items-center justify-between">
             <div class="flex items-center space-x-2">
-              <button onclick="togglePlay(${idx})" id="playbtn-${idx}" class="p-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white transition">
+              <button onclick="togglePlay(${idx})" id="playbtn-${idx}" aria-label="Play or pause clip ${idx+1}" class="p-1.5 rounded-lg bg-brand text-brand-ink transition">
                 <i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>
               </button>
-              <button onclick="toggleMute(${idx})" id="mutebtn-${idx}" class="p-1.5 rounded-lg bg-white/10 border border-white/25 hover:border-white/60 text-zinc-50 transition flex items-center gap-1 text-[11px] font-semibold">
+              <button onclick="toggleMute(${idx})" id="mutebtn-${idx}" aria-label="Toggle clip audio" class="p-1.5 rounded-lg bg-white/10 border border-white/25 hover:border-white/60 text-zinc-50 transition flex items-center gap-1 text-[11px] font-semibold">
                 <i data-lucide="volume-x" class="w-3.5 h-3.5 text-zinc-400"></i><span id="mutelabel-${idx}">Unmute</span>
               </button>
             </div>
-            <span id="timecode-${idx}" class="font-mono text-[10px] text-stone-300">${winStart}s</span>
+            <span id="timecode-${idx}" class="cv-card-time font-mono">${winStart}s</span>
           </div>
         </div>
       </div>
 
-      <!-- Export Button -->
-      <div class="space-y-2 pt-2 border-t border-brand-border">
+      <div class="cv-result-actions">
+        <button type="button" class="cv-btn cv-result-view" onclick="cv3SelectClip(${idx},{sheet:true})"><i data-lucide="play" class="w-4 h-4"></i> Review clip</button>
+        <button type="button" class="cv-btn" onclick="openClipEditor(${idx})"><i data-lucide="sliders" class="w-4 h-4"></i> Edit / Trim</button>
+        <button type="button" class="cv-btn cv-btn-accent" onclick="exportClip(${idx})" id="expbtn-${idx}"><i data-lucide="download" class="w-4 h-4"></i><span>Export HD</span></button>
+      </div>
+      <details class="cv-result-more"><summary>More options</summary><div class="cv-result-options">
         <div class="space-y-2 rounded-xl border border-brand-border bg-brand-bg p-3">
           <div class="flex items-center justify-between">
             <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-300">Sticker</span>
@@ -3192,16 +3265,6 @@ function renderClips(clips, title, heatMap) {
           </label>
           <span id="wm-badge-${idx}" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">Watch 15s Ad</span>
         </div>
-        <div class="flex gap-2">
-          <button onclick="openClipEditor(${idx})" class="flex-1 bg-brand-bg hover:bg-brand-cardH border border-brand-border text-zinc-300 font-bold text-xs py-3 rounded-xl flex items-center justify-center space-x-1.5 transition">
-            <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
-            <span>Edit / Trim</span>
-          </button>
-          <button onclick="exportClip(${idx})" id="expbtn-${idx}" class="flex-[2] bg-brand hover:bg-brand-press text-brand-ink font-bold text-xs py-3 rounded-xl flex items-center justify-center space-x-1.5 active:scale-[.98] transition">
-            <i data-lucide="download" class="w-3.5 h-3.5"></i>
-            <span>Export HD</span>
-          </button>
-        </div>
         <div class="grid grid-cols-2 gap-2">
           <label class="text-xs text-zinc-300 flex flex-col gap-1">Aspect Ratio
             <select id="ratio-${idx}" class="bg-brand-card border border-brand-border rounded-lg px-2 py-1 text-xs">
@@ -3219,7 +3282,7 @@ function renderClips(clips, title, heatMap) {
         <button onclick="copyCaption(${idx})" class="w-full bg-brand-bg hover:bg-brand-cardH border border-brand-border text-zinc-300 text-[11px] font-semibold py-2 rounded-xl flex items-center justify-center space-x-1 transition">
           <i data-lucide="copy" class="w-3 h-3 text-violet-300"></i><span>Copy Caption + Hashtags</span>
         </button>
-      </div>
+      </div></details>
     </div>`;
   }).join('');
 
@@ -3254,6 +3317,9 @@ function renderClips(clips, title, heatMap) {
       }, true);
     }
     vid.muted = true;
+    vid.addEventListener("loadeddata",()=>vid.closest(".cv-result-media")?.classList.add("is-ready"));
+    vid.addEventListener("loadedmetadata",()=>{if(vid.paused)try{vid.currentTime=winStart;}catch{}});
+    if(clip.previewUrl && "IntersectionObserver" in window){const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){vid.preload="metadata";observer.disconnect();}},{rootMargin:"80px"});observer.observe(vid);}
     vid.currentTime = winStart;
     if (vidBg) { vidBg.currentTime = winStart; }
 
@@ -3276,6 +3342,7 @@ function renderClips(clips, title, heatMap) {
     // other clip's video (and resets its play button), so previews never
     // compete for bandwidth or talk over each other.
     vid.addEventListener('play', () => {
+      document.getElementById('home-stage-video')?.pause();
       document.querySelectorAll('video[id^="vid-"]').forEach(other => {
         if (other === vid || other.paused) return;
         other.pause();
@@ -3322,6 +3389,7 @@ function renderClips(clips, title, heatMap) {
     };
     requestAnimationFrame(syncCaptionFrame);
   });
+  if(clips.length && window.matchMedia('(min-width:1280px)').matches) cv3SelectClip(0,{autoplay:false,scroll:false});
 }
 
 // ── Video Controls ────────────────────────────────────────────────────────────
