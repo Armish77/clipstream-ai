@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8696c90c051793411ae089f042dadf1949f3e37e
+          ref: 8ef1daa5a5b1837f7c696e297a0b63e5e871b55e
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -72,6 +72,27 @@ jobs:
             assert.equal(await page.locator('#ad-modal').isVisible(),false);
             await page.evaluate(()=>openAdModal());
             assert.equal(await page.locator('#ad-modal').isVisible(),false);
+            if(role==='free'){
+              await page.evaluate(()=>cv3SelectClip(0,{autoplay:false,scroll:false}));
+              assert.equal(await page.locator('#home-stage-video').evaluate(v=>getComputedStyle(v).objectFit),'cover','Portrait preview must fill frame');
+              const result=await page.evaluate(async()=>{
+                const calls=[];const originalClick=HTMLAnchorElement.prototype.click;
+                const originalExport=requestClipExport;
+                const originalAlert=window.alert;
+                try {
+                  requestClipExport=async()=>({status:'done',downloadUrl:'/fixture-export.mp4',filename:'fixture-export.mp4',credits:2});
+                  HTMLAnchorElement.prototype.click=function(){calls.push({url:this.getAttribute('href'),name:this.download});};
+                  window.alert=msg=>calls.push({error:msg});
+                  await exportClip(0);
+                  return {calls,balance:document.getElementById('credits-balance-label').textContent};
+                } finally {
+                  requestClipExport=originalExport;HTMLAnchorElement.prototype.click=originalClick;window.alert=originalAlert;
+                }
+              });
+              assert.deepEqual(result.calls,[{url:'/fixture-export.mp4',name:'fixture-export.mp4'}]);
+              assert.equal(result.balance,'2 Credits');
+              console.log('PASS browser successful export initiates download and updates balance');
+            }
             assert.equal(errors.length,0,errors.join(';'));
             console.log('PASS role='+role+' script elements='+expected+' mocked ad requests='+mockAdLoads+' rewards hidden');
             await page.close();
