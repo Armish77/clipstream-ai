@@ -326,7 +326,8 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
 .cv3-home:has(#clips-section:not(.hidden)) .cv3-qa-wrap{display:none!important}
 .cv3-stagecard{border:1px solid var(--border-strong,#494037)}
 #home-stage{width:min(100%,315px,calc(52dvh * .5625));max-width:none;max-height:none;aspect-ratio:9/16;border-radius:12px;background:#080808}
-#home-stage video,#home-stage img{object-fit:contain!important;object-position:center!important}
+#home-stage video,#home-stage img{object-fit:contain;object-position:center}
+#home-preview-col.cv-selected #home-stage video{object-fit:cover}
 #home-stage .cv-selected-caption{left:5%;right:5%;top:clamp(25%,var(--caption-y,72%),72%);z-index:3;overflow:hidden}
 #home-stage .cv-selected-caption .caption-text{max-width:100%;color:#fff}
 #home-stage .cv-selected-caption .caption-presentation{line-height:1.12}
@@ -849,7 +850,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
         <button type="button" data-stage-style="minimal" onclick="cv3StageStyle('minimal',this)">Minimal</button>
       </div>
       <p id="home-stage-note" class="text-xs cv-dim" style="margin-top:8px">A real sample clip made by Clipvoro, playing with its captions burned in. Pick a caption style to preview that style on a still frame — or pick one of your own clips to review.</p>
-      <p id="home-stage-selected-note" class="text-xs cv-dim" style="margin-top:8px">Clip preview · full source frame is preserved here. The export uses your selected framing.</p>
+      <p id="home-stage-selected-note" class="text-xs cv-dim" style="margin-top:8px">Vertical framing preview · final export may refine the crop.</p>
     </section>
     <section class="cv3-ctx" id="home-ctx" aria-live="polite">
       <h3 id="home-ctx-title">Nothing selected yet</h3>
@@ -2397,13 +2398,25 @@ function cv3SetStageVideo(src, clip, autoplay = true) {
   const caption=document.getElementById('home-stage-selected-text');
   document.getElementById('home-preview-col')?.classList.add('cv-selected');
   vid.pause();vid.classList.remove('hidden');vid.controls=true;vid.loop=false;vid.muted=true;
+  vid.style.objectPosition='center';
   vid.removeAttribute('poster');
   let usingPreview=Boolean(clip.previewUrl);
   let base=usingPreview?(Number(clip.startTime)||0):0;
   let from=Number(clip.startTime)-base,to=Number(clip.endTime)-base;
   let frame=0;
   const seekStart=()=>{try{vid.currentTime=Math.max(0,from);}catch{}};
-  const update=()=>{if(!overlay||!caption)return;overlay.hidden=false;overlay.style.setProperty('--caption-y',((clip.timedCaptions?.[0]?.presentation?.y||1510)/19.2)+'%');caption.innerHTML=previewCaptionAt(clip,vid.currentTime+base,vid.seeking||vid.readyState<2);};
+  const update=()=>{
+    const t=vid.currentTime+base-clip.startTime;
+    const points=clip.previewPath||[];
+    let center=Number(clip.previewCenters?.[0]??50);
+    if(points.length){const i=points.findIndex(p=>p.t>t);const a=i<0?points.at(-1):points[Math.max(0,i-1)];const b=i<0?a:points[i];const f=b.cut||b.t<=a.t?0:Math.max(0,Math.min(1,(t-a.t)/(b.t-a.t)));center=Number(a.percent)+f*(Number(b.percent)-Number(a.percent));}
+    vid.style.objectPosition=Math.max(0,Math.min(100,Number.isFinite(center)?center:50))+'% center';
+    if(!overlay||!caption)return;
+    overlay.hidden=false;
+    overlay.style.setProperty('--caption-y',((clip.timedCaptions?.[0]?.presentation?.y||1510)/19.2)+'%');
+    const next=previewCaptionAt(clip,vid.currentTime+base,vid.seeking||vid.readyState<2);
+    if(caption.innerHTML!==next)caption.innerHTML=next;
+  };
   const tick=()=>{if(vid.currentTime>=to||vid.currentTime<from-.25)seekStart();update();};
   const ready=()=>{seekStart();update();if(autoplay)vid.play().catch(()=>{});};
   const onPlay=()=>{document.querySelectorAll('video[id^="vid-"]').forEach(v=>v.pause());};
@@ -2441,7 +2454,7 @@ function cv3SelectClip(idx, opts) {
   const cd = document.getElementById('home-ctx-desc');
   const ca = document.getElementById('home-ctx-actions');
   if (ct) ct.textContent = cvResultTitle(clip,idx);
-  if (cd) cd.textContent = ((clip.duration ? clip.duration + 's clip' : 'Clip') + (clip.startTime != null ? ' · ' + clip.startTime.toFixed(0) + 's–' + clip.endTime.toFixed(0) + 's in the source' : '')).trim();
+  if (cd) cd.textContent = ((clip.duration ? Number(clip.duration).toFixed(1).replace(/\.0$/,'') + 's clip' : 'Clip') + (clip.startTime != null ? ' · ' + clip.startTime.toFixed(0) + 's–' + clip.endTime.toFixed(0) + 's in the source' : '')).trim();
   if (ca) {
     ca.style.display = 'flex';
     const ed = document.getElementById('home-ctx-edit');
@@ -3616,6 +3629,7 @@ async function requestClipExport(settings, onProgress, endpoint = '/api/export-h
 }
 
 async function exportClip(idx) {
+  const exportGeneration = walletGeneration;
   const clip = generatedClips[idx];
   if (!clip) return;
 
@@ -3665,7 +3679,8 @@ async function exportClip(idx) {
       document.getElementById('export-modal-desc').textContent = 'Burning captions · 1080×1920 HD · ' + progress + '%';
     });
     hideExportModal();
-    if (exportGeneration === walletGeneration && typeof data.credits === 'number') applyWalletUpdate({ walletId: getWalletId(), credits: data.credits });
+    if (exportGeneration !== walletGeneration) return;
+    if (typeof data.credits === 'number') {try{applyWalletUpdate({walletId:getWalletId(),credits:data.credits});}catch(err){console.warn('Wallet display refresh failed',err);}}
 
     if (data.reactionApplied) {
       const s = document.getElementById('drive-status');
@@ -3677,8 +3692,10 @@ async function exportClip(idx) {
     }
     const a = document.createElement('a');
     a.href = data.downloadUrl;
-    a.download = data.filename;
+    a.download = data.filename || 'clipvoro-clip.mp4';
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     if (data.driveFile?.url) {
       const status = document.getElementById('drive-status');
       if (status) status.innerHTML = `Saved clip to Google Drive · <a class="underline" target="_blank" rel="noopener" href="${escapeAttribute(data.driveFile.url)}">Open</a>`;
