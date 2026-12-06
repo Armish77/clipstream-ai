@@ -5141,8 +5141,9 @@ function appendWatermarkToAss(assText, durationSec) {
           res.end(JSON.stringify({ error: 'Clip timestamps are invalid. Select a 15–60 second transcript highlight.' }));
           return;
         }
+        const captionsOff = String(p.captionStyle || '').toLowerCase() === 'none' || p.captionsEnabled === false;
         const timedCaptions = p.timedCaptions || [];
-        if (!Array.isArray(timedCaptions) || !timedCaptions.length) {
+        if (!captionsOff && (!Array.isArray(timedCaptions) || !timedCaptions.length)) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'This clip has no real timed transcript captions, so it cannot be exported with a fake title substitute.' }));
           return;
@@ -5344,7 +5345,7 @@ function appendWatermarkToAss(assText, durationSec) {
         } else if (aspectRatio === '16:9' && !hasFiller) {
           framing = { graph: 'scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080,setsar=1', mode: 'landscape 16:9', complex: false };
         }
-        const rawCaps = silencePlan ? silencePlan.captions : timedCaptions;
+        const rawCaps = captionsOff ? [] : (silencePlan ? silencePlan.captions : timedCaptions);
         const fillerRe = /^\s*(um+|uh+|uhh+|umm+|err+|hmm+)\s*$/i;
         const captionsForAss = (p.cleanFillers === false) ? rawCaps : rawCaps.map(c => {
           if (c.layoutText) return c;
