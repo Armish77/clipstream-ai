@@ -3589,6 +3589,22 @@ async function handleRequest(req, res) {
     })();
     return;
   }
+  if (url.pathname === '/api/account/adult-ads-attestation' && req.method === 'POST') {
+    const me = auth.getSessionUser(req);
+    if (!me) { sendJson(res, 401, { error: 'Sign in required to confirm 18+ ad eligibility.' }); return; }
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        const updated = await auth.setAdultAdsAttestation(me.id, Boolean(p.attested));
+        sendJson(res, 200, { ok: true, adultAdsAttested: updated.adultAdsAttested, adultAdsAttestedAt: updated.adultAdsAttestedAt, user: updated });
+      } catch (e) {
+        sendJson(res, e.statusCode || 400, { error: e.message || 'Could not update 18+ attestation.' });
+      }
+    });
+    return;
+  }
   if (url.pathname === '/api/auth/google' && req.method === 'GET') {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     if (!clientId || !process.env.GOOGLE_CLIENT_SECRET) { sendJson(res, 400, { error: "Google sign-in is not configured on this server." }); return; }
@@ -3821,6 +3837,7 @@ function appendWatermarkToAss(assText, durationSec) {
       enabled,
       paymentsEnabled: enabled,
       enforced: billing.isEnforced(),
+      adultAdsEnabled: process.env.CLIPVORO_ADULT_ADS_ENABLED === '1',
       oauthEnabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
       packs: billing.packs,
       paymentsMessage: enabled ? null : 'Payments are not available right now — please check back soon.',

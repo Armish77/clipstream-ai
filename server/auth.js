@@ -182,6 +182,8 @@ export function createAuthManager(dataDir, persister = null) {
       isAdmin: admin,
       walletId: `u_${u.id}`,
       picture: u.picture || '',
+      adultAdsAttested: Boolean(u.adultAdsAttested),
+      adultAdsAttestedAt: u.adultAdsAttestedAt || null,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt,
     };
@@ -378,6 +380,23 @@ export function createAuthManager(dataDir, persister = null) {
     return Object.values(users).map(publicUser).sort((a, b) => String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || '')));
   }
 
+  async function setAdultAdsAttestation(userId, attested) {
+    let updated = null;
+    await mutateUsers((users) => {
+      const target = Object.values(users).find((u) => u && u.id === userId);
+      if (!target) {
+        const err = new Error('User not found.');
+        err.statusCode = 404;
+        throw err;
+      }
+      target.adultAdsAttested = Boolean(attested);
+      target.adultAdsAttestedAt = target.adultAdsAttested ? new Date().toISOString() : null;
+      updated = publicUser(target);
+      return users;
+    });
+    return updated;
+  }
+
   return {
     ADMIN_EMAIL,
     registerUser,
@@ -389,6 +408,7 @@ export function createAuthManager(dataDir, persister = null) {
     setSessionHeader,
     clearSessionHeader,
     revokeSessions,
+    setAdultAdsAttestation,
     listUsers,
   };
 }

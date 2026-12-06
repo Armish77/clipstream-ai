@@ -5542,6 +5542,7 @@ async function refreshBilling() {
       const config = await (await fetch('/api/billing/config')).json();
       if (currentUser || generation !== walletGeneration) return;
       billingConfig = config;
+    window.clipvoroAdultAdsEnabled = Boolean(config?.adultAdsEnabled);
       renderCreditPacks();
       return;
     }
@@ -5555,6 +5556,7 @@ async function refreshBilling() {
     const wallet = await walRes.json();
     if (generation !== walletGeneration || owner !== currentUser?.walletId) return;
     billingConfig = config;
+    window.clipvoroAdultAdsEnabled = Boolean(config?.adultAdsEnabled);
     applyWalletUpdate(wallet);
     renderCreditPacks();
   } catch {}
@@ -5789,7 +5791,7 @@ function openPolicyModal(kind) {
   const content = {
     pricing: ['Pricing & Credits', '<p><b>Starter Pack:</b> ₹99 for 25 HD vertical clip exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Creator Pack:</b> ₹299 for 100 HD exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Studio Pro:</b> ₹699 for 300 HD exports, plus Live Studio 120 live minutes/month (30 min per session).</p><p>New accounts receive 3 free starter credits to test VOD, Podcast, and Live Clipping.</p>'],
     terms: ['Terms of Service', '<p>By using Clipvoro, you confirm you own or have permission to clip and repurpose the videos or streams you submit. Credits are consumed per clip generation / live session and never expire.</p>'],
-    privacy: ['Privacy Policy', '<p>We process submitted video URLs, audio transcripts, and optional Google Drive OAuth tokens solely to generate and export your clips. We do not sell user data or share uploaded media with third parties. Advertising on free accounts is provided by Adsterra; its advertising scripts may process browser and device information and use cookies for ad delivery. See <a href="https://adsterra.com/privacy-policy/" target="_blank" rel="noopener noreferrer">Adsterra’s privacy policy</a> for details.</p>'],
+    privacy: ['Privacy Policy', '<p>We process submitted video URLs, audio transcripts, and optional Google Drive OAuth tokens solely to generate and export your clips. We do not sell user data or share uploaded media with third parties. Advertising on eligible free accounts is provided by Adsterra; its advertising scripts may process browser and device information and use cookies for ad delivery. When adult-eligible ad offers are enabled, ads are restricted to signed-in, free-tier, non-admin users who have completed server-side 18+ attestation (self-attestation does not replace applicable regional age-verification laws). Anonymous, unconfirmed, underage, paid, and admin accounts do not receive ads. See <a href="https://adsterra.com/privacy-policy/" target="_blank" rel="noopener noreferrer">Adsterra’s privacy policy</a> for details.</p>'],
     refund: ['Refund & Cancellation Policy', '<p>Unused credit packs purchased within 7 days are eligible for a full refund if no credits from the pack were consumed, or if a verified technical failure prevented clip generation. Contact support with your Razorpay Payment ID.</p>'],
     contact: ['Contact & Support', '<p>For billing, refunds, or technical support, please contact the Clipvoro team through the app.</p>'],
   }[kind] || ['Info', ''];
@@ -6578,7 +6580,11 @@ const CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE = false;
 // among traffic Adsterra does NOT accept. The results banner is therefore
 // integrated directly in the page document (see ensureAdsterraResultsBanner).
 // Do not re-introduce a srcdoc/sandboxed wrapper iframe for the banner snippet.
-function canLoadClipvoroAds(){return Boolean(CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE && currentUser?.walletId && window.clipvoroAdWalletId === currentUser.walletId && !window.isPaidUser && !currentUser.isAdmin);}
+function canLoadClipvoroAds(){
+  if(!currentUser?.walletId || window.clipvoroAdWalletId !== currentUser.walletId || window.isPaidUser || currentUser.isAdmin) return false;
+  if(CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE) return true;
+  return Boolean(window.clipvoroAdultAdsEnabled && currentUser?.adultAdsAttested);
+}
 
 function ensureAdsterraNativeLoaded() {
   if (!canLoadClipvoroAds() || !isClipProcessing()) return;
