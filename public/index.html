@@ -5438,6 +5438,13 @@ void initLiveDashboard();
       </button>
     </div>
 
+    <div id="adult-ads-attestation-box" class="rounded-xl p-3.5 flex items-start gap-2.5 text-xs" style="background:var(--surface-2);border:1px solid var(--border)">
+      <input id="adult-ads-attestation-checkbox" type="checkbox" onchange="submitAdultAdsAttestation(this.checked)" class="mt-0.5 rounded" aria-label="Confirm 18+ eligibility for ad-supported free tier">
+      <label for="adult-ads-attestation-checkbox" style="color:var(--ink-2)">
+        <span class="font-bold" style="color:var(--ink)">18+ Ad Eligibility (Optional):</span> I confirm I am 18 years or older and eligible to view adult-category advertising on free exports when enabled.
+      </label>
+    </div>
+
     <div id="credit-packs-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
 
     <div class="pt-3 flex flex-wrap items-center gap-2 text-xs" style="border-top:1px solid var(--border)">
@@ -5557,6 +5564,9 @@ async function refreshBilling() {
     if (generation !== walletGeneration || owner !== currentUser?.walletId) return;
     billingConfig = config;
     window.clipvoroAdultAdsEnabled = Boolean(config?.adultAdsEnabled);
+    window.clipvoroServerAdEligible = Boolean(wallet?.adEligible);
+    const attBox = document.getElementById('adult-ads-attestation-checkbox');
+    if (attBox) attBox.checked = Boolean(currentUser?.adultAdsAttested);
     applyWalletUpdate(wallet);
     renderCreditPacks();
   } catch {}
@@ -6580,8 +6590,28 @@ const CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE = false;
 // among traffic Adsterra does NOT accept. The results banner is therefore
 // integrated directly in the page document (see ensureAdsterraResultsBanner).
 // Do not re-introduce a srcdoc/sandboxed wrapper iframe for the banner snippet.
+async function submitAdultAdsAttestation(attested) {
+  const cb = document.getElementById('adult-ads-attestation-checkbox');
+  try {
+    const res = await fetch('/api/account/adult-ads-attestation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ attested: Boolean(attested) })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not update 18+ attestation.');
+    if (currentUser) currentUser.adultAdsAttested = Boolean(data.adultAdsAttested);
+    window.clipvoroServerAdEligible = Boolean(data.adEligible);
+    if (cb) cb.checked = Boolean(data.adultAdsAttested);
+    if (typeof syncWatermarkBadges === 'function') syncWatermarkBadges();
+  } catch (e) {
+    if (cb) cb.checked = Boolean(currentUser?.adultAdsAttested);
+    alert(e.message || 'Sign in required to update 18+ ad eligibility.');
+  }
+}
 function canLoadClipvoroAds(){
   if(!currentUser?.walletId || window.clipvoroAdWalletId !== currentUser.walletId || window.isPaidUser || currentUser.isAdmin) return false;
+  if(window.clipvoroServerAdEligible !== true) return false;
   if(CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE) return true;
   return Boolean(window.clipvoroAdultAdsEnabled && currentUser?.adultAdsAttested);
 }

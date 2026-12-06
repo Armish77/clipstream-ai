@@ -3597,8 +3597,17 @@ async function handleRequest(req, res) {
     req.on('end', async () => {
       try {
         const p = JSON.parse(body || '{}');
-        const updated = await auth.setAdultAdsAttestation(me.id, Boolean(p.attested));
-        sendJson(res, 200, { ok: true, adultAdsAttested: updated.adultAdsAttested, adultAdsAttestedAt: updated.adultAdsAttestedAt, user: updated });
+        if (typeof p.attested !== 'boolean') {
+          sendJson(res, 400, { error: 'Explicit boolean attested value is required.' });
+          return;
+        }
+        const updated = await auth.setAdultAdsAttestation(me.id, p.attested);
+        const wallet = await billing.getWalletSummary(updated.walletId, updated);
+        const adEligible = Boolean(!updated.isAdmin && !wallet?.isPaid && (
+          process.env.CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE === '1' ||
+          (process.env.CLIPVORO_ADULT_ADS_ENABLED === '1' && updated.adultAdsAttested === true)
+        ));
+        sendJson(res, 200, { ok: true, adultAdsAttested: updated.adultAdsAttested, adultAdsAttestedAt: updated.adultAdsAttestedAt, adEligible, user: updated });
       } catch (e) {
         sendJson(res, e.statusCode || 400, { error: e.message || 'Could not update 18+ attestation.' });
       }
@@ -3872,7 +3881,12 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
       }
-      sendJson(res, 200, { success: true, ...await walletSummaryFor(walletId, sessUser) });
+      const wSummary = await walletSummaryFor(walletId, sessUser);
+      const adEligible = Boolean(sessUser && !sessUser.isAdmin && !wSummary?.isPaid && (
+        process.env.CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE === '1' ||
+        (process.env.CLIPVORO_ADULT_ADS_ENABLED === '1' && sessUser.adultAdsAttested === true)
+      ));
+      sendJson(res, 200, { success: true, adEligible, ...wSummary });
     } catch (err) {
       sendJson(res, err.status || 400, { error: err.message });
     }

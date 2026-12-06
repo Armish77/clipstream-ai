@@ -34,7 +34,12 @@ test('Adsterra general-audience gate remains false and all 4 placement IDs are p
     '73a6b848ee5b6a7de566c244bbc36700',
     'f4379286237334008fed312bc8e9e955',
     '0bffd9815cea3c51cf3bcf5cbecd05a3',
+    'adult-ads-attestation-checkbox',
+    'submitAdultAdsAttestation',
+    'clipvoroServerAdEligible',
   ]) {
-    assert.ok(html.includes(id), `Missing Adsterra placement ID ${id}`);
+    assert.ok(html.includes(id), `Missing expected UI/ad token ${id}`);
   }
+  const srv = fs.readFileSync(path.join(process.cwd(), 'server', 'index.js'), 'utf8');
+  assert.match(srv, /typeof p\.attested !== 'boolean'/);
 });
