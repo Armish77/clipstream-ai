@@ -24,8 +24,8 @@ describe('qualityFormatSelector', () => {
     }
   });
 
-  it('exposes exactly the five user-facing qualities', () => {
-    assert.deepEqual([...SOURCE_QUALITIES], ['auto', '360', '480', '720', '1080']);
+  it('exposes exactly the six user-facing qualities, audio-first included', () => {
+    assert.deepEqual([...SOURCE_QUALITIES], ['auto', 'audio', '360', '480', '720', '1080']);
   });
 });
 

@@ -903,3 +903,309 @@ any repeat URL failed. Fix: both variables are declared at function
 scope, and the cache-hit path now probes the cached file so the
 result still reports its real height and size. Included in the FM5
 batch.
+
+## Corrected Clipvoro V2 independent audit
+
+Imported the complete corrected December 2 bundle into an isolated local
+clone. The named head is 1b2698af44ebf063a61af24c3704ce5912b301f2.
+`git bundle verify` and `git fsck --strict --no-reflogs` passed. SHA-256
+computed locally was
+`7f80e39d9ad41581a8058f469c3260c37e86d099e7cac10d5fdb15e7a5c9fc54`.
+No independently published checksum was found. GitHub V2 was 4e4b026
+and the separate Editor Studio bundle declared 4b5da9e. Editor Studio was
+inspected as metadata only. GitHub production/main was 334171b when fetched.
+The imported V2 and exact production main have different root commits
+and git merge-base found no common ancestor.
+
+Billing recovery used a public constant when storage access failed.
+The patch disables signing, reveal and restore when a valid key is
+unavailable. Wallet balances, summaries and credit spending remain
+available. Valid existing keys and VC1 signatures remain compatible.
+Fresh local installs create a restricted, randomly generated key
+atomically. Hosted installs require an existing hydrated or configured
+key. Codes signed with the predictable key cannot be trusted or migrated
+as ownership proof. No production credentials or wallet state were used.
+
+Separate risks for follow-up are the ad token's predictable fallback
+(server/index.js), the billing store treating read and parse errors as
+empty state (server/billing.js), and unauthenticated database TLS when
+rejectUnauthorized is false (server/persist.js). These paths were reviewed
+statically. No exploit or production probe was run.
+
+Preview plan: run the approved code from this isolated clone on a local
+loopback preview or a separately approved free service with test-only
+storage. Never copy production environment variables, databases or
+worker credentials. Keep billing, scheduler, live and external worker
+features off unless intentionally testing them. Render PR previews copy
+base service settings, and full preview environments require Pro, so
+do not use production as the preview template. If execution approval is
+blocked, stop and request the supported approval instead of changing
+the execution route. No preview was deployed.
+
+Integration plan: keep both source histories untouched. After approval,
+start a dedicated integration branch from exact production main and
+reapply reviewed V2 changes with provenance (`git cherry-pick -x` where
+clean, explicit reviewed ports elsewhere). Keep the imported V2 and
+security refs available. Verify production owner gates, recovery with
+the existing key, billing, acquisition, and the four V2 fixes in isolated
+staging. Use a reviewed merge commit to integrate the resulting branch.
+Never force-push, replace production history, or include Editor Studio
+or V3. Rollback is a reviewed revert of that integration merge.
+
+Verification: 42 distinct checks passed across billing and nonce recovery,
+guest capabilities and owner-gated HTTP routes, quota accounting, podcast
+filler rendering, live duration and loudness, automatic render-slot waiting,
+accessibility labels/touch targets and contrast. The initial sandbox run could
+not ingest the loopback fixture and could not set up the temp dependency
+junction. The affected checks passed under normal approved localhost execution
+with workspace dependencies. Accessibility checks were static. CodeRabbit CLI
+was unavailable and its installer endpoint could not resolve in the shell.
+No cloud preview, production deploy, or GitHub mutation was performed.
+
+## V2 release hardening and final verification
+
+**Ad rewards.** The predictable signing fallback affected both watermark
+removal and the credit claim route. More importantly, the old challenge
+and consumed-token stores were instantiated per HTTP request. They could
+not enforce the earn flow or remember consumption across requests. The
+replacement has one bounded process-local registry, random opaque values,
+a 15-second wait, expiration and single-use consumption. Failure to obtain
+entropy or fit another entry prevents issuance. A failed credit mutation
+does not burn a reward. Tokens are lost on restart. The wait still does
+not attest to ad playback. The HTTP wallet fixture now earns credits
+through normal routes and verifies a repeat claim leaves credits unchanged.
+
+**Billing persistence.** The wallet reader now separates a genuinely
+missing first store from I/O, parse, structural validation and post-load
+disappearance errors. Wallet maps are free of inherited prototype entries.
+Storage errors cannot trigger starter-credit creation, payment deduplication
+resets or replacement of the existing file. Atomic writes flush local
+content first. Windows sharing violations retry within a bounded interval.
+A configured database blocks wallet operations until hydration succeeds
+and after a mirror failure. A durable local pending-write marker protects
+retained local data from stale hydration after a restart. Invalid cloud
+snapshots cannot overwrite the local ledger. Operator remediation is to
+pause billing and reconcile the retained local and remote records before
+clearing a marker. Never delete a marker merely to restore availability.
+Local-only signed recovery retains its previous explicit restore path.
+
+**TLS.** Remote PostgreSQL always verifies the certificate chain and server
+identity and enables channel binding where supported by the server. URL
+SSL overrides are removed so node-postgres cannot replace the strict TLS
+configuration. Plaintext requires an explicit disable setting on a literal
+loopback host. The default certificates used by Neon are compatible with
+Node trust roots by design. A real node-postgres SSLRequest on loopback
+accepted the test certificate with the correct name and rejected both an
+untrusted certificate and the wrong name. No production database was used.
+Confirm a test-only Neon connection before releasing.
+
+**Other security review.** Auth/account-wallet guards, signed recovery
+and nonce burning, referral limits, raw-body payment webhook verification
+and payment deduplication were inspected, with isolated regression coverage.
+Media HTTP tests revealed a confirmed Windows bug: native pathname
+normalization changed slash semantics before the owner gate, skipping it.
+Static URL normalization now uses POSIX semantics with case-insensitive
+private namespaces and rejects Windows aliases with trailing dots/spaces
+or colons. Authorization and range tests passed after the correction.
+Path containment and process argument handling were inspected in media
+and acquisition paths. Those subprocesses use fixed executables and
+argument arrays. No command injection or traversal beyond the media
+authorization bug was confirmed. DNS prevalidation alone does not prove
+every downstream redirect or DNS response is pinned, so SSRF protection
+still needs an egress-policy review. An empty auth signing-key file is an
+additional fail-closed gap identified statically. Neither condition was
+tested against production. No real credentials were opened or changed.
+
+**Remaining accounting risk.** The database mirror is asynchronous. Losing
+the whole local disk before the final mirror acknowledgement can lose
+both wallet changes and the pending marker. The patch protects retained
+local data and stops writes after a detected outage. It cannot provide
+cross-instance transactions or durable synchronous settlement on an
+ephemeral host. Keep one instance and require a durable transaction
+design or a verified persistence guarantee before a paid public rollout.
+
+**Evidence.** Final V2 suite: 486 passed, 10 failed, 13 skipped, 0 cancelled
+(509 total). Failures cover acquisition fixture delivery, ASR identity
+fixtures, Camera Director fixtures and VOD export quality wiring.
+Two live YouTube download tests were excluded for lack of authorization;
+the other skips were reported by existing harnesses. Podcast stack render,
+live duration/audio/loudness, render-slot wait, authenticated media,
+billing/ad authorization, accessibility and contrast checks passed.
+Nine exact production security suites from 334171b passed 46/46.
+The loopback preview served Clipvoro HTML and CSS (200), demo MP4 range
+(206), and reported live startup disabled. It used isolated files with
+empty database settings and no live, payment, worker or production
+credentials. No cloud preview was attempted.
+
+**Integration plan.** Preserve both disconnected histories using a local
+commit with verified production main first parent and audited V2 second
+parent, with the audited V2 tree exactly. The rollback is a child of the
+integration with the exact production tree, preserving every existing
+production patch. Exact-tree inspection found that V2 omits the current
+production Dockerfile, Render manifest and workflows. An integration object
+is a reproducible review artifact only. Resolve the deployment manifest,
+test failures and database risks before approval to release.
+
+## Release-blocker resolution after c053adc
+
+Release verdict: NO-GO. The restored Render manifest sets
+CLIPVORO_WALLET_READ_ONLY=1 and VIRACUT_LIVE_MODE=off. This is containment,
+not durable PostgreSQL wallet settlement. Existing wallet reads work when
+the store is available. New wallets, reserve-and-spend, grants, purchases,
+and webhook settlement fail closed in read-only mode. No production change.
+
+Durability gap: synchronous billing call sites still mutate the local store
+with an asynchronous mirror when read-only mode is off. Configure a
+database-authoritative transaction with an atomic ledger/balance update and
+a unique operation key before allowing writes on ephemeral hosting. Verify
+death before commit, death after commit before response, an empty-disk
+restart, retries, network loss and concurrent mutations against an
+isolated real database. Those tests were not claimed here. Local tests
+proved malformed/stale stores are blocked, existing balances remain
+readable in containment mode and local concurrent requests stay bounded.
+
+Auth signing rejects empty, short, known public-default or otherwise
+invalid key material. Existing valid configured and stored keys remain
+compatible. Fresh local/no-database setups write a random restricted key
+atomically. Configured database mode requires valid existing signing
+material. A baseline reproduction of the new empty-key assertion failed
+with "Missing expected exception"; the corrected tests passed.
+
+Ad credits now return 503 until server-side playback attestation exists.
+Timer-only tokens are still single-use and scoped to watermark removal,
+with no wallet issuance through the ad-credit endpoint. No ad traffic was
+generated. SSRF remains an open gate: prevalidation sanitizes entry URLs,
+but downstream yt-dlp redirects and DNS/egress enforcement have not been
+verified end-to-end. PostgreSQL TLS verification was retained. No authorized
+isolated Neon URL was available. Validate with a separate test database and
+no production credentials.
+
+Deployment parity against 334171b:
+- Dockerfile restored the Node 22 Debian runtime, Python, FFmpeg, fonts,
+  yt-dlp, port 7860 and Node entrypoint. Lockfile install is strict and the
+  V2 source build validator runs before image startup. Docker is unavailable
+  here, so a real image build remains pending.
+- .dockerignore excludes local secrets and mutable media/state, preserves
+  the tracked demo media required by V2. .env.example has empty secrets
+  and documents runtime/worker contracts.
+- render.yaml keeps the existing service name/runtime/plan, port, health
+  route, low-memory and Drive callback and adds live-off and wallet-read-only.
+- scripts/build-web.mjs restored validation, treats JSON-LD as data. Node
+  serves the canonical public directory, not the dist HTML-only artifact.
+  npm run build and package/lockfile consistency passed.
+- V2 acquisition and render workers, PostgreSQL persistence, V2 assets and
+  runtime deps were retained. The old VM provisioning scripts, sync tools
+  and GitHub workflows were not blindly restored. Reconcile their runtime
+  contracts and reintroduce approved CI before a hosted rollout.
+- Isolated startup using the manifest flags passed /healthz, live off,
+  a read-only wallet read, disabled ad credits and demo video byte ranges.
+
+Original ten regression failures, one line per case:
+1. "healthz exposes the ledger; a delivered job settles at 2x the file size":
+   502 != 200. Windows could not execute the fixture's POSIX shebang.
+   Test-only native Node dispatch preserved the actual acquisition and
+   transfer accounting path. Passed 4/4 worker tests.
+2. "(a) fallback ON then OFF": spawn stub-python ENOENT. Windows fixture
+   interpreter issue. Real Python now executes a stub worker inside the
+   isolated server copy. Passed.
+3. "(a-reverse) fallback OFF then ON": same ENOENT and same fix. Passed.
+4. "(b) backend switch": same ENOENT and same fix. Passed.
+5. "(c) pre-fix caption-v3 sidecar is never served": same ENOENT and fix. Passed.
+6. "(d) cache still works": same ENOENT and fix. Passed. These six ASR
+   identity cases, including the pre-existing resolver matrix, passed.
+7. "auto: landscape two-subject footage engages the Camera Director":
+   expected director mode, got center fallback. Out-of-tree genuine ISS
+   video fixture is missing. Assertion retained and test still fails.
+8. "default (no style argument) is auto: landscape multi engages the
+   Director": same fallback and missing fixture. Assertion retained.
+9. "explicit choices are untouched by the gate": explicit director must
+   engage, got center fallback. Same missing fixture. Assertion retained.
+   Obtain the original authorized fixtures and supported OpenCV runtime.
+10. "VOD export payload sends an explicit HD quality": substring assertion
+    failed on CRLF despite the correct fields. Normalize line endings in
+    the test before its existing assertions. Passed.
+
+Muse reported 499 total, 497 pass and 2 skip. That result has not been
+reproduced on this checkout. The previous Codex 509-count run included
+added security checks, Windows portability failures, missing out-of-tree
+fixtures and additional environment-dependent skips. Two external YouTube
+downloads remain excluded for lack of explicit authorization. No failing
+Camera Director test was skipped or weakened.
+
+NASA loopback verification used reference cues and the approved fixture.
+Download/FFmpeg full decode passed at 360x640 preview and 1080x1920 HD.
+Exactly one local fixture credit was spent across both requests. This
+does not establish PostgreSQL durability or remote worker delivery.
+
+Final blocker suite: 495 passed, 3 failed, 13 skipped and 0 cancelled
+(511 total). Only the three missing Camera Director fixture cases failed.
+The suite passed owner-gated media and wallet routes, podcast stack
+rendering, live render length/audio, slot contention, ad-credit denial,
+auth signing tests, billing containment, and accessibility validations.
+
+## Consolidated V2 and direct-link checkpoint
+
+- Verified every listed handoff SHA-256. Both bundles passed Git bundle verification.
+  Freebuff f6c40ae descends from the prior Codex audit f8d3d88. Infrastructure
+  26bd4c2 directly descends from Freebuff. The consolidated branch builds on both.
+- New URL audio/segment endpoints require explicit opt-in and a session.
+  New worker media references and direct downloads require separate opt-ins.
+  References require the authenticated service plus explicit owner, job, digest
+  and live replay checks. Invalid references never fall through to cached media.
+  Direct links require an independent signing key, exact owner and completed
+  job. One pending or running job is allowed. Unstarted jobs expire. The
+  acquisition subprocess receives the egress guard proxy and environment.
+  Payment verification requires a wallet ID in the gateway's order notes.
+- Full local Node run (585): 565 passed, 1 failed, 4 cancelled, 15 skipped.
+  The bandwidth suite hook failed because the clean checkout did not yet have
+  media directories. Its four checks were cancelled. The fix creates both
+  directories before seeding. Targeted rerun: 18 passed, 0 failed/cancelled/skipped
+  across bandwidth and wallet suites. No second complete run was made.
+- The 15 skips were two Windows-incompatible POSIX shims and 13 real PostgreSQL
+  tests without REAL_PG_DATABASE_URL. The three live-media downloads were
+  excluded by test-name filters because those sources were outside the
+  authorized media scope. Inherited Freebuff logs record 564 passing
+  regressions, 13 real PostgreSQL tests and nine egress checks on its candidate.
+  Local consolidated real OpenCV Director and isolated render-worker tests
+  passed. A source download was not involved in the isolated worker test.
+
+### Direct-link capacity
+
+Use the user's last verified 25 GB Freestyle allowance as the conservative
+planning baseline until the account dashboard verifies any higher value.
+750 exports implies 4 MB of combined render transfer per clip under the 3 GB
+render envelope, or 3.4 MB at its 85% admission threshold. A 30-second output
+averaging 8–12 Mbps would be 30–45 MB, allowing approximately 56–85 deliveries
+at 85% even before upload or repeated download bytes. At a 3.5 MB Render
+estimate, 750 exports would account for 2.625 GB of Render outbound, excluding
+ordinary app traffic. Neither estimate is a measured forecast for the workload.
+
+Single-token Range/download retries, failed transfers and discarded clips,
+audio-first requests without exports, fragmented and sequential upstream
+reads, ASR billed seconds and retries, database egress, cache/disk, VM idle time,
+and shared quota lag must all be measured. The free-access status route does
+not persist or reserve per-user entitlements. The control plane does not yet
+use co-located worker references or direct downloads for normal exports.
+Replay consumption is process-local. Rendering accounts for an output once,
+not every direct delivery. Do not advertise six exports or enable this path.
+
+### Release checklist
+
+1. Obtain owner approval for the isolated review PR and check GitHub rulesets
+   for main and V3 and WarpFix bypass rights in the authenticated settings.
+   Keep automatic repair disabled.
+2. Build the Docker image on an approved Linux runner. Re-run full regressions
+   including the corrected bandwidth setup and real PostgreSQL tests using a
+   disposable TLS database only. Check capture confirmation on the browser
+   payment path and rehearsal of wallet snapshot reconciliation and rollback.
+3. Use an approved isolated preview with live off. Verify worker firewall
+   egress, permitted paste-only acquisition, provider meter deltas, direct
+   delivery credit settlement and actual-range accounting, concurrency,
+   restart/replay behavior and hosted browser playback before enabling flags.
+4. Recheck production head before use. The prepared integration uses the
+   recorded production head as first parent and the reviewed V2 head as second
+   parent. Verify exact tree equality. The prepared rollback is a child of
+   integration and restores the production tree. Only use that fast-forward
+   rollback while integration is still the head. If a later commit landed,
+   review a revert of the integration merge with mainline parent 1. Preserve
+   current database state throughout and never restore a stale wallet snapshot.

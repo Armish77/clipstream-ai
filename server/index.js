@@ -1,3 +1,4 @@
+import { createAdRewards } from './ad-rewards.js';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -20,16 +21,21 @@ import { twitchConfig, twitchClipGate, createTwitchStore, createTwitchClient, fr
 import { createTwitchAutoClipper } from './twitch-auto.js';
 import { eventsubConfig, createEventSubHandler, createCreatorStateStore } from './eventsub.js';
 import { createPersister } from './persist.js';
+import { resolveWalletMode } from './wallet-mode.js';
+import { pythonExecutablePath } from './python-runtime.js';
 import { createMediaOwnership } from './media-ownership.js';
 import { createGuestCapabilityManager } from './guest-capability.js';
 import { createBandwidthMeter, setDefaultBandwidthMeter, recordEgress } from './bandwidth.js';
 import { buildLegacyCaptionAss, buildPeakCutAss, captionPresentation } from './captions.js';
+import { startEgressGuard } from './egress-guard.js';
 import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, SourceValidator, RemoteAcquisitionProvider, getAcquisitionWorkerStatus } from './acquisition.js';
 import { createResourceAccounting, DECEMBER_CAPS } from './resource-accounting.js';
 import { planExportsRetention } from './retention.js';
 import { clampCapBytes } from './usage-ledger.js';
 import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
+import { extractClipSegment, rewriteFfmpegArgsForSegment } from './segment-trim.js';
+import { evaluateFreeAccess } from './free-access.js';
 import { planFraming, buildDirectorGraph } from './camera-director.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
 import { buildCleanupPlan, parseSilenceDetect, remapCueTimings, wordsFromKaraokeCues } from './speech-cleanup.js';
@@ -93,6 +99,14 @@ try {
     fs.writeFileSync(path.join(DATA_DIR, 'cookies.txt'), envCookies, 'utf8');
   }
 } catch {}
+// V-1: refuse to boot a self-contradicting or incomplete wallet mode instead
+// of serving a deployment whose writes all fail closed by accident.
+const WALLET_MODE = resolveWalletMode(process.env);
+if (WALLET_MODE.mode === 'invalid') {
+  for (const err of WALLET_MODE.errors) console.error(`❌ Wallet configuration: ${err.code} — ${err.message}`);
+  console.error('❌ Refusing to start with an invalid wallet mode.');
+  process.exit(1);
+}
 const persister = createPersister(DATA_DIR);
 const billing = createBillingManager(DATA_DIR, persister);
 const auth = createAuthManager(DATA_DIR, persister);
@@ -155,6 +169,24 @@ if (ACQUISITION_BUDGET_CAP.clamped) {
   console.warn(`[acquisition] ACQUISITION_MAX_MONTHLY_BYTES exceeds the approved ${DECEMBER_CAPS.acquisitionBytes}-byte maximum; clamped.`);
 }
 const ACQUISITION_PERIOD_DAYS = Math.max(1, Math.floor(Number(process.env.ACQUISITION_PERIOD_DAYS || 30) || 30));
+// P4: every downstream acquisition connection (including yt-dlp redirects and
+// fragment fetches) passes through the egress guard, which resolves and pins the
+// address. Started before the providers are constructed so --proxy is wired.
+const egressGuard = process.env.VIRACUT_NO_LISTEN === '1' ? null : await startEgressGuard();
+if (egressGuard?.url) {
+  // Both names: the acquisition provider reads YTDLP_PROXY_URL, the live
+  // resolver historically read YTDLP_PROXY. Children also get the standard
+  // http(s)_proxy variables (see childEgressEnv) so ffmpeg and ffprobe cannot
+  // fetch a resolved URL around the guard.
+  process.env.YTDLP_PROXY_URL = egressGuard.url;
+  process.env.YTDLP_PROXY = egressGuard.url;
+  process.env.VIRACUT_EGRESS_URL = egressGuard.url;
+} else if (egressGuard?.unavailable) {
+  // Fail closed: no guard and no operator proxy means media egress must stop
+  // rather than silently run direct.
+  process.env.VIRACUT_EGRESS_BLOCKED = '1';
+}
+
 const acquisitionService = new VideoAcquisitionService({
   storageOptions: {
     baseDir: path.join(DATA_DIR, 'tmp-acquisition'),
@@ -452,7 +484,16 @@ function isBotwallError(err) {
   return !!err && (err.code === 'YT_BOTWALL' || err.code === ERROR_CODES.BOTWALL || BOTWALL_RE.test(String(err.message || '')));
 }
 function publicErrorMessage(err) {
-  return isBotwallError(err) ? BOTWALL_PUBLIC_MESSAGE : String((err && err.message) || 'Processing failed.');
+  if (isBotwallError(err)) return BOTWALL_PUBLIC_MESSAGE;
+  const message = String(err?.message || 'Processing failed.');
+  if (err instanceof AcquisitionError || /yt[_-]dlp|^ERROR:|Traceback \(most recent call|Command failed:/im.test(message)) {
+    const diagnostic = message.replace(/https?:\/\/[^\s]+/gi, '[URL]').replace(/(?:--cookies|--password|--proxy)\s+\S+/gi, '[redacted]');
+    console.warn('[media acquisition]', err?.code || 'download', diagnostic.slice(-1500));
+    if (err?.code === ERROR_CODES.QUOTA_EXHAUSTED) return 'The import allowance has been reached. Try again after it resets.';
+    if (err?.code === ERROR_CODES.INVALID_URL || err?.code === ERROR_CODES.SSRF_BLOCKED) return 'Choose a public HTTPS video link.';
+    return 'The source could not be imported. Check that the video is publicly available or choose a video file.';
+  }
+  return message;
 }
 // BOTWALL stops the job. Empty by default: no timed re-attempts against a source
 // that has explicitly refused us. An operator can still opt in explicitly.
@@ -476,8 +517,7 @@ if (fs.existsSync(envFile)) {
   }
 }
 
-const PYTHON_EXE = process.env.CLIPSTREAM_PYTHON ||
-  (fs.existsSync('C:\\clipper\\.venv\\Scripts\\python.exe') ? 'C:\\clipper\\.venv\\Scripts\\python.exe' : 'python');
+const PYTHON_EXE = pythonExecutablePath();
 function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
   return new Promise((resolve, reject) => {
     const cp = execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
@@ -888,14 +928,22 @@ async function ensureFillerLoop(size = '1080x740', clipKey = '') {
   if (fs.existsSync(GAMEPLAY_FILE)) return GAMEPLAY_FILE;
   if (size === '1080x960') {
     const library = podcastGames.map(game => path.join(PUBLIC_DIR, 'assets', 'gameplay', game + '.mp4')).filter(file => fs.existsSync(file));
-    const seed = createHash('sha256').update(clipKey).digest().readUInt32BE();
-    return library.length ? library[seed % library.length] : path.join(PUBLIC_DIR, 'assets', 'sky-parkour.mp4');
+    if (library.length) {
+      const seed = createHash('sha256').update(clipKey).digest().readUInt32BE();
+      return library[seed % library.length];
+    }
+    // No gameplay library installed: fall through to the generated loop
+    // below. This branch previously returned assets/sky-parkour.mp4, a
+    // file that was never shipped, so every podcast render died opening
+    // its second input ("Error opening input file .../sky-parkour.mp4:
+    // No such file or directory") while framing and other templates —
+    // which use this generated loop — rendered fine.
   }
-  const generated = path.join(DATA_DIR, 'filler-loop.mp4');
+  const generated = path.join(DATA_DIR, size === '1080x740' ? 'filler-loop.mp4' : `filler-loop-${size}.mp4`);
   if (fs.existsSync(generated)) return generated;
   if (pendingFillerLoops.has(generated)) return pendingFillerLoops.get(generated);
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const source = 'gradients=s=1080x740:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008';
+  const source = `gradients=s=${size}:c0=0x0ea5e9:c1=0x8b5cf6:c2=0xec4899:c3=0xf59e0b:speed=0.008`;
   const temp = path.join(DATA_DIR, `filler-${randomBytes(8).toString('hex')}.mp4`);
   const render = new Promise((resolve, reject) => {
     execFile('ffmpeg', ['-y', '-f', 'lavfi', '-i', source, '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', temp],
@@ -2285,8 +2333,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
   const remoteMode = USE_ACQUISITION_SERVICE
     && (process.env.ACQUISITION_PROVIDER || '').trim().toLowerCase() === 'remote'
     && Boolean(acquisitionService.providers.get('remote'));
-  const defaultVenvPython = 'C:\\clipper\\.venv\\Scripts\\python.exe';
-  const pythonExecutable = fs.existsSync(defaultVenvPython) ? defaultVenvPython : (process.env.CLIPSTREAM_PYTHON || 'python');
+  const pythonExecutable = PYTHON_EXE;
   const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
   const cookieArgs = (!remoteMode && fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20) ? ['--cookies', cookiesPath] : [];
   const runOnce = (args, timeout = 300000) => new Promise((resolve, reject) => execFile(pythonExecutable, ['-m', 'yt_dlp', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => err ? reject(new Error(stderr?.slice(-1200) || err.message)) : resolve(stdout.trim())));
@@ -2957,11 +3004,14 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
     const { clip, sTime, clipDur, cuesInSegment } = job;
     // Bounded preview rendition (P0c): failure is non-fatal — the card
     // falls back to streaming the source, exactly as before.
-    if (framingStyle !== 'podcast') {
+    if (!videoInfo.audioOnly && framingStyle !== 'podcast') {
       try { await renderClipPreview(videoInfo, clip); }
       catch (previewError) { console.warn('Clip preview rendition failed; card falls back to the source:', previewError.message); }
     }
-    if (framingStyle === 'podcast') {
+    if (videoInfo.audioOnly) {
+      clip.framingStyle = 'browser-local';
+      clip.previewMode = 'browser-canvas';
+    } else if (framingStyle === 'podcast') {
       clip.framingStyle = 'podcast';
       clip.previewMode = 'podcast 50/50';
     } else try {
@@ -3181,7 +3231,17 @@ const remoteLive = createLiveTransport({
   live, auth, billing, exportsDir: EXPORTS_DIR, sendJson, entitlements: liveEntitlements,
   reserveTransfer: workerMode ? bytes => liveBounds.reserve({ seconds: 0, bytes }) : null,
 });
+const adRewards = createAdRewards();
 const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch(error => {
+    if (res.headersSent) return res.destroy();
+    if (error?.code === 'BILLING_STORE_UNAVAILABLE') return sendJson(res, 503, { error: error.message, code: error.code });
+    console.error('Unhandled HTTP request failure.', error?.name);
+    sendJson(res, 500, { error: 'Unexpected server error.' });
+  });
+});
+
+async function handleRequest(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Bandwidth accounting: count every byte this response carries (plus a
   // per-response overhead estimate). Attribution defaults to the route
@@ -3226,7 +3286,7 @@ const server = http.createServer((req, res) => {
       let tier = null;
       if (user) {
         let wallet = null;
-        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        try { wallet = await billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
         tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
       }
       controlCanStart = Boolean(
@@ -3245,7 +3305,7 @@ const server = http.createServer((req, res) => {
       const user = auth.getSessionUser(req);
       if (user) {
         let wallet = null;
-        try { wallet = billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
+        try { wallet = await billing.getOrCreateWallet(user.walletId); } catch { /* treated as unpaid */ }
         const tier = liveTierFor({ isAdmin: Boolean(user.isAdmin), isPaid: Boolean(wallet?.isPaid), planName: wallet?.planName });
         if (tier) {
           liveUsage = liveEntitlements
@@ -3267,6 +3327,19 @@ const server = http.createServer((req, res) => {
       else res.destroy();
     });
     return;
+  }
+
+  if (url.pathname === '/api/free-access/status' && req.method === 'GET') {
+    const bw = bandwidth.status();
+    const acq = acquisitionService.budget.status();
+    const rw = getRenderWorkerStatus();
+    const rwPct = rw?.ledger?.totals ? Math.round(((rw.ledger.totals.transferBytes || 0) / DECEMBER_CAPS.renderTransferBytes) * 10000) / 100 : 0;
+    const acqPct = acq.maxMonthlyBytes ? Math.round((acq.monthlyBytesUsed / acq.maxMonthlyBytes) * 10000) / 100 : 0;
+    return sendJson(res, 200, evaluateFreeAccess({
+      renderPct: bw.pct || 0,
+      freestyleAcqPct: acqPct,
+      freestyleRenderPct: rwPct,
+    }));
   }
 
   if (url.pathname === '/api/campaigns' && req.method === 'GET') {
@@ -3440,9 +3513,9 @@ const server = http.createServer((req, res) => {
   // tier an infinite allowance) PLUS unlimited:true when the session is
   // the founder's own. Defect 14: the summary never carries the raw
   // recovery code — only the masked form + hasRecoveryCode (see billing).
-  function walletSummaryFor(walletId, sessionUser) {
+  async function walletSummaryFor(walletId, sessionUser) {
     if (!walletId) return null;
-    const summary = billing.getWalletSummary(walletId);
+    const summary = await billing.getWalletSummary(walletId);
     if (sessionUser?.isAdmin && sessionUser.walletId === walletId) {
       return { ...summary, unlimited: true };
     }
@@ -3460,35 +3533,85 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/auth/me' && req.method === 'GET') {
     const user = auth.getSessionUser(req);
     const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
-    const wallet = user ? walletSummaryFor(user.walletId, user) : null;
+    const wallet = user ? await walletSummaryFor(user.walletId, user) : null;
     sendJson(res, 200, { user, googleEnabled, oauthEnabled: googleEnabled, wallet });
     return;
   }
   if (url.pathname === '/api/auth/register' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
-      const user = auth.registerUser(payload.email, payload.password, payload.name);
+    readJsonBody(req).then(async payload => {
+      // Durable first: the account row must be committed before any session is
+      // issued. A storage fault answers 503 and creates nothing.
+      const user = await auth.registerUser(payload.email, payload.password, payload.name);
       auth.setSessionHeader(res, user, req);
-      const wallet = walletSummaryFor(user.walletId, user);
+      // The account record (users.json) and the wallet row (PostgreSQL) live in
+      // different stores, so account creation and the starter grant cannot be a
+      // single atomic write. They are safely RECOVERABLE instead: the wallet id
+      // is derived from the email, so getOrCreateWallet is idempotent under the
+      // wallet row lock and the sign-in path provisions the very same wallet if
+      // this request cannot. Say that plainly — the old bare 503 made an account
+      // that already existed look like a failed sign-up, and told the user
+      // nothing about the account they now had.
+      let wallet = null;
+      let walletError = null;
+      try { wallet = await walletSummaryFor(user.walletId, user); }
+      catch (err) { walletError = err; }
+      if (walletError) {
+        sendJson(res, 503, {
+          error: 'Your account was created, but starter credits could not be provisioned yet. Sign in to finish setup.',
+          code: 'WALLET_PROVISION_PENDING',
+          accountCreated: true,
+          retryable: true,
+        });
+        return;
+      }
       sendJson(res, 200, { ok: true, user, wallet });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/auth/login' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
-      const user = auth.loginUser(payload.email, payload.password);
+    readJsonBody(req).then(async payload => {
+      const user = await auth.loginUser(payload.email, payload.password);
       auth.setSessionHeader(res, user, req);
-      const wallet = walletSummaryFor(user.walletId, user);
+      const wallet = await walletSummaryFor(user.walletId, user);
       sendJson(res, 200, { ok: true, user, wallet });
-    }).catch(err => sendJson(res, 401, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 401, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
     // Server-side revocation first: every token issued before now dies,
     // including copies of this cookie held elsewhere. Then clear locally.
+    (async () => {
+      const me = auth.getSessionUser(req);
+      try { if (me) await auth.revokeSessions(me.email); }
+      catch { /* the cookie is cleared below even if revocation cannot be stored */ }
+      auth.clearSessionHeader(res);
+      sendJson(res, 200, { ok: true });
+    })();
+    return;
+  }
+  if (url.pathname === '/api/account/adult-ads-attestation' && req.method === 'POST') {
     const me = auth.getSessionUser(req);
-    if (me) auth.revokeSessions(me.email);
-    auth.clearSessionHeader(res);
-    sendJson(res, 200, { ok: true });
+    if (!me) { sendJson(res, 401, { error: 'Sign in required to confirm 18+ ad eligibility.' }); return; }
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const p = JSON.parse(body || '{}');
+        if (typeof p.attested !== 'boolean') {
+          sendJson(res, 400, { error: 'Explicit boolean attested value is required.' });
+          return;
+        }
+        const updated = await auth.setAdultAdsAttestation(me.id, p.attested);
+        const wallet = await billing.getWalletSummary(updated.walletId, updated);
+        const adEligible = Boolean(!updated.isAdmin && !wallet?.isPaid && (
+          process.env.CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE === '1' ||
+          (process.env.CLIPVORO_ADULT_ADS_ENABLED === '1' && updated.adultAdsAttested === true)
+        ));
+        sendJson(res, 200, { ok: true, adultAdsAttested: updated.adultAdsAttested, adultAdsAttestedAt: updated.adultAdsAttestedAt, adEligible, user: updated });
+      } catch (e) {
+        sendJson(res, e.statusCode || 400, { error: e.message || 'Could not update 18+ attestation.' });
+      }
+    });
     return;
   }
   if (url.pathname === '/api/auth/google' && req.method === 'GET') {
@@ -3519,7 +3642,7 @@ const server = http.createServer((req, res) => {
         if (!tok.access_token) throw new Error(tok.error_description || "Google token exchange failed.");
         const uiRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` } });
         const profile = await uiRes.json();
-        const user = auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
+        const user = await auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
         auth.setSessionHeader(res, user, req);
         res.writeHead(302, { Location: '/?auth=google' });
         res.end();
@@ -3533,10 +3656,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/admin/overview' && req.method === 'GET') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
-    const users = auth.listUsers().map(u => ({
+    const users = await Promise.all(auth.listUsers().map(async u => ({
       ...u,
-      credits: u.isAdmin ? 999999 : billing.getOrCreateWallet(u.walletId).credits,
-    }));
+      credits: u.isAdmin ? 999999 : (await billing.getOrCreateWallet(u.walletId)).credits,
+    })));
     const cookiesPath = path.join(DATA_DIR, "cookies.txt");
     sendJson(res, 200, {
       ok: true,
@@ -3549,14 +3672,14 @@ const server = http.createServer((req, res) => {
         // records the status poller serves; roughly the last hour).
         jobsDone: [...processJobs.values()].filter(j => j.status === 'done').length,
         jobsFailed: [...processJobs.values()].filter(j => j.status === 'error').length,
-        billingEnabled: billing.isGatewayConfigured(),
+        billingEnabled: billing.isPurchasesEnabled(),
         cookiesConfigured: fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20,
         proxyConfigured: Boolean((process.env.YTDLP_PROXY || "").trim()),
         // Exact payment ledger aggregates + recorded credit consumption.
-        ...billing.adminPaymentSummary(),
+        ...await billing.adminPaymentSummary(),
       },
       // Recent wallet transactions across all wallets (recorded history).
-      transactions: billing.recentTransactions({ limit: 25 }),
+      transactions: await billing.recentTransactions({ limit: 25 }),
       // One shared view of the three resource budgets (acquisition bytes,
       // render-worker quota ledger, live mode) for the owner console.
       resources: {
@@ -3598,13 +3721,13 @@ const server = http.createServer((req, res) => {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
     const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-    const matches = auth.listUsers()
+    const matches = await Promise.all(auth.listUsers()
       .filter(u => !q || u.email.toLowerCase().includes(q) || String(u.name || '').toLowerCase().includes(q) || String(u.id).includes(q) || u.walletId.toLowerCase().includes(q))
       .slice(0, 25)
-      .map(u => {
-        const w = u.isAdmin ? { credits: 999999, isPaid: true, planName: 'Founder' } : billing.getOrCreateWallet(u.walletId);
+      .map(async u => {
+        const w = u.isAdmin ? { credits: 999999, isPaid: true, planName: 'Founder' } : await billing.getOrCreateWallet(u.walletId);
         return { id: u.id, email: u.email, name: u.name, isAdmin: u.isAdmin, walletId: u.walletId, credits: w.credits, isPaid: Boolean(w.isPaid), planName: w.planName || null, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt };
-      });
+      }));
     sendJson(res, 200, { ok: true, users: matches });
     return;
   }
@@ -3612,22 +3735,22 @@ const server = http.createServer((req, res) => {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
     const sign = url.pathname.endsWith('/grant') ? 1 : -1;
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       const target = auth.listUsers().find(u => String(u.id) === String(payload?.userId || '') || u.email.toLowerCase() === String(payload?.userId || '').trim().toLowerCase() || u.walletId === String(payload?.userId || ''));
       if (!target) { sendJson(res, 404, { error: 'User not found.' }); return; }
       if (target.isAdmin) { sendJson(res, 400, { error: 'The Founder account already has unlimited credits; complimentary grants do not apply.' }); return; }
       const amount = Number(payload?.amount);
       if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) { sendJson(res, 400, { error: 'Enter a whole-number amount between 1 and 1,000,000.' }); return; }
-      const result = billing.applyAdminCredits({ walletId: target.walletId, delta: sign * amount, reason: payload?.reason || '', txId: payload?.txId, adminEmail: me.email });
+      const result = await billing.applyAdminCredits({ walletId: target.walletId, delta: sign * amount, reason: payload?.reason || '', txId: payload?.txId, adminEmail: me.email });
       sendJson(res, 200, { ok: true, user: { id: target.id, email: target.email, name: target.name }, ...result });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/admin/credits/history' && req.method === 'GET') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
     const byWallet = new Map(auth.listUsers().map(u => [u.walletId, { email: u.email, name: u.name }]));
-    const { total, entries } = billing.listAdminCreditLedger({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
+    const { total, entries } = await billing.listAdminCreditLedger({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
     sendJson(res, 200, { ok: true, total, entries: entries.map(e => ({ ...e, user: byWallet.get(e.walletId) || null })) });
     return;
   }
@@ -3639,50 +3762,24 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/admin/refunds' && req.method === 'POST') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       try {
         const result = payload?.status
-          ? billing.updateRefundStatus({ txId: payload.txId, status: payload.status, adminEmail: me.email })
-          : billing.recordRefund({ txId: payload?.txId, paymentId: payload?.paymentId, amountInr: payload?.amountInr, reason: payload?.reason || '', adminEmail: me.email });
+          ? await billing.updateRefundStatus({ txId: payload.txId, status: payload.status, adminEmail: me.email })
+          : await billing.recordRefund({ txId: payload?.txId, paymentId: payload?.paymentId, amountInr: payload?.amountInr, reason: payload?.reason || '', adminEmail: me.email });
         sendJson(res, 200, { ok: true, ...result });
-      } catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+      } catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/admin/refunds' && req.method === 'GET') {
     const me = auth.getSessionUser(req);
     if (!me?.isAdmin) { sendJson(res, 403, { error: 'Founder / Admin access only.' }); return; }
-    const { total, entries } = billing.listRefunds({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
+    const { total, entries } = await billing.listRefunds({ limit: url.searchParams.get('limit'), offset: url.searchParams.get('offset') });
     sendJson(res, 200, { ok: true, total, entries });
     return;
   }
 
-const adChallenges = new Map();
-const usedAdTokens = new Set();
-const AD_WAIT_MS = 15000;
-function getAdSecret() {
-  return process.env.AUTH_SECRET || process.env.BILLING_SECRET || process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || 'viracut-ad-secret';
-}
-function signAdToken() {
-  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + 30 * 60 * 1000, n: randomBytes(6).toString('hex') })).toString('base64url');
-  const sig = createHmac('sha256', getAdSecret()).update(payload).digest('base64url').slice(0, 24);
-  return `${payload}.${sig}`;
-}
-function verifyAdToken(token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return false;
-  const [payload, sig] = token.split('.');
-  if (!payload || !sig) return false;
-  const expected = createHmac('sha256', getAdSecret()).update(payload).digest('base64url').slice(0, 24);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
-  try {
-    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return Date.now() <= Number(data?.exp || 0);
-  } catch {
-    return false;
-  }
-}
 function formatAssTime(sec) {
   const s = Math.max(0, Number(sec) || 0);
   const h = Math.floor(s / 3600);
@@ -3697,54 +3794,28 @@ function appendWatermarkToAss(assText, durationSec) {
 }
 
   // ── Rewarded Ad Unlock (Watermark Removal) ────────────────────────────────
+  if (url.pathname === '/api/ad-reward-credit' && req.method === 'POST') {
+    return sendJson(res, 503, { error: 'Ad credits are unavailable until ad completion can be verified.' });
+  }
   if (url.pathname === '/api/ad-start' && req.method === 'POST') {
-    const now = Date.now();
-    for (const [k, v] of adChallenges.entries()) {
-      if (now - v > 10 * 60 * 1000) adChallenges.delete(k);
+    try {
+      sendJson(res, 200, { challengeId: adRewards.start(), waitMs: 15000 });
+    } catch {
+      sendJson(res, 503, { error: 'Ad rewards are temporarily unavailable.' });
     }
-    const challengeId = randomBytes(12).toString('hex');
-    adChallenges.set(challengeId, now);
-    sendJson(res, 200, { challengeId, waitMs: AD_WAIT_MS });
     return;
   }
   if (url.pathname === '/api/ad-unlock' && req.method === 'POST') {
     readJsonBody(req).then(payload => {
       const id = String(payload?.challengeId || '');
-      const startedAt = adChallenges.get(id);
-      if (!startedAt) throw new Error('Ad session expired. Please watch the ad again.');
-      if (Date.now() - startedAt < AD_WAIT_MS - 1200) {
-        throw new Error('Please finish watching the 15s ad before unlocking.');
-      }
-      adChallenges.delete(id);
-      const adToken = signAdToken();
+      const adToken = adRewards.unlock(id);
       sendJson(res, 200, { ok: true, adToken, expiresInSec: 1800 });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
-    return;
-  }
-  if (url.pathname === '/api/ad-reward-credit' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
-      const adToken = String(payload?.adToken || '').trim();
-      if (!verifyAdToken(adToken)) {
-        throw new Error('Invalid or expired ad token. Please watch the 15s ad again.');
-      }
-      if (usedAdTokens.has(adToken)) {
-        throw new Error('This ad reward has already been claimed.');
-      }
-      const sessUser = auth.getSessionUser(req);
-      const effectiveWalletId = sessUser?.walletId || payload?.walletId;
-      if (!sessUser && billing.isAccountWalletId(effectiveWalletId)) {
-        throw new Error('Sign in to claim ad credits on an account wallet.');
-      }
-      const updated = billing.grantAdCredit(effectiveWalletId);
-      if (usedAdTokens.size > 5000) { let trim = 1000; for (const t of usedAdTokens) { usedAdTokens.delete(t); if (--trim <= 0) break; } }
-      usedAdTokens.add(adToken);
-      sendJson(res, 200, { ok: true, ...withoutRecoveryCode(updated) });
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
 
   if (url.pathname === '/api/referral/claim' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       const sessUser = auth.getSessionUser(req);
       const walletId = sessUser?.walletId || payload?.walletId;
       // Account wallet ids are derivable from the owner's email: an
@@ -3754,9 +3825,9 @@ function appendWatermarkToAss(assText, durationSec) {
       if (!sessUser && (billing.isAccountWalletId(walletId) || billing.isAccountWalletId(payload?.referrerId))) {
         throw new Error('Sign in to use an account wallet in a referral claim.');
       }
-      const result = billing.claimReferral(walletId, payload?.referrerId);
+      const result = await billing.claimReferral(walletId, payload?.referrerId);
       sendJson(res, 200, withoutRecoveryCode(result));
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
 
@@ -3769,11 +3840,13 @@ function appendWatermarkToAss(assText, durationSec) {
     // to a founder session, in the `setup` block. The checkout key id is
     // delivered inside the create-order response, never broadcast here.
     const me = auth.getSessionUser(req);
-    const enabled = billing.isGatewayConfigured();
+    // Checkout needs the explicit purchases switch AND gateway credentials.
+    const enabled = billing.isPurchasesEnabled();
     const body = {
       enabled,
       paymentsEnabled: enabled,
       enforced: billing.isEnforced(),
+      adultAdsEnabled: process.env.CLIPVORO_ADULT_ADS_ENABLED === '1',
       oauthEnabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
       packs: billing.packs,
       paymentsMessage: enabled ? null : 'Payments are not available right now — please check back soon.',
@@ -3784,7 +3857,9 @@ function appendWatermarkToAss(assText, durationSec) {
         const missing = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'].filter(k => !process.env[k]);
         body.setup = {
           missing,
-          note: `Founder only: add ${missing.join(' and ')} in the server environment (Render → Environment) to enable Razorpay checkout.`,
+          note: missing.length
+            ? `Founder only: add ${missing.join(' and ')} in the server environment (Render → Environment), then set CLIPVORO_PURCHASES_ENABLED=1 to open checkout.`
+            : 'Founder only: checkout is switched off. Set CLIPVORO_PURCHASES_ENABLED=1 to open new purchases; settlement of already-accepted payments stays active.',
         };
       }
     }
@@ -3806,14 +3881,19 @@ function appendWatermarkToAss(assText, durationSec) {
           return;
         }
       }
-      sendJson(res, 200, { success: true, ...walletSummaryFor(walletId, sessUser) });
+      const wSummary = await walletSummaryFor(walletId, sessUser);
+      const adEligible = Boolean(sessUser && !sessUser.isAdmin && !wSummary?.isPaid && (
+        process.env.CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE === '1' ||
+        (process.env.CLIPVORO_ADULT_ADS_ENABLED === '1' && sessUser.adultAdsAttested === true)
+      ));
+      sendJson(res, 200, { success: true, adEligible, ...wSummary });
     } catch (err) {
-      sendJson(res, 400, { error: err.message });
+      sendJson(res, err.status || 400, { error: err.message });
     }
     return;
   }
   if (url.pathname === '/api/billing/reveal-recovery' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       try {
         // The raw recovery code leaves the server ONLY here, on explicit
         // user action, under exactly the same authorization as wallet
@@ -3830,9 +3910,9 @@ function appendWatermarkToAss(assText, durationSec) {
           sendJson(res, 400, { error: 'A wallet id is required.' });
           return;
         }
-        sendJson(res, 200, { success: true, ...billing.revealRecoveryCode(walletId) });
-      } catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+        sendJson(res, 200, { success: true, ...await billing.revealRecoveryCode(walletId) });
+      } catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/billing/guest-wallet' && req.method === 'POST') {
@@ -3841,14 +3921,14 @@ function appendWatermarkToAss(assText, durationSec) {
     // client-minted ids keep working unchanged.
     try {
       const walletId = billing.mintGuestWalletId();
-      sendJson(res, 200, { success: true, ...walletSummaryFor(walletId, null) });
+      sendJson(res, 200, { success: true, ...await walletSummaryFor(walletId, null) });
     } catch (err) {
-      sendJson(res, 400, { error: err.message });
+      sendJson(res, err.status || 400, { error: err.message });
     }
     return;
   }
   if (url.pathname === '/api/billing/restore' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
+    readJsonBody(req).then(async payload => {
       try {
         // A recovery code for an ACCOUNT wallet may only be exercised by
         // that account's own session: account holders recover by signing
@@ -3864,10 +3944,10 @@ function appendWatermarkToAss(assText, durationSec) {
             return;
           }
         }
-        sendJson(res, 200, { success: true, ...withoutRecoveryCode(billing.restoreWallet(payload.recoveryCode)) });
+        sendJson(res, 200, { success: true, ...withoutRecoveryCode(await billing.restoreWallet(payload.recoveryCode)) });
       }
-      catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+      catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   if (url.pathname === '/api/billing/create-order' && req.method === 'POST') {
@@ -3880,7 +3960,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const safe = me?.isAdmin ? err.message : (/razorpay|env|render/i.test(err.message) && !/not available/i.test(err.message) ? 'Payments are not available right now — please check back soon.' : err.message);
         sendJson(res, 400, { error: safe });
       }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
   // Razorpay webhook: raw body required (HMAC over the exact bytes).
@@ -3901,7 +3981,7 @@ function appendWatermarkToAss(assText, durationSec) {
         });
         sendJson(res, 200, { success: true, ...result });
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        sendJson(res, err.status || 400, { error: err.message });
       }
     });
     return;
@@ -3909,8 +3989,8 @@ function appendWatermarkToAss(assText, durationSec) {
   if (url.pathname === '/api/billing/verify' && req.method === 'POST') {
     readJsonBody(req).then(async payload => {
       try { sendJson(res, 200, { success: true, ...withoutRecoveryCode(await billing.verifyAndCredit(payload)) }); }
-      catch (err) { sendJson(res, 400, { error: err.message }); }
-    }).catch(err => sendJson(res, 400, { error: err.message }));
+      catch (err) { sendJson(res, err.status || 400, { error: err.message }); }
+    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
     return;
   }
 
@@ -3940,7 +4020,7 @@ function appendWatermarkToAss(assText, durationSec) {
     const cfg = twitchConfig();
     const me = auth.getSessionUser(req);
     const rec = me ? twitchStore.get(me.id) : null;
-    const canClip = me ? twitchClipGate({ isAdmin: me.isAdmin, ...billing.getOrCreateWallet(me.walletId) }).allowed : false;
+    const canClip = me ? twitchClipGate({ isAdmin: me.isAdmin, ...await billing.getOrCreateWallet(me.walletId) }).allowed : false;
     // Self-heal: a creator who left auto-clip on gets their monitor back
     // whenever the app is awake and they check in — no local machine needed.
     if (me && rec?.autoClipEnabled && canClip && !twitchAutoClipper.isRunning(me.id)) {
@@ -3965,7 +4045,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const rec = twitchStore.get(me.id);
         if (!rec) { sendJson(res, 400, { error: 'Connect your Twitch channel first.' }); return; }
         if (payload.enabled) {
-          const wallet = billing.getOrCreateWallet(me.walletId);
+          const wallet = await billing.getOrCreateWallet(me.walletId);
           const gate = twitchClipGate({ isAdmin: me.isAdmin, isPaid: wallet.isPaid, planName: wallet.planName });
           if (!gate.allowed) { sendJson(res, 403, { error: 'Automatic Twitch clipping is a paid-plan feature.', code: 'UPGRADE_REQUIRED' }); return; }
           twitchStore.update(me.id, { autoClipEnabled: true });
@@ -4032,7 +4112,7 @@ function appendWatermarkToAss(assText, durationSec) {
         const me = auth.getSessionUser(req);
         if (!me) { sendJson(res, 401, { error: 'Sign in first.' }); return; }
         if (!twitchStore.get(me.id)) { sendJson(res, 400, { error: 'Connect your Twitch channel first.' }); return; }
-        const wallet = billing.getOrCreateWallet(me.walletId);
+        const wallet = await billing.getOrCreateWallet(me.walletId);
         const gate = twitchClipGate({ isAdmin: me.isAdmin, isPaid: wallet.isPaid, planName: wallet.planName });
         if (!gate.allowed) { sendJson(res, 403, { error: 'Creating clips through Twitch is a paid-plan feature. Free accounts can connect and view clips.', code: 'UPGRADE_REQUIRED' }); return; }
         const last = twitchClipCooldowns.get(me.id) || 0;
@@ -4116,7 +4196,7 @@ function appendWatermarkToAss(assText, durationSec) {
           if (!tok.access_token) throw new Error(tok.error_description || 'Google token exchange failed.');
           const uiRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', { headers: { Authorization: `Bearer ${tok.access_token}` } });
           const profile = await uiRes.json();
-          const user = auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
+          const user = await auth.upsertGoogleUser(profile.email, profile.name, profile.picture);
           auth.setSessionHeader(res, user, req);
           res.writeHead(302, { Location: '/?auth=google' });
           res.end();
@@ -4447,7 +4527,7 @@ function appendWatermarkToAss(assText, durationSec) {
     if (!sessUser && billing.isAccountWalletId(walletId)) {
       return sendJson(res, 403, { error: 'Sign in to export with an account wallet.', code: 'WALLET_SIGNIN_REQUIRED' });
     }
-    const hold = sessUser?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(sessUser?.walletId || walletId, reason);
+    const hold = sessUser?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : await billing.reserveExport(sessUser?.walletId || walletId, reason);
     if (!hold) return sendJson(res, 402, { error: 'No export credit available.', code: 'INSUFFICIENT_CREDITS' });
     try {
       const result = await render();
@@ -4456,7 +4536,7 @@ function appendWatermarkToAss(assText, durationSec) {
           !fs.statSync(path.join(EXPORTS_DIR, clip.filename)).size) {
         throw new Error(clip?.error || 'Export did not produce a clip.');
       }
-      const { credits } = hold.commit();
+      const { credits } = await hold.commit();
       // No recoveryCode here (Defect 14): balance updates carry the
       // balance only; the code is available via the gated reveal route.
       sendJson(res, 200, { success: true, ...result, credits });
@@ -4840,6 +4920,169 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
 
+  // Audio-first URL acquisition: validates URL (SSRF-safe), acquires audio-only
+  // stream (quality='audio'), runs ASR + highlight scoring, and deletes temp audio.
+  if (url.pathname === '/api/url-audio-process' && req.method === 'POST') {
+    if (process.env.CLIPVORO_EXPERIMENTAL_DIRECT_LINK !== '1') {
+      return sendJson(res, 404, { error: 'This import workflow is unavailable.' });
+    }
+    if (!auth.getSessionUser(req)) return sendJson(res, 401, { error: 'Sign in to import media.' });
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 64 * 1024) req.destroy(); });
+    req.on('end', async () => {
+      let slotHeld = false;
+      let acqResult = null;
+      try {
+        const p = JSON.parse(body || '{}');
+        const sourceUrl = String(p.url || '').trim();
+        const captionLang = ['english', 'hi'].includes(p.captionLang) ? p.captionLang : 'hinglish';
+        const captionStyle = p.captionStyle || 'hormozi';
+        await acquisitionService.validator.validate(sourceUrl);
+        if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
+        await acquireHeavySlot(); slotHeld = true;
+        acqResult = await acquisitionService.acquire(sourceUrl, {
+          jobId: `aud_${randomBytes(6).toString('hex')}`,
+          quality: 'audio',
+          provider: process.env.ACQUISITION_PROVIDER || undefined,
+        });
+        persistAcquisitionQuota();
+        const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [acqResult.filePath, captionLang], 60 * 60 * 1000);
+        await noteAsrEgress(acqResult.filePath, captionLang);
+        const rawCues = asr.segments || [];
+        if (!rawCues.length) throw new Error('Whisper could not detect speech in this audio.');
+        const clips = await generateSmartClips({
+          id: acqResult.jobId,
+          title: acqResult.title || 'URL Video',
+          duration: acqResult.durationSec || await probeDurationSeconds(acqResult.filePath),
+          rawCues,
+          localPath: acqResult.filePath,
+          audioOnly: true,
+        }, captionLang, captionStyle, 'auto');
+        sendJson(res, 200, {
+          success: true,
+          audioBytes: acqResult.sizeBytes,
+          totalDuration: acqResult.durationSec,
+          title: acqResult.title || 'URL Video',
+          clips,
+        });
+      } catch (err) {
+        const status = err instanceof AcquisitionError && (err.code === ERROR_CODES.SSRF_BLOCKED || err.code === ERROR_CODES.INVALID_URL) ? 400 : 422;
+        sendJson(res, status, { error: publicErrorMessage(err) });
+      } finally {
+        if (acqResult?.jobId) await acquisitionService.cleanup(acqResult.jobId).catch(() => {});
+        if (slotHeld) releaseHeavySlot();
+      }
+    });
+    return;
+  }
+
+  // On-demand URL video segment acquisition: fetches ONLY [startSec, endSec]
+  // for preview or browser-side rendering, with owner-bound signed URL delivery.
+  if (url.pathname === '/api/url-segment-fetch' && req.method === 'POST') {
+    if (process.env.CLIPVORO_EXPERIMENTAL_DIRECT_LINK !== '1') {
+      return sendJson(res, 404, { error: 'This import workflow is unavailable.' });
+    }
+    if (!auth.getSessionUser(req)) return sendJson(res, 401, { error: 'Sign in to import media.' });
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 64 * 1024) req.destroy(); });
+    req.on('end', async () => {
+      let acqResult = null;
+      try {
+        const p = JSON.parse(body || '{}');
+        const sourceUrl = String(p.url || '').trim();
+        const startSec = Math.max(0, Number(p.startSec) || 0);
+        const endSec = Math.min(startSec + 90, Math.max(startSec + 5, Number(p.endSec) || startSec + 30));
+        await acquisitionService.validator.validate(sourceUrl);
+        acqResult = await acquisitionService.acquire(sourceUrl, {
+          jobId: `seg_${randomBytes(6).toString('hex')}`,
+          quality: p.quality || '720',
+          section: { startSec, endSec },
+          provider: process.env.ACQUISITION_PROVIDER || undefined,
+        });
+        persistAcquisitionQuota();
+        const segName = `urlseg-${Date.now()}-${randomBytes(4).toString('hex')}.mp4`;
+        const segDest = path.join(DOWNLOADS_DIR, segName);
+        await fs.promises.copyFile(acqResult.filePath, segDest);
+        const sessUser = auth.getSessionUser(req);
+        const relUrl = `/downloads/${segName}`;
+        mediaOwnership.register(relUrl, { ownerId: sessUser?.id || null, ownerEmail: sessUser?.email || '', kind: 'segment' });
+        const signedUrl = mediaOwnership.signUrl(relUrl, 15 * 60_000);
+        sendJson(res, 200, { success: true, segmentUrl: signedUrl, bytes: acqResult.sizeBytes, durationSec: acqResult.durationSec });
+      } catch (err) {
+        const status = err instanceof AcquisitionError && (err.code === ERROR_CODES.SSRF_BLOCKED || err.code === ERROR_CODES.INVALID_URL) ? 400 : 422;
+        sendJson(res, status, { error: publicErrorMessage(err) });
+      } finally {
+        if (acqResult?.jobId) await acquisitionService.cleanup(acqResult.jobId).catch(() => {});
+      }
+    });
+    return;
+  }
+
+  // Audio-only transcription + highlight selection for browser-side rendering:
+  // accepts <= 25 MB extracted audio (WAV/MP3/M4A/WebM/OGG), skips video upload,
+  // runs Groq/local ASR + highlight scoring, and deletes temp audio immediately.
+  if (url.pathname === '/api/transcribe-audio' && req.method === 'POST') {
+    const requestedLang = url.searchParams.get('captionLang');
+    const captionLang = ['english', 'hi'].includes(requestedLang) ? requestedLang : 'hinglish';
+    const captionStyle = url.searchParams.get('captionStyle') || 'hormozi';
+    const rawName = String(req.headers['x-file-name'] || 'audio.wav').replace(/[^\w.\- ]+/g, '').slice(0, 80) || 'audio.wav';
+    const extMatch = rawName.match(/\.(wav|mp3|m4a|webm|ogg)$/i);
+    const ext = extMatch ? extMatch[0].toLowerCase() : '.wav';
+    const audioId = `asr-${Date.now()}-${randomBytes(4).toString('hex')}`;
+    const savedPath = path.join(DOWNLOADS_DIR, `${audioId}${ext}`);
+    const out = fs.createWriteStream(savedPath);
+    let received = 0;
+    let tooBig = false;
+    req.on('data', (chunk) => {
+      received += chunk.length;
+      if (received > 25 * 1024 * 1024) { tooBig = true; req.destroy(); return; }
+      if (!out.write(chunk)) { req.pause(); out.once('drain', () => req.resume()); }
+    });
+    req.on('error', () => { try { out.destroy(); } catch {} });
+    out.on('error', () => {});
+    req.on('end', async () => {
+      out.end();
+      await new Promise((resolve) => out.on('finish', resolve));
+      if (tooBig) {
+        try { fs.unlinkSync(savedPath); } catch {}
+        return sendJson(res, 413, { error: 'Audio upload exceeds the 25 MB limit.' });
+      }
+      let slotHeld = false;
+      try {
+        if (!fs.existsSync(savedPath) || fs.statSync(savedPath).size < 1024) throw new Error('Audio file is empty or unreadable.');
+        const duration = await probeDurationSeconds(savedPath);
+        if (!duration) throw new Error('Could not read audio duration.');
+        if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
+        await acquireHeavySlot(); slotHeld = true;
+        const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
+        await noteAsrEgress(savedPath, captionLang);
+        const rawCues = asr.segments || [];
+        if (!rawCues.length) throw new Error('Whisper could not detect speech in this audio.');
+        const clips = await generateSmartClips({
+          id: audioId,
+          title: rawName.replace(/\.[^.]+$/, '') || 'Local video',
+          duration,
+          rawCues,
+          localPath: savedPath,
+          audioOnly: true,
+        }, captionLang, captionStyle, 'auto');
+        sendJson(res, 200, {
+          success: true,
+          audioBytes: received,
+          totalDuration: duration,
+          transcriptSource: `Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto'}) · audio-only upload`,
+          clips,
+        });
+      } catch (err) {
+        sendJson(res, 422, { error: err.message });
+      } finally {
+        try { fs.rmSync(savedPath, { force: true }); } catch {}
+        if (slotHeld) releaseHeavySlot();
+      }
+    });
+    return;
+  }
+
   // ─── Export with DYNAMIC SYNCHRONIZED SUBTITLES (libass Subtitles Filter) ──
   // Never stuck on one line! Captions change continuously with spoken dialogue.
   if (url.pathname === '/api/reaction-upload' && req.method === 'POST') {
@@ -4929,8 +5172,9 @@ function appendWatermarkToAss(assText, durationSec) {
           res.end(JSON.stringify({ error: 'Clip timestamps are invalid. Select a 15–60 second transcript highlight.' }));
           return;
         }
+        const captionsOff = String(p.captionStyle || '').toLowerCase() === 'none' || p.captionsEnabled === false;
         const timedCaptions = p.timedCaptions || [];
-        if (!Array.isArray(timedCaptions) || !timedCaptions.length) {
+        if (!captionsOff && (!Array.isArray(timedCaptions) || !timedCaptions.length)) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'This clip has no real timed transcript captions, so it cannot be exported with a fake title substitute.' }));
           return;
@@ -4981,10 +5225,9 @@ function appendWatermarkToAss(assText, durationSec) {
             return;
           }
         }
-        const isPaidUser = Boolean(sessUser2?.isAdmin || billing.isPaidWallet(effectiveWalletId));
+        const isPaidUser = Boolean(sessUser2?.isAdmin || await billing.isPaidWallet(effectiveWalletId));
         const adTokenStr = String(p.adToken || '');
-        let adUnlocked = Boolean(p.removeWatermark && adTokenStr && verifyAdToken(adTokenStr) && !usedAdTokens.has(adTokenStr));
-        if (adUnlocked) usedAdTokens.add(adTokenStr);
+        const adUnlocked = Boolean(!previewOnly && !isPaidUser && p.removeWatermark && adRewards.valid(adTokenStr));
         if (!previewOnly && p.removeWatermark && !isPaidUser && !adUnlocked) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the Clipvoro watermark.', code: 'WATERMARK_AD_REQUIRED' }));
@@ -5000,7 +5243,7 @@ function appendWatermarkToAss(assText, durationSec) {
         if (hdExportActive) {
           return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
         }
-        if (!previewOnly) hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : billing.reserveExport(effectiveWalletId, 'VOD clip export');
+        if (!previewOnly) hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : await billing.reserveExport(effectiveWalletId, 'VOD clip export');
         if (!previewOnly && !hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));
@@ -5009,6 +5252,7 @@ function appendWatermarkToAss(assText, durationSec) {
 
         const jobId = randomBytes(16).toString('hex');
         const jobToken = sessUser2 ? null : randomBytes(32).toString('hex');
+        if (adUnlocked) adRewards.consume(adTokenStr);
         job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
         hdExports.set(jobId, job);
         hdExportActive = true;
@@ -5132,7 +5376,7 @@ function appendWatermarkToAss(assText, durationSec) {
         } else if (aspectRatio === '16:9' && !hasFiller) {
           framing = { graph: 'scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080,setsar=1', mode: 'landscape 16:9', complex: false };
         }
-        const rawCaps = silencePlan ? silencePlan.captions : timedCaptions;
+        const rawCaps = captionsOff ? [] : (silencePlan ? silencePlan.captions : timedCaptions);
         const fillerRe = /^\s*(um+|uh+|uhh+|umm+|err+|hmm+)\s*$/i;
         const captionsForAss = (p.cleanFillers === false) ? rawCaps : rawCaps.map(c => {
           if (c.layoutText) return c;
@@ -5142,7 +5386,7 @@ function appendWatermarkToAss(assText, durationSec) {
         }).filter(c => c.text);
         // Put context-fit captions over the lower edge of the full-frame panel.
         const captionPlacement = template === 'podcast' ? 'podcast-heading' : 'bottom';
-        let assText = buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), p.hookTitle || '', hookColor, captionPlacement);
+        let assText = buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), captionsOff ? '' : (p.hookTitle || ''), hookColor, captionPlacement);
         if (addWatermark) assText = appendWatermarkToAss(assText, duration);
         fs.writeFileSync(assPath, assText, 'utf8');
         const boundedPodcast = template === 'podcast' && Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1');
@@ -5222,13 +5466,36 @@ function appendWatermarkToAss(assText, durationSec) {
 
         console.log(`🎬 Exporting ${framing.mode} clip with word-highlight captions: ${filename}`);
         if (remoteRenderEnabled()) {
+          // Segment-only remote render: stream-copy only the padded clip window
+          // (-c copy -copyts) so Render uploads ~9 MB instead of the full 100-700 MB
+          // source. Falls back to the full inputVideo if trimming fails.
+          let remoteArgs = ffmpegArgs;
+          try {
+            const segPath = path.join(EXPORTS_DIR, `seg-${exportId}.mp4`);
+            const segInfo = await extractClipSegment({
+              inputPath: inputVideo,
+              outputPath: segPath,
+              startTime,
+              duration,
+            });
+            const srcSize = fs.statSync(inputVideo).size;
+            if (segInfo.segmentBytes > 0 && segInfo.segmentBytes < srcSize * 0.85) {
+              files.push(segPath);
+              remoteArgs = rewriteFfmpegArgsForSegment(ffmpegArgs, inputVideo, segPath, segInfo.relativeStart);
+              console.log(`[segment-trim] ${exportId}: ${(srcSize / 1048576).toFixed(1)} MB -> ${(segInfo.segmentBytes / 1048576).toFixed(1)} MB (relStart=${segInfo.relativeStart}s)`);
+            } else {
+              fs.rmSync(segPath, { force: true });
+            }
+          } catch (segErr) {
+            console.warn(`[segment-trim] skipped (${segErr.message}); using full source`);
+          }
           // Remote HD render (Freestyle worker): the exact argument array
           // assembled above runs on the worker under its quota ledger; the
           // finished MP4 lands at outputPath, so the reaction/music/Drive/
           // credit steps below are unchanged. Falls back to local rendering
           // whenever the RENDER_* env vars are unset.
           await runRemoteExport({
-            ffmpegArgs,
+            ffmpegArgs: remoteArgs,
             assPath,
             fontsDir: FONTS_DIR,
             outputPath,
@@ -5272,7 +5539,7 @@ function appendWatermarkToAss(assText, durationSec) {
             catch (e) { console.warn('Music bed failed; export kept without it:', e.message); }
           }
           if (!fs.statSync(outputPath).size) throw new Error('Export produced an empty file.');
-          const creditCheck = hold.commit();
+          const creditCheck = await hold.commit();
           completed = true;
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); }
@@ -5299,14 +5566,18 @@ function appendWatermarkToAss(assText, durationSec) {
   }
 
   // Static file serving
-  let safePath = path.normalize(url.pathname).replace(/^(\.\.[\\/\\\\])+/, '');
+  // URL policy always uses slash-separated paths, including on Windows.
+  let safePath = path.posix.normalize(url.pathname);
+  if (process.platform === 'win32' && safePath.split('/').some(part => /[:\\]|[. ]$/.test(part))) {
+    return sendJson(res, 400, { error: 'Invalid file path.' });
+  }
   // Private user media is never public-by-filename, and a session alone
   // no longer opens every file (audit S-7): files under /downloads and
   // /exports require the local owner's loopback app, an expiring signed
   // URL bound to the file's current owner, or a session the media
   // registry authorizes for this exact file. Anonymous visitors still
   // get 401; a signed-in user reaching for someone else's file gets 403.
-  if (/^\/(downloads|exports)\//.test(safePath)) {
+  if (/^\/(downloads|exports)\//i.test(safePath)) {
     const sessionUser = auth.getSessionUser(req);
     const signedOk = auth.verifyMediaAccess(
       safePath, url.searchParams.get('exp'), url.searchParams.get('sig'),
@@ -5466,7 +5737,7 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
   fs.createReadStream(filePath).pipe(res);
-});
+}
 
 const PORT = process.env.PORT || 3001;
 await persister.init([
@@ -5486,6 +5757,13 @@ await persister.init([
   'live-usage-accounts.json',
   'live-usage.json',
 ]);
+// V-2: transactional wallets promise database-authoritative settlement. If the
+// pool could not be initialised, starting anyway would silently write to
+// ephemeral disk, so the process fails closed instead.
+if (WALLET_MODE.mode === 'transactional' && !persister.isEnabled()) {
+  console.error('❌ CLIPVORO_TRANSACTIONAL_WALLETS=1 but PostgreSQL is unavailable; refusing to start.');
+  process.exit(1);
+}
 loadAcquisitionQuota();
 
 // VIRACUT_NO_LISTEN=1 imports this module for tests without booting services.
@@ -5511,6 +5789,7 @@ if (BOOT_SERVICES) server.listen(PORT, () => console.log(`🚀 ClipStream AI Eng
 export { cleanCaptionText, restoreEnglishLoanwords, normalizeHinglishSpellings, devanagariToHinglish, convertSubtitle, makeKaraokeCues };
 export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
 export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAGE };
+export { ensureFillerLoop };
 export { analyzeLocalNarrativeMoments };
 export { resolveAsrCacheConfig, transcribeCachedSource };
 export { buildCleanupPlan, planSpeechCleanup };

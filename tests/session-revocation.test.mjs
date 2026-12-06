@@ -36,31 +36,31 @@ function legacyToken(email) {
 
 test('logout revokes earlier tokens; a fresh login works', async () => {
   const auth = makeAuth();
-  const user = auth.registerUser('revoke-me@example.com', 'password-1', 'Rev');
+  const user = await auth.registerUser('revoke-me@example.com', 'password-1', 'Rev');
   const token1 = issueToken(auth, user);
   assert.equal(auth.getSessionUser(reqWith(token1))?.email, 'revoke-me@example.com');
 
   await sleep(5); // revocation must be strictly after the token's iat
-  assert.equal(auth.revokeSessions('revoke-me@example.com'), true);
+  assert.equal(await auth.revokeSessions('revoke-me@example.com'), true);
   assert.equal(auth.getSessionUser(reqWith(token1)), null, 'pre-revocation token must be rejected');
 
   await sleep(5);
-  const user2 = auth.loginUser('revoke-me@example.com', 'password-1');
+  const user2 = await auth.loginUser('revoke-me@example.com', 'password-1');
   const token2 = issueToken(auth, user2);
   assert.equal(auth.getSessionUser(reqWith(token2))?.email, 'revoke-me@example.com', 'post-revocation login must work');
 });
 
 test('legacy tokens (no iat) live until the first revocation, then die', async () => {
   const auth = makeAuth();
-  auth.registerUser('legacy@example.com', 'password-1', 'Leg');
+  await auth.registerUser('legacy@example.com', 'password-1', 'Leg');
   const old = legacyToken('legacy@example.com');
   assert.equal(auth.getSessionUser(reqWith(old))?.email, 'legacy@example.com', 'no forced logout on deploy');
   await sleep(5);
-  auth.revokeSessions('legacy@example.com');
+  await auth.revokeSessions('legacy@example.com');
   assert.equal(auth.getSessionUser(reqWith(old)), null, 'legacy token dies at first revocation');
 });
 
-test('revokeSessions on an unknown email is a no-op', () => {
+test('revokeSessions on an unknown email is a no-op', async () => {
   const auth = makeAuth();
-  assert.equal(auth.revokeSessions('nobody@example.com'), false);
+  assert.equal(await auth.revokeSessions('nobody@example.com'), false);
 });

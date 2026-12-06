@@ -14,6 +14,7 @@ import os from 'os';
 import path from 'path';
 
 process.env.CREDIT_ENFORCEMENT = '1';
+process.env.CLIPVORO_PURCHASES_ENABLED = '1';
 process.env.RAZORPAY_KEY_ID = 'rzp_test_sandbox_only';
 process.env.RAZORPAY_KEY_SECRET = 'sandbox-secret-not-real';
 const { createBillingManager, CREDIT_PACKS } = await import('../server/billing.js');

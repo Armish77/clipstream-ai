@@ -62,7 +62,22 @@ async function boot(extraEnv = {}) {
     STUB_FIXTURE: fixturePath,
     ...extraEnv,
   };
-  const child = spawn(process.execPath, [path.join(root, 'scripts', 'acquisition-service.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  // Windows cannot execute a checked fixture script via its POSIX shebang.
+  // Adapt only the fixture's executable dispatch in this test subprocess.
+  const fixturePreload = `import child from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    const run = child.execFile;
+    child.execFile = (file, args, ...rest) => file === process.env.YTDLP_PATH
+      ? run(process.execPath, [file, ...args], ...rest)
+      : run(file, args, ...rest);
+    child.execFile[Symbol.for('nodejs.util.promisify.custom')] = (file, args, options) =>
+      new Promise((resolve, reject) => child.execFile(file, args, options,
+        (error, stdout, stderr) => error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr })));
+    syncBuiltinESMExports();`;
+  const preload = process.platform === 'win32'
+    ? ['--import', 'data:text/javascript;base64,' + Buffer.from(fixturePreload).toString('base64')]
+    : [];
+  const child = spawn(process.execPath, [...preload, path.join(root, 'scripts', 'acquisition-service.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 50; i += 1) {
     try {
@@ -96,7 +111,16 @@ test('healthz exposes the ledger; a delivered job settles at 2x the file size', 
   const body = Buffer.from(await res.arrayBuffer());
   assert.equal(body.length, fixtureSize);
 
-  const afterHealth = await (await fetch(`${w.base}/healthz`)).json();
+  // Settlement is committed after the response has been fully piped, so the
+  // ledger can trail the client by a scheduling tick while the reservation
+  // still counts against the budget. Poll to a bounded deadline, then assert
+  // the exact accounting: the file crossed the provider boundary twice.
+  let afterHealth = await (await fetch(`${w.base}/healthz`)).json();
+  const settleDeadline = Date.now() + 5000;
+  while (afterHealth.ledger.settledBytes !== 2 * fixtureSize && Date.now() < settleDeadline) {
+    await sleep(50);
+    afterHealth = await (await fetch(`${w.base}/healthz`)).json();
+  }
   assert.equal(afterHealth.ledger.settledBytes, 2 * fixtureSize, 'download + transfer both cross the provider boundary');
   assert.equal(afterHealth.ledger.reservedBytes, 0, 'reservation fully settled');
 });

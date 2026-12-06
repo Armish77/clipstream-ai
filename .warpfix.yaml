@@ -1,0 +1,49 @@
+version: 1
+
+review:
+  profile: assertive
+  auto_review: true
+  path_instructions:
+    - glob: "server/**"
+      instruction: "Review authentication and authorization, wallet and credit integrity, webhook verification, replay resistance, database transactions and TLS, SSRF, media ownership, safe paths, and command arguments. Flag failures that can disclose or mutate another account's state."
+    - glob: "scripts/**"
+      instruction: "Review worker authentication, redirect and egress policy, resource caps, cancellation, retention, and partial-file cleanup."
+    - glob: ".github/workflows/**"
+      instruction: "Check CI permissions, secret handling, production branch protection, and unexpected pushes or deployments. Flag any new recurring expense."
+    - glob: "editor-studio/**"
+      instruction: "Review ownership, saved projects, session isolation, timestamp accuracy, validation and render limits. Flag regressions without rewriting Studio."
+    - glob: "tests/**"
+      instruction: "Preserve existing assertions. Require meaningful regression coverage for security fixes, concurrent requests, failures, and cross-platform fixtures."
+    - glob: "public/**"
+      instruction: "Review media authorization assumptions, accessibility, playback and export regressions."
+    - glob: "**/*studio*"
+      instruction: "Check Editor Studio ownership, session isolation, saved project integrity, and render limits. Treat this as review scope only."
+    - glob: "deploy/**"
+      instruction: "Check secrets handling, health checks, immutable dependencies, and CPU, RAM, disk and transfer limits."
+    - glob: "Dockerfile"
+      instruction: "Review runtime dependency integrity, startup behavior, private file exclusions, and free-tier resource impact."
+  ignore_paths:
+    - "dist/**"
+    - "node_modules/**"
+    - "*.min.js"
+
+repair:
+  auto_fix: false
+  skip_branches:
+    - "main"
+    - "master"
+    - "release/*"
+    - "production-*"
+    - "v3"
+    - "v3/*"
+    - "v3/**"
+    - "production"
+    - "editor-studio"
+    - "feature/editor-studio"
+
+analysis:
+  security_scan: true
+  predictive_ci: true
+
+chat:
+  enabled: false

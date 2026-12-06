@@ -425,14 +425,16 @@ def main():
             raise RuntimeError("FFmpeg audio extraction failed: " + extract.stderr[-1200:])
 
         def load_whisper(name):
-            # GPU first on RTX hardware (fast, int8_float16 uses only ~1.6GB VRAM, preventing OOM)
-            try:
-                return WhisperModel(name, device="cuda", compute_type="int8_float16", local_files_only=True)
-            except Exception:
+            prefer_cpu = os.environ.get("CLIPSTREAM_ASR_DEVICE", "").strip().lower() == "cpu"
+            if not prefer_cpu:
+                # GPU first on RTX hardware (fast, int8_float16 uses only ~1.6GB VRAM, preventing OOM)
                 try:
-                    return WhisperModel(name, device="cuda", compute_type="float16")
+                    return WhisperModel(name, device="cuda", compute_type="int8_float16", local_files_only=True)
                 except Exception:
-                    pass
+                    try:
+                        return WhisperModel(name, device="cuda", compute_type="float16")
+                    except Exception:
+                        pass
             try:
                 return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=4)
             except Exception:

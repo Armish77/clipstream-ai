@@ -1,6 +1,7 @@
 import fs from 'fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'path';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
 export const CREDIT_PACKS = [
   { id: 'starter', name: 'Starter Pack', credits: 25, amountPaise: 9900, priceInr: 99, badge: null, desc: '25 HD vertical clip exports · Live Studio 30 min/mo' },
@@ -9,56 +10,118 @@ export const CREDIT_PACKS = [
 ];
 
 const FREE_STARTER_CREDITS = Math.max(1, Number(process.env.FREE_STARTER_CREDITS) || 3);
+const GATEWAY_UNAVAILABLE = 'Payments are not available right now — please check back soon.';
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const ownRecords = value => Object.assign(Object.create(null), value);
+const mapFields = ['wallets', 'usedPayments', 'adminTx', 'burnedRecoveryNonces', 'webhookEvents', 'refundTx'];
+const listFields = ['adminLedger', 'refunds'];
+
+export function validateWalletSnapshot(parsed) {
+  if (!isRecord(parsed) || !isRecord(parsed.wallets) ||
+          mapFields.some(key => Object.hasOwn(parsed, key) && !isRecord(parsed[key])) ||
+          listFields.some(key => Object.hasOwn(parsed, key) && !Array.isArray(parsed[key])) ||
+          Object.values(parsed.wallets).some(wallet => !isRecord(wallet) ||
+            !Number.isSafeInteger(wallet.credits) || wallet.credits < 0)) throw new Error("Invalid wallet snapshot.");
+  return parsed;
+}
 
 export function createBillingManager(dataDir, persister = null) {
   const walletsFile = path.join(dataDir, 'wallets.json');
   const secretSeedFile = path.join(dataDir, 'billing-secret.key');
+  const usableSigningSecret = value => typeof value === 'string' &&
+    Buffer.byteLength(value) >= 16 && value.trim().length > 0 && value.trim() !== 'viracut-ephemeral-secret';
 
   function getSigningSecret() {
-    if (process.env.BILLING_SECRET) return process.env.BILLING_SECRET;
-    if (process.env.RAZORPAY_KEY_SECRET) return process.env.RAZORPAY_KEY_SECRET;
+    const configured = process.env.BILLING_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    if (configured) return usableSigningSecret(configured) ? configured : null;
     try {
-      if (fs.existsSync(secretSeedFile)) return fs.readFileSync(secretSeedFile, 'utf8').trim();
-      const envSeed = process.env.GOOGLE_CLIENT_SECRET || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '';
-      const generated = envSeed
-        ? createHash('sha256').update(`viracut-billing:${envSeed}`).digest('hex')
-        : randomBytes(32).toString('hex');
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(secretSeedFile, generated, 'utf8');
-      persister?.sync('billing-secret.key', generated);
+      const stored = fs.readFileSync(secretSeedFile, 'utf8').trim();
+      return usableSigningSecret(stored) ? stored : null;
+    } catch (error) {
+      if (error.code !== 'ENOENT' || process.env.RENDER || process.env.DATABASE_URL || fs.existsSync(walletsFile)) return null;
+    }
+    const generated = randomBytes(32).toString('hex');
+    const temporary = `${secretSeedFile}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(temporary, generated, { mode: 0o600, flag: 'wx' });
+      fs.linkSync(temporary, secretSeedFile);
       return generated;
-    } catch {
-      return 'viracut-ephemeral-secret';
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        try {
+          const stored = fs.readFileSync(secretSeedFile, 'utf8').trim();
+          return usableSigningSecret(stored) ? stored : null;
+        } catch {}
+      }
+      return null;
+    } finally {
+      try { fs.rmSync(temporary, { force: true }); } catch {}
     }
   }
 
-  function loadStore() {
+  const walletContext = new AsyncLocalStorage();
+  const normalizeStore = parsed => ({
+    ...Object.fromEntries(mapFields.map(key => [key, ownRecords(parsed[key])])),
+    ...Object.fromEntries(listFields.map(key => [key, parsed[key] || []])),
+  });
+  let storeSeen = false;
+  const storeUnavailable = () => Object.assign(new Error('Wallet storage is temporarily unavailable.'), { code: 'BILLING_STORE_UNAVAILABLE', status: 503 });
+  function requireWalletWrites() {
+    if (process.env.CLIPVORO_WALLET_READ_ONLY === '1') throw storeUnavailable();
+  }
+
+
+  function loadStore({ allowLocalRestore = false } = {}) {
+    const transaction = walletContext.getStore();
+    if (transaction) return normalizeStore(structuredClone(transaction.snapshot));
+    // V-2: when the database is authoritative, a read outside a transaction is
+    // a defect, not a reason to serve the local file. Refuse instead of
+    // silently reading state that may be stale or ephemeral.
+    if (persister?.walletMode?.mode === 'transactional') throw storeUnavailable();
+    if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
+    let raw;
     try {
-      if (fs.existsSync(walletsFile)) {
-        const parsed = JSON.parse(fs.readFileSync(walletsFile, 'utf8'));
-        if (parsed && typeof parsed === 'object') {
-          return {
-            wallets: parsed.wallets || {},
-            usedPayments: parsed.usedPayments || {},
-            adminLedger: Array.isArray(parsed.adminLedger) ? parsed.adminLedger : [],
-            adminTx: (parsed.adminTx && typeof parsed.adminTx === 'object') ? parsed.adminTx : {},
-            burnedRecoveryNonces: (parsed.burnedRecoveryNonces && typeof parsed.burnedRecoveryNonces === 'object') ? parsed.burnedRecoveryNonces : {},
-            webhookEvents: (parsed.webhookEvents && typeof parsed.webhookEvents === 'object') ? parsed.webhookEvents : {},
-            refunds: Array.isArray(parsed.refunds) ? parsed.refunds : [],
-            refundTx: (parsed.refundTx && typeof parsed.refundTx === 'object') ? parsed.refundTx : {},
-          };
-        }
-      }
-    } catch {}
-    return { wallets: {}, usedPayments: {}, adminLedger: [], adminTx: {}, burnedRecoveryNonces: {}, webhookEvents: {}, refunds: [], refundTx: {} };
+      raw = fs.readFileSync(walletsFile, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT' || persister?.hasSnapshot?.('wallets.json') ||
+          (storeSeen && (!allowLocalRestore || persister?.isConfigured?.() || process.env.RENDER))) throw storeUnavailable();
+      return Object.fromEntries([...mapFields.map(key => [key, ownRecords()]), ...listFields.map(key => [key, []])]);
+    }
+    storeSeen = true;
+    try {
+      const parsed = validateWalletSnapshot(JSON.parse(raw));
+      return normalizeStore(parsed);
+    } catch { throw storeUnavailable(); }
   }
 
   function saveStore(store) {
-    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-    const tmp = `${walletsFile}.${randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-    fs.renameSync(tmp, walletsFile);
-    persister?.sync('wallets.json', store);
+    requireWalletWrites();
+    const transaction = walletContext.getStore();
+    if (transaction) {
+      transaction.snapshot = store;
+      transaction.dirty = true;
+      return;
+    }
+    if (persister?.fileAvailable?.('wallets.json') === false) throw storeUnavailable();
+    const tmp = walletsFile + '.' + randomBytes(8).toString('hex') + '.tmp';
+    let walletVersion;
+    try {
+      walletVersion = persister?.beginWalletWrite?.();
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx', flush: true });
+      for (let attempt = 0; ; attempt++) {
+        try { fs.renameSync(tmp, walletsFile); break; }
+        catch (error) {
+          if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt === 3) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+        }
+      }
+      storeSeen = true;
+    } catch { throw storeUnavailable(); }
+    finally { try { fs.rmSync(tmp, { force: true }); } catch {} }
+    persister?.sync('wallets.json', store, walletVersion);
   }
 
   function sanitizeWalletId(raw) {
@@ -67,8 +130,10 @@ export function createBillingManager(dataDir, persister = null) {
   }
 
   function signRecoveryCode(walletId, credits, nonce) {
+    const secret = getSigningSecret();
+    if (!secret) return null;
     const payload = Buffer.from(JSON.stringify({ w: walletId, c: credits, n: nonce })).toString('base64url');
-    const sig = createHmac('sha256', getSigningSecret()).update(payload).digest('base64url').slice(0, 24);
+    const sig = createHmac('sha256', secret).update(payload).digest('base64url').slice(0, 24);
     return `VC1.${payload}.${sig}`;
   }
 
@@ -76,7 +141,9 @@ export function createBillingManager(dataDir, persister = null) {
     const parts = String(code || '').trim().split('.');
     if (parts.length !== 3 || parts[0] !== 'VC1') throw new Error('Invalid recovery code format.');
     const [, payload, sig] = parts;
-    const expected = createHmac('sha256', getSigningSecret()).update(payload).digest('base64url').slice(0, 24);
+    const secret = getSigningSecret();
+    if (!secret) throw new Error('Wallet recovery is temporarily unavailable.');
+    const expected = createHmac('sha256', secret).update(payload).digest('base64url').slice(0, 24);
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error('Recovery code signature is invalid.');
@@ -111,6 +178,7 @@ export function createBillingManager(dataDir, persister = null) {
   // wallet. Callers (HTTP layer) must apply the wallet-access guard first.
   function revealRecoveryCode(rawId) {
     const w = getOrCreateWallet(rawId);
+    if (!w.recoveryCode) throw new Error('Wallet recovery is temporarily unavailable.');
     return { walletId: w.walletId, recoveryCode: w.recoveryCode };
   }
 
@@ -132,6 +200,7 @@ export function createBillingManager(dataDir, persister = null) {
     const walletId = sanitizeWalletId(rawId);
     const store = loadStore();
     if (!store.wallets[walletId]) {
+      if (!fs.existsSync(walletsFile)) getSigningSecret();
       store.wallets[walletId] = {
         credits: FREE_STARTER_CREDITS,
         nonce: randomBytes(4).toString('hex'),
@@ -194,7 +263,7 @@ export function createBillingManager(dataDir, persister = null) {
 
   function restoreWallet(code) {
     const parsed = verifyRecoveryCode(code);
-    const store = loadStore();
+    const store = loadStore({ allowLocalRestore: true });
     if (isNonceBurned(store, parsed.walletId, parsed.nonce)) {
       throw new Error('This recovery code has already been used and can no longer be replayed. Use the latest recovery code for this wallet.');
     }
@@ -239,6 +308,16 @@ export function createBillingManager(dataDir, persister = null) {
     return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
   }
 
+  // Purchases are an explicit opt-in (Codex P0-2). Credentials alone must never
+  // put the product back on sale: pasting Razorpay keys into a deployment used
+  // to enable checkout as a side effect. New orders need BOTH the switch and the
+  // credentials. Settlement of payments already accepted by the gateway (verify
+  // and webhook) stays available with credentials alone, so a legitimate charge
+  // is never stranded by switching sales off.
+  function isPurchasesEnabled() {
+    return process.env.CLIPVORO_PURCHASES_ENABLED === '1' && isGatewayConfigured();
+  }
+
   // Account wallets are minted by the auth layer as `u_<user id>` where the
   // user id is sha256(email)[:16] — i.e. the wallet id is DERIVABLE from
   // the account's email address alone. Guest wallets are `vc_<random>` /
@@ -269,8 +348,12 @@ export function createBillingManager(dataDir, persister = null) {
     return isGatewayConfigured();
   }
 
-  async function createOrder(packId, rawWalletId) {
-    if (!isGatewayConfigured()) {
+  // `preparedWallet` is supplied by the transactional wrapper, which resolves
+  // the wallet inside the wallet transaction and then makes the gateway call
+  // OUTSIDE it (see the wrapper at the bottom of this module).
+  async function createOrder(packId, rawWalletId, preparedWallet = null) {
+    requireWalletWrites();
+    if (!isPurchasesEnabled()) {
       // Generic buyer-facing copy ONLY (Defect 13): env-var names and
       // hosting setup detail belong in the founder-gated config channel,
       // never in an error any buyer can trigger.
@@ -278,9 +361,10 @@ export function createBillingManager(dataDir, persister = null) {
     }
     const pack = CREDIT_PACKS.find(p => p.id === packId);
     if (!pack) throw new Error('Invalid credit pack selected.');
-    const wallet = getOrCreateWallet(rawWalletId);
+    const wallet = preparedWallet || getOrCreateWallet(rawWalletId);
     const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
     const res = await fetch('https://api.razorpay.com/v1/orders', {
+      signal: AbortSignal.timeout(8000),
       method: 'POST',
       headers: {
         Authorization: `Basic ${auth}`,
@@ -353,6 +437,7 @@ export function createBillingManager(dataDir, persister = null) {
     const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
     try {
       const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+        signal: AbortSignal.timeout(8000),
         headers: { Authorization: `Basic ${auth}` },
       });
       const order = await res.json();
@@ -383,19 +468,19 @@ export function createBillingManager(dataDir, persister = null) {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  async function handleWebhook({ rawBody, signature, eventId = null }) {
+  async function handleWebhook({ rawBody, signature, eventId = null }, runTx = fn => fn()) {
+    requireWalletWrites();
     if (!verifyWebhookSignature(rawBody, signature)) {
       throw new Error('Webhook signature verification failed.');
     }
     let payload;
     try { payload = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody)); }
     catch { throw new Error('Webhook payload is not valid JSON.'); }
-    const store = loadStore();
     const dedupeKey = eventId ? String(eventId).slice(0, 128) : null;
-    if (dedupeKey && store.webhookEvents[dedupeKey]) {
-      return { ok: true, duplicate: true, credited: false };
-    }
-    const record = (entry) => {
+    // `writeEvent` runs INSIDE an already-open wallet transaction; `record`
+    // performs the same write from outside one. Keeping them apart is what
+    // lets the order lookup below happen without the wallet row lock held.
+    const writeEvent = (entry) => {
       if (!dedupeKey) return;
       const fresh = loadStore();
       fresh.webhookEvents[dedupeKey] = { at: new Date().toISOString(), ...entry };
@@ -407,16 +492,21 @@ export function createBillingManager(dataDir, persister = null) {
       }
       saveStore(fresh);
     };
+    const record = entry => (dedupeKey ? runTx(() => writeEvent(entry)) : Promise.resolve());
+    if (dedupeKey) {
+      const seen = await runTx(() => Boolean(loadStore().webhookEvents[dedupeKey]));
+      if (seen) return { ok: true, duplicate: true, credited: false };
+    }
     const event = String(payload?.event || '');
     if (event !== 'payment.captured') {
-      record({ event, result: 'ignored' });
+      await record({ event, result: 'ignored' });
       return { ok: true, ignored: true, credited: false, event };
     }
     const entity = payload?.payload?.payment?.entity || {};
     const paymentId = String(entity.id || '');
     const orderId = String(entity.order_id || '');
     if (!paymentId || !orderId || entity.status !== 'captured') {
-      record({ event, paymentId: paymentId || null, result: 'unresolved' });
+      await record({ event, paymentId: paymentId || null, result: 'unresolved' });
       return { ok: true, unresolved: true, credited: false };
     }
     let order;
@@ -424,17 +514,30 @@ export function createBillingManager(dataDir, persister = null) {
     catch {
       // Unknown/unfetchable order: never credit, never throw at the
       // webhook — record it so the founder can reconcile manually.
-      record({ event, paymentId, result: 'unresolved' });
+      await record({ event, paymentId, result: 'unresolved' });
       return { ok: true, unresolved: true, credited: false };
     }
-    try {
-      const result = applyOrderCredit({ order, paymentId, source: 'webhook' });
-      record({ event, paymentId, result: result.duplicate ? 'duplicate' : 'credited' });
-      return { ok: true, credited: !result.duplicate, duplicate: Boolean(result.duplicate), walletId: result.walletId, credits: result.credits };
-    } catch (err) {
-      record({ event, paymentId, result: 'rejected', error: err.message });
-      return { ok: true, unresolved: true, credited: false, error: err.message };
+    // The credit and its event record commit in ONE transaction, opened only
+    // now that the gateway lookup is done.
+    let rejection = null;
+    const outcome = await runTx((tx) => {
+      try {
+        const result = applyOrderCredit({ order, paymentId, source: 'webhook' });
+        writeEvent({ event, paymentId, result: result.duplicate ? 'duplicate' : 'credited' });
+        return { ok: true, credited: !result.duplicate, duplicate: Boolean(result.duplicate), walletId: result.walletId, credits: result.credits };
+      } catch (err) {
+        // A rejected order must not commit a partially mutated snapshot: the
+        // dirty flag is the only thing that decides whether an UPDATE is sent.
+        if (tx) tx.dirty = false;
+        rejection = err;
+        return null;
+      }
+    });
+    if (rejection) {
+      await record({ event, paymentId, result: 'rejected', error: rejection.message });
+      return { ok: true, unresolved: true, credited: false, error: rejection.message };
     }
+    return outcome;
   }
 
   // ── Refund records (P2/MM-1002) ─────────────────────────────────────────
@@ -496,7 +599,11 @@ export function createBillingManager(dataDir, persister = null) {
     return { total: all.length, entries: all.slice(safeOffset, safeOffset + safeLimit) };
   }
 
-  async function verifyAndCredit({ walletId: rawWalletId, packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
+  // `runCredit` wraps ONLY the crediting write. The signature check and the
+  // order lookup happen before it, so the wallet row lock is never held across
+  // the gateway round trip.
+  async function verifyAndCredit({ packId, razorpay_order_id, razorpay_payment_id, razorpay_signature }, runCredit = fn => fn()) {
+    requireWalletWrites();
     if (!isGatewayConfigured()) throw new Error('Payments are not available right now — please check back soon.');
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       throw new Error('Missing Razorpay payment confirmation fields.');
@@ -520,8 +627,7 @@ export function createBillingManager(dataDir, persister = null) {
     const pack = CREDIT_PACKS.find(p => p.id === notes.packId);
     if (!pack) throw new Error('This order does not record a valid credit pack.');
     if (packId && packId !== pack.id) throw new Error('Credit pack does not match the paid order.');
-    const effectiveOrder = notes.walletId ? order : { ...order, notes: { ...notes, walletId: rawWalletId } };
-    return applyOrderCredit({ order: effectiveOrder, paymentId: razorpay_payment_id, source: 'verify' });
+    return runCredit(() => applyOrderCredit({ order, paymentId: razorpay_payment_id, source: 'verify' }));
   }
 
   // Holds exist only while this server process is rendering. A restart drops
@@ -529,6 +635,7 @@ export function createBillingManager(dataDir, persister = null) {
   const holds = new Map();
   function reserveExport(rawId, reason) {
     if (!isEnforced()) return { release() {}, commit: () => ({ credits: null }) };
+    requireWalletWrites();
     const { walletId, credits } = getOrCreateWallet(rawId);
     const count = holds.get(walletId) || 0;
     if (credits <= count) return null;
@@ -780,9 +887,10 @@ export function createBillingManager(dataDir, persister = null) {
     };
   }
 
-  return {
+  const manager = {
     packs: CREDIT_PACKS,
     isGatewayConfigured,
+    isPurchasesEnabled,
     isEnforced,
     isAccountWalletId,
     walletIdFromRecoveryCode,
@@ -809,4 +917,39 @@ export function createBillingManager(dataDir, persister = null) {
     grantAdCredit,
     claimReferral,
   };
+  if (!persister?.walletTransaction) return manager;
+  const transact = operation => persister.walletTransaction(tx => walletContext.run(tx, operation));
+  // Payment entry points are NOT wrapped here: each of them calls the payment
+  // gateway, and holding the wallet row lock across that call serialised every
+  // wallet operation in the deployment behind Razorpay's latency (past
+  // lock_timeout it turned concurrent checkouts into 503s). They are wired
+  // explicitly below so only the write is transactional.
+  for (const name of [
+    'getOrCreateWallet', 'getWalletSummary', 'revealRecoveryCode', 'adminPaymentSummary',
+    'recentTransactions', 'isPaidWallet', 'restoreWallet',
+    'grantCredits', 'applyAdminCredits', 'listAdminCreditLedger',
+    'recordRefund', 'updateRefundStatus', 'listRefunds', 'grantAdCredit', 'claimReferral',
+  ]) {
+    const method = manager[name];
+    manager[name] = (...args) => transact(() => method(...args));
+  }
+  manager.createOrder = async (packId, rawWalletId) => {
+    if (!isPurchasesEnabled()) throw new Error(GATEWAY_UNAVAILABLE);
+    const wallet = await transact(() => getOrCreateWallet(rawWalletId));
+    return createOrder(packId, rawWalletId, wallet);
+  };
+  manager.verifyAndCredit = confirmation => verifyAndCredit(confirmation, fn => transact(fn));
+  manager.handleWebhook = webhook => handleWebhook(webhook, fn => transact(fn));
+  manager.reserveExport = async (...args) => {
+    let hold;
+    try { await transact(() => { hold = reserveExport(...args); }); }
+    catch (error) { hold?.release(); throw error; }
+    if (!hold) return null;
+    let settlement;
+    return { release: hold.release, commit: () => {
+      settlement ??= transact(hold.commit).finally(hold.release);
+      return settlement;
+    } };
+  };
+  return manager;
 }

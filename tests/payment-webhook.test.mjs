@@ -12,6 +12,7 @@ import os from 'os';
 import path from 'path';
 
 process.env.CREDIT_ENFORCEMENT = '1';
+process.env.CLIPVORO_PURCHASES_ENABLED = '1';
 process.env.RAZORPAY_KEY_ID = 'rzp_test_sandbox_only';
 process.env.RAZORPAY_KEY_SECRET = 'sandbox_secret_for_tests';
 process.env.RAZORPAY_WEBHOOK_SECRET = 'sandbox_webhook_secret';

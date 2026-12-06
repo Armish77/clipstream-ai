@@ -1,3 +1,4 @@
+import { childEgressEnv, resolveProxyUrl } from './egress-guard.js';
 import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
@@ -30,11 +31,16 @@ export const ERROR_CODES = Object.freeze({
 // fixed tier caps the requested height — yt-dlp never upscales, so a
 // source below the tier simply returns its best available format, and
 // the existing max-filesize budget still rejects oversized downloads.
-export const SOURCE_QUALITIES = Object.freeze(['auto', '360', '480', '720', '1080']);
+export const SOURCE_QUALITIES = Object.freeze(['auto', 'audio', '360', '480', '720', '1080']);
 
 export function qualityFormatSelector(quality) {
   const q = String(quality || 'auto').toLowerCase();
   if (!SOURCE_QUALITIES.includes(q) || q === 'auto') return null;
+  if (q === 'audio') {
+    // Audio-first acquisition: fetch audio-only stream (M4A/Opus) for ASR + highlight
+    // discovery (~9-28 MB for 10-30 min vs 117-351 MB full 720p video).
+    return 'ba[ext=m4a]/ba/b[height<=360]';
+  }
   const h = Number(q);
   return `bv*[height<=${h}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=${h}][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b`;
 }
@@ -607,6 +613,7 @@ export class MediaValidator {
   constructor(options = {}) {
     this.ffprobePath = options.ffprobePath || 'ffprobe';
     this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.requireVideo = options.requireVideo ?? true;
     this.requireAudio = options.requireAudio ?? true;
     this.execFileFn = options.execFile || execFile;
   }
@@ -661,7 +668,7 @@ export class MediaValidator {
     const videoStream = streams.find((s) => s.codec_type === 'video');
     const audioStream = streams.find((s) => s.codec_type === 'audio');
 
-    if (!videoStream) {
+    if (this.requireVideo && !videoStream) {
       throw new AcquisitionError(
         ERROR_CODES.FFPROBE_FAILED,
         `ffprobe validation failed: no video stream found in ${filePath}`,
@@ -675,7 +682,7 @@ export class MediaValidator {
       );
     }
 
-    const rawDuration = probe?.format?.duration ?? videoStream.duration;
+    const rawDuration = probe?.format?.duration ?? videoStream?.duration ?? audioStream?.duration;
     const durationSec = Number(rawDuration);
     if (!Number.isFinite(durationSec) || durationSec <= 0) {
       throw new AcquisitionError(
@@ -686,11 +693,11 @@ export class MediaValidator {
 
     return {
       durationSec,
-      width: Number(videoStream.width) || 0,
-      height: Number(videoStream.height) || 0,
+      width: Number(videoStream?.width) || 0,
+      height: Number(videoStream?.height) || 0,
       hasAudio: Boolean(audioStream),
       sizeBytes: stat.size,
-      videoCodec: videoStream.codec_name || null,
+      videoCodec: videoStream?.codec_name || null,
       audioCodec: audioStream?.codec_name || null,
       formatName: probe?.format?.format_name || null,
     };
@@ -703,7 +710,7 @@ export class YtdlpProvider {
     this.ytdlpPath = options.ytdlpPath || 'yt-dlp';
     this.timeoutMs = options.timeoutMs ?? 120_000;
     this.poToken = options.poToken || process.env.YTDLP_PO_TOKEN || null;
-    this.proxyUrl = options.proxyUrl || process.env.YTDLP_PROXY_URL || null;
+    this.proxyUrl = options.proxyUrl || resolveProxyUrl();
     // Ask YouTube for H.264 (AVC1) video directly instead of its AV1/VP9
     // default. AV1 is often offered in an MP4 container with the highest
     // bitrate, so a plain `[ext=mp4]` selector silently picks it and
@@ -722,8 +729,9 @@ export class YtdlpProvider {
     return true;
   }
 
-  buildArgs({ sourceUrl, outputTemplate, maxFileSizeBytes, poToken, proxyUrl, formatSelector }) {
+  buildArgs({ sourceUrl, outputTemplate, maxFileSizeBytes, poToken, proxyUrl, formatSelector, section }) {
     const args = [
+      '--ignore-config',
       '--no-playlist',
       '--no-warnings',
       '--no-exec',
@@ -750,6 +758,12 @@ export class YtdlpProvider {
       outputTemplate,
     ];
 
+    if (section && Number.isFinite(section.startSec) && Number.isFinite(section.endSec) && section.endSec > section.startSec) {
+      const s = Math.max(0, Number(section.startSec)).toFixed(2);
+      const e = Math.max(Number(s) + 1, Number(section.endSec)).toFixed(2);
+      args.push('--download-sections', `*${s}-${e}`);
+    }
+
     if (maxFileSizeBytes) {
       args.push('--max-filesize', String(maxFileSizeBytes));
     }
@@ -768,7 +782,7 @@ export class YtdlpProvider {
     return args;
   }
 
-  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl, timeoutMs, signal, formatSelector }) {
+  async acquire({ jobId, sourceUrl, jobDir, maxFileSizeBytes, poToken, proxyUrl, timeoutMs, signal, formatSelector, section }) {
     const outputTemplate = path.join(jobDir, 'source.%(ext)s');
     const args = this.buildArgs({
       sourceUrl,
@@ -777,6 +791,7 @@ export class YtdlpProvider {
       poToken,
       proxyUrl,
       formatSelector,
+      section,
     });
 
     const effectiveProxy = Boolean(proxyUrl ?? this.proxyUrl);
@@ -788,6 +803,7 @@ export class YtdlpProvider {
       const res = await this.execFileFn(this.ytdlpPath, args, {
         timeout: Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, this.timeoutMs) : this.timeoutMs,
         signal,
+        env: childEgressEnv(),
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
       });
