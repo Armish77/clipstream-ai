@@ -6568,9 +6568,16 @@ let adsterraNativeLoaded = false;
 let adsterraSocialLoaded = false;
 window.clipvoroAdWalletId = null;
 // Publisher selected adult-enabled inventory; fail closed until safe public inventory is confirmed.
+// This is the SINGLE activation gate for all ad units: it stays false until Adsterra
+// support confirms adult inventory is excluded for clipvoro.net (the dashboard
+// "Show adult ads" switch is locked ON and cannot be changed by the publisher).
 const CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE = false;
-// Synchronous banner scripts require provider confirmation for nested iframe delivery.
-const CLIPVORO_IFRAME_BANNER_APPROVED = false;
+// RETIRED: CLIPVORO_IFRAME_BANNER_APPROVED. Iframe-wrapped banner delivery is
+// prohibited, not merely unapproved: Adsterra's "Traffic quality and Website
+// Content Restrictions" help article lists "traffic generated within iframes"
+// among traffic Adsterra does NOT accept. The results banner is therefore
+// integrated directly in the page document (see ensureAdsterraResultsBanner).
+// Do not re-introduce a srcdoc/sandboxed wrapper iframe for the banner snippet.
 function canLoadClipvoroAds(){return Boolean(CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE && currentUser?.walletId && window.clipvoroAdWalletId === currentUser.walletId && !window.isPaidUser && !currentUser.isAdmin);}
 
 function ensureAdsterraNativeLoaded() {
@@ -6603,28 +6610,34 @@ function ensureAdsterraSocialBarLoaded() {
   document.body.appendChild(s);
 }
 
-// Keep one banner per results page. Its synchronous atOptions is isolated
-// from the application and from other banner sizes.
+// Keep one banner per results page, integrated DIRECTLY in the page document
+// exactly as Adsterra issues it: set window.atOptions for the size's key, then
+// load the invoke script into the results container. The invoke script creates
+// its own iframe internally; wrapping the snippet in an iframe of our own is
+// prohibited by Adsterra's traffic policy (see the retired-constant note at
+// CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE).
+let adsterraResultsBannerLoaded = false;
 function ensureAdsterraResultsBanner(){
   const slot=document.getElementById('cv-results-banner');
   const content=document.getElementById('cv-results-banner-content');
   if(!slot||!content)return;
-  if(!CLIPVORO_IFRAME_BANNER_APPROVED||!canLoadClipvoroAds()||!generatedClips.length){
-    slot.hidden=true;content.replaceChildren();return;
+  if(!canLoadClipvoroAds()||!generatedClips.length){
+    slot.hidden=true;content.replaceChildren();adsterraResultsBannerLoaded=false;return;
   }
-  if(content.firstElementChild)return;
+  if(adsterraResultsBannerLoaded||content.firstElementChild)return;
   const available=slot.parentElement.clientWidth;
   const mobile=window.matchMedia('(max-width:767px)').matches;
   const spec=mobile?{key:'0bffd9815cea3c51cf3bcf5cbecd05a3',width:320,height:50}:{key:'f4379286237334008fed312bc8e9e955',width:300,height:250};
   if(available<spec.width)return;
-  const frame=document.createElement('iframe');
-  frame.title='Advertisement';frame.width=String(spec.width);frame.height=String(spec.height);
-  frame.style.cssText='display:block;border:0;margin:auto;max-width:100%';
-  frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
-  frame.setAttribute('data-ad-size',spec.width+'x'+spec.height);
-  const opts=JSON.stringify({key:spec.key,format:'iframe',height:spec.height,width:spec.width,params:{}});
-  frame.srcdoc='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><script>var atOptions='+opts+';<\/script><script data-cfasync="false" src="https://bauval.org/22/'+spec.key+'"><\/script></body></html>';
-  content.append(frame);slot.hidden=false;window.clipvoroAdScriptLoaded=true;
+  window.atOptions={key:spec.key,format:'iframe',height:spec.height,width:spec.width,params:{}};
+  const s=document.createElement('script');
+  s.setAttribute('data-cfasync','false');
+  s.async=false;
+  s.id='clipvoro-results-banner-script';
+  s.src='https://bauval.org/22/'+spec.key;
+  content.appendChild(s);
+  adsterraResultsBannerLoaded=true;
+  slot.hidden=false;window.clipvoroAdScriptLoaded=true;
 }
 function getValidAdToken() {
   try {

@@ -5355,7 +5355,7 @@ function appendWatermarkToAss(assText, durationSec) {
         }).filter(c => c.text);
         // Put context-fit captions over the lower edge of the full-frame panel.
         const captionPlacement = template === 'podcast' ? 'podcast-heading' : 'bottom';
-        let assText = buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), p.hookTitle || '', hookColor, captionPlacement);
+        let assText = buildKaraokeAss(captionsForAss, framing.mode === 'portrait context' || template === 'gameplay', p.captionStyle || (template === 'podcast' ? 'podcast' : 'hormozi'), captionsOff ? '' : (p.hookTitle || ''), hookColor, captionPlacement);
         if (addWatermark) assText = appendWatermarkToAss(assText, duration);
         fs.writeFileSync(assPath, assText, 'utf8');
         const boundedPodcast = template === 'podcast' && Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1');
