@@ -1,0 +1,398 @@
+[
+  {
+    "title": "What scares an astronaut?",
+    "startTime": 0,
+    "endTime": 15.1,
+    "duration": 15.1,
+    "timedCaptions": [
+      {
+        "start": 0.08,
+        "end": 1.14,
+        "text": "What's your favorite color?",
+        "activeIndex": -1
+      },
+      {
+        "start": 1.34,
+        "end": 1.42,
+        "text": "Green.",
+        "activeIndex": -1
+      },
+      {
+        "start": 1.6,
+        "end": 2.32,
+        "text": "Favorite book?",
+        "activeIndex": -1
+      },
+      {
+        "start": 2.44,
+        "end": 4.42,
+        "text": "Anna Karenina or Galapagos",
+        "activeIndex": -1
+      },
+      {
+        "start": 4.42,
+        "end": 5.04,
+        "text": "by Kurt Vonnegut.",
+        "activeIndex": -1
+      },
+      {
+        "start": 5.22,
+        "end": 5.66,
+        "text": "Favorite song?",
+        "activeIndex": -1
+      },
+      {
+        "start": 5.98,
+        "end": 6.94,
+        "text": "Probably anything by",
+        "activeIndex": -1
+      },
+      {
+        "start": 6.94,
+        "end": 7.52,
+        "text": "The National.",
+        "activeIndex": -1
+      },
+      {
+        "start": 7.76,
+        "end": 8.46,
+        "text": "Are you a morning",
+        "activeIndex": -1
+      },
+      {
+        "start": 8.46,
+        "end": 9.2,
+        "text": "person or a",
+        "activeIndex": -1
+      },
+      {
+        "start": 9.2,
+        "end": 9.66,
+        "text": "night person?",
+        "activeIndex": -1
+      },
+      {
+        "start": 9.78,
+        "end": 10.76,
+        "text": "Definitely not a",
+        "activeIndex": -1
+      },
+      {
+        "start": 10.76,
+        "end": 11.46,
+        "text": "morning person.",
+        "activeIndex": -1
+      },
+      {
+        "start": 11.7,
+        "end": 12.46,
+        "text": "What's one thing",
+        "activeIndex": -1
+      },
+      {
+        "start": 12.46,
+        "end": 13.32,
+        "text": "you're afraid of?",
+        "activeIndex": -1
+      },
+      {
+        "start": 13.44,
+        "end": 14.22,
+        "text": "My plants dying while",
+        "activeIndex": -1
+      },
+      {
+        "start": 14.22,
+        "end": 14.46,
+        "text": "I'm on the",
+        "activeIndex": -1
+      },
+      {
+        "start": 14.46,
+        "end": 14.92,
+        "text": "space station.",
+        "activeIndex": -1
+      }
+    ]
+  },
+  {
+    "title": "The superpower I’d choose",
+    "startTime": 15.1,
+    "endTime": 37,
+    "duration": 21.9,
+    "timedCaptions": [
+      {
+        "start": 0.02,
+        "end": 0.58,
+        "text": "Who is the person",
+        "activeIndex": -1
+      },
+      {
+        "start": 0.58,
+        "end": 0.94,
+        "text": "who makes you",
+        "activeIndex": -1
+      },
+      {
+        "start": 0.94,
+        "end": 1.62,
+        "text": "laugh the most?",
+        "activeIndex": -1
+      },
+      {
+        "start": 1.84,
+        "end": 2.28,
+        "text": "My best friend",
+        "activeIndex": -1
+      },
+      {
+        "start": 2.28,
+        "end": 3.1,
+        "text": "from college, Jacqueline.",
+        "activeIndex": -1
+      },
+      {
+        "start": 3.24,
+        "end": 4.06,
+        "text": "What is something you",
+        "activeIndex": -1
+      },
+      {
+        "start": 4.06,
+        "end": 5.14,
+        "text": "do outside of work",
+        "activeIndex": -1
+      },
+      {
+        "start": 5.14,
+        "end": 5.82,
+        "text": "to have fun?",
+        "activeIndex": -1
+      },
+      {
+        "start": 6.08,
+        "end": 6.82,
+        "text": "Spend time in the",
+        "activeIndex": -1
+      },
+      {
+        "start": 6.82,
+        "end": 7.58,
+        "text": "outdoors and nature,",
+        "activeIndex": -1
+      },
+      {
+        "start": 7.68,
+        "end": 8.32,
+        "text": "hiking, skiing.",
+        "activeIndex": -1
+      },
+      {
+        "start": 8.6,
+        "end": 9.6,
+        "text": "What's your favorite animal?",
+        "activeIndex": -1
+      },
+      {
+        "start": 9.6,
+        "end": 11.18,
+        "text": "Probably an auk, a",
+        "activeIndex": -1
+      },
+      {
+        "start": 11.18,
+        "end": 12.74,
+        "text": "seabird like a mer.",
+        "activeIndex": -1
+      },
+      {
+        "start": 12.96,
+        "end": 13.6,
+        "text": "If you could have",
+        "activeIndex": -1
+      },
+      {
+        "start": 13.6,
+        "end": 14.92,
+        "text": "one superpower, what",
+        "activeIndex": -1
+      },
+      {
+        "start": 14.92,
+        "end": 15.44,
+        "text": "would it be?",
+        "activeIndex": -1
+      },
+      {
+        "start": 15.66,
+        "end": 16.4,
+        "text": "Definitely to fly.",
+        "activeIndex": -1
+      },
+      {
+        "start": 16.7,
+        "end": 17.86,
+        "text": "The most valuable high",
+        "activeIndex": -1
+      },
+      {
+        "start": 17.86,
+        "end": 19.16,
+        "text": "school or college class",
+        "activeIndex": -1
+      },
+      {
+        "start": 19.16,
+        "end": 19.98,
+        "text": "that you ever took?",
+        "activeIndex": -1
+      },
+      {
+        "start": 20.08,
+        "end": 20.96,
+        "text": "My introductory biology",
+        "activeIndex": -1
+      },
+      {
+        "start": 20.96,
+        "end": 21.78,
+        "text": "class at Brown.",
+        "activeIndex": -1
+      }
+    ]
+  },
+  {
+    "title": "A day on Mars",
+    "startTime": 37,
+    "endTime": 60.5,
+    "duration": 23.5,
+    "timedCaptions": [
+      {
+        "start": 0.08,
+        "end": 1.32,
+        "text": "Most important advice you",
+        "activeIndex": -1
+      },
+      {
+        "start": 1.32,
+        "end": 1.78,
+        "text": "would give to",
+        "activeIndex": -1
+      },
+      {
+        "start": 1.78,
+        "end": 2.56,
+        "text": "your younger self?",
+        "activeIndex": -1
+      },
+      {
+        "start": 2.94,
+        "end": 3.84,
+        "text": "Appreciate and enjoy",
+        "activeIndex": -1
+      },
+      {
+        "start": 3.84,
+        "end": 4.18,
+        "text": "the moment.",
+        "activeIndex": -1
+      },
+      {
+        "start": 4.44,
+        "end": 5.62,
+        "text": "Who inspires you?",
+        "activeIndex": -1
+      },
+      {
+        "start": 5.88,
+        "end": 6.92,
+        "text": "My mentor from grad",
+        "activeIndex": -1
+      },
+      {
+        "start": 6.92,
+        "end": 7.84,
+        "text": "school, Jerry Koiman.",
+        "activeIndex": -1
+      },
+      {
+        "start": 8.24,
+        "end": 9.06,
+        "text": "What's a goal you",
+        "activeIndex": -1
+      },
+      {
+        "start": 9.06,
+        "end": 9.76,
+        "text": "plan on achieving",
+        "activeIndex": -1
+      },
+      {
+        "start": 9.76,
+        "end": 10.38,
+        "text": "this year?",
+        "activeIndex": -1
+      },
+      {
+        "start": 10.68,
+        "end": 12.28,
+        "text": "To fulfill my future",
+        "activeIndex": -1
+      },
+      {
+        "start": 12.28,
+        "end": 13.22,
+        "text": "plans from my high",
+        "activeIndex": -1
+      },
+      {
+        "start": 13.22,
+        "end": 14.3,
+        "text": "school yearbook to go",
+        "activeIndex": -1
+      },
+      {
+        "start": 14.3,
+        "end": 14.98,
+        "text": "for a spacewalk.",
+        "activeIndex": -1
+      },
+      {
+        "start": 14.98,
+        "end": 15.92,
+        "text": "If you could spend",
+        "activeIndex": -1
+      },
+      {
+        "start": 15.92,
+        "end": 16.96,
+        "text": "one day on Mars,",
+        "activeIndex": -1
+      },
+      {
+        "start": 17.16,
+        "end": 17.9,
+        "text": "what would you do",
+        "activeIndex": -1
+      },
+      {
+        "start": 17.9,
+        "end": 18.72,
+        "text": "there for fun?",
+        "activeIndex": -1
+      },
+      {
+        "start": 19.65,
+        "end": 21.23,
+        "text": "Explore. Maybe some kind",
+        "activeIndex": -1
+      },
+      {
+        "start": 21.23,
+        "end": 23.35,
+        "text": "of sand dune surfing.",
+        "activeIndex": -1
+      }
+    ]
+  }
+]

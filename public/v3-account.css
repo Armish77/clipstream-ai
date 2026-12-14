@@ -1,0 +1,330 @@
+/* Keep account surfaces scoped so workspace and sidebar controls retain their
+   own geometry. All three sheets use the same typography and focus treatment. */
+#studio-preferences,
+#credits-modal > .cv-card,
+#auth-modal > .cv-card {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  box-shadow: 0 22px 96px rgb(0 0 0 / 33%);
+  max-height: min(92dvh, 900px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font: 500 14px/1.5 Inter, system-ui, sans-serif;
+}
+#studio-preferences::backdrop,
+#auth-modal:not(.hidden),
+#credits-modal:not(.hidden) {
+  background: rgb(7 6 5 / 65%) !important;
+  backdrop-filter: blur(8px);
+}
+#studio-preferences {
+  width: min(490px, calc(100% - 32px));
+  margin: auto;
+  padding: 0;
+}
+#studio-preferences .preference-content { padding: 26px; }
+#studio-preferences header,
+#studio-preferences footer,
+.preference-profile,
+.preference-row,
+.wallet-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+#studio-preferences header { margin-bottom: 22px; }
+#studio-preferences footer {
+  justify-content: flex-start;
+  margin-top: 20px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#studio-preferences h2,
+#auth-modal #auth-modal-title,
+#credits-modal #studio-wallet-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 22px !important;
+  line-height: 1.24;
+  font-weight: 650;
+  letter-spacing: -.035em;
+}
+#studio-preferences h3,
+.preference-link { font-weight: 600; }
+#studio-preferences p,
+#credits-modal #studio-wallet-title + p,
+#auth-modal #auth-modal-title + p {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-2);
+  margin-top: 5px;
+  line-height: 1.55;
+}
+#studio-preferences :is(select, button, input),
+#auth-modal :is(input, .auth-tabs, #auth-google-btn, #auth-submit-btn),
+#credits-modal :is(button, input:not([type=checkbox])) {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  border-radius: 9px;
+  min-width: 0;
+  transition: background-color .16s ease, border-color .16s ease;
+}
+#studio-preferences :is(select, button, input) {
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  min-height: 38px;
+  padding: 8px 13px;
+}
+#studio-preferences button:hover { border-color: var(--border-strong); }
+#studio-preferences button.preference-close,
+#auth-modal [aria-label="Close sign in modal"],
+#credits-modal button[aria-label="Close top up dialog"] {
+  display: grid;
+  place-items: center;
+  padding: 0 !important;
+  width: 36px;
+  flex-shrink: 0;
+  min-height: 36px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border: none;
+  font-size: 15px;
+}
+#studio-preferences button.preference-close { font-size: 22px; }
+.preference-profile {
+  border-top: 1px solid var(--border);
+  padding: 18px 0;
+  overflow-wrap: anywhere;
+}
+.preference-profile > button { flex-shrink: 0; }
+.preference-row {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.preference-row select { width: min(47%, 185px); }
+#preference-defaults { margin-top: 18px; }
+#preference-note { padding-bottom: 14px; }
+#studio-preferences .preference-reward {
+  color: var(--ink);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -.04em;
+}
+.preference-reward strong { color: var(--accent-strong); }
+.preference-link {
+  display: block;
+  font-size: 13px;
+  margin-top: 20px;
+}
+#studio-preferences #preference-url {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 44px;
+  font-weight: 400;
+  background: var(--bg);
+}
+#preference-status:not(:empty) {
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+#studio-preferences button.preference-primary,
+#auth-modal #auth-submit-btn {
+  width: 100%;
+  min-height: 44px;
+  border: none;
+  color: var(--btn-primary-text);
+  background: var(--btn-primary);
+  font-size: 14px;
+  font-weight: 650;
+  box-shadow: none;
+  margin-top: 16px;
+}
+#studio-preferences button.preference-primary:hover,
+#auth-modal #auth-submit-btn:hover { filter: brightness(1.08); }
+
+/* Preserve the interactive preset preview without its promotional labels. */
+#auth-modal #auth-dark-panel {
+  padding: 28px 20px;
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--ink);
+}
+#auth-dark-panel .auth-studio-pill,
+#auth-dark-panel > div:last-child > div:first-child,
+#auth-modal-title + p:empty,
+#auth-modal > .cv-card > div:last-child > div:first-child .inline-flex { display: none; }
+#auth-modal #auth-dark-panel h4 {
+  color: var(--ink);
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  margin: 5px 0 0;
+  letter-spacing: -.02em;
+}
+#auth-modal #auth-dark-panel p { color: var(--ink-2); font-size: 13px; margin-top: 4px; }
+#auth-modal .auth-phone-frame {
+  height: auto;
+  width: 71%;
+  aspect-ratio: 9/16;
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, #0008, transparent 24%, transparent 58%, #000b), var(--example-image) center / cover;
+  --example-image: url('/v3/studio.webp');
+  border-radius: 14px;
+}
+#auth-dark-panel:has([data-auth-preset="gaming"].is-active) .auth-phone-frame { --example-image: url('/v3/city.webp'); }
+#auth-dark-panel:has([data-auth-preset="demo"].is-active) .auth-phone-frame { --example-image: url('/v3/road.webp'); }
+#auth-dark-panel .auth-phone-frame > :nth-child(2),
+#auth-dark-panel .auth-phone-frame .auth-dark-muted { display: none; }
+#auth-dark-panel .auth-phone-frame #auth-preview-badge {
+  background: #151310b8;
+  color: #fff;
+}
+#auth-modal #auth-preview-caption {
+  background: #f8ebcf;
+  color: #211c13;
+  font-size: 12px;
+  letter-spacing: -.015em;
+}
+#auth-dark-panel:has([data-auth-preset="gaming"].is-active) #auth-preview-caption {
+  background: #ccfd4b;
+  font-style: italic;
+}
+#auth-dark-panel:has([data-auth-preset="demo"].is-active) #auth-preview-caption {
+  background: #171717bf;
+  color: white;
+  text-transform: none;
+}
+#auth-modal #auth-preview-bar { background: #d3b078; }
+#auth-modal .auth-preset-btn {
+  min-height: 36px;
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 550;
+  background: transparent;
+  color: var(--ink-2);
+  border: 1px solid var(--border);
+}
+#auth-modal .auth-preset-btn.is-active {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+#auth-modal #auth-form input {
+  border-color: var(--border-strong);
+  background: var(--bg);
+  color: var(--ink);
+  min-height: 44px;
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 400;
+}
+#auth-modal #auth-form input:focus { border-color: var(--accent); }
+#auth-modal #auth-pw-toggle:hover { background: var(--surface-2); color: var(--ink); }
+#auth-modal #auth-form label,
+#auth-modal .auth-field-label { color: var(--ink); font-weight: 500; font-size: 13px; }
+#auth-modal #auth-google-btn {
+  background: white;
+  color: #231f19;
+  border-color: #d8d6ce;
+  min-height: 44px;
+}
+#auth-modal #auth-error { color: var(--danger); background: var(--danger-soft); border-color: var(--danger); }
+#auth-modal .auth-tabs button { min-height: 34px; }
+
+/* Keep the billing status visible above the price list, including when
+   purchases are disabled. */
+#credits-modal .cv-card { max-width: 700px; padding: 26px; }
+#credits-modal .wallet-overview {
+  padding: 16px 18px;
+  border-radius: 10px;
+}
+#credits-modal .wallet-overview > [hidden] { display: none; }
+#credits-modal .wallet-overview:has(> div[hidden]) {
+  background: none !important;
+  border: none !important;
+  padding: 0;
+}
+#credits-modal #modal-wallet-balance {
+  font-size: 26px;
+  letter-spacing: -.035em;
+  line-height: 1.35;
+  font-weight: 650;
+}
+#credits-modal #modal-wallet-id { overflow-wrap: anywhere; margin-top: 4px; }
+#credits-modal :is(#billing-gateway-note, #billing-founder-setup) {
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  border-radius: 10px;
+}
+#credits-modal #credit-packs-grid > div {
+  border-radius: 11px;
+  min-width: 0;
+  padding: 15px;
+}
+@media(min-width:640px) {
+  #credits-modal #credit-packs-grid > div > div:not(:has(>span)) {padding-top:29px}
+}
+#credits-modal #credit-packs-grid > div > div > .text-2xl {
+  font-weight: 650;
+  font-size: 25px;
+  letter-spacing: -.035em;
+}
+#credits-modal #credit-packs-grid button {
+  white-space: normal;
+  min-height: 40px;
+  line-height: 1.25;
+}
+#credits-modal #credit-packs-grid button:disabled {
+  color: var(--ink-2);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  opacity: 1 !important;
+}
+#credits-modal .wallet-invite { border-radius: 10px; padding: 16px; }
+.wallet-invite > div > div:first-child { font-size: 14px; font-weight: 600; }
+.wallet-invite > div > div:last-child { font-size: 13px; margin-top: 3px; }
+.wallet-disclosure {
+  border-top: 1px solid var(--border);
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+#credits-modal .cv-card > .wallet-disclosure + .wallet-disclosure { margin-top: 0; }
+.wallet-disclosure summary {
+  cursor: pointer;
+  padding: 14px 2px;
+  font-weight: 550;
+}
+.wallet-disclosure summary:hover { color: var(--accent-strong); }
+.wallet-disclosure > :last-child { margin-bottom: 15px; }
+.wallet-disclosure > div { margin-top: 10px; }
+.wallet-disclosure ul li { overflow-wrap: anywhere; }
+.wallet-disclosure > #adult-ads-attestation-box { margin-top: 0; }
+
+@media (max-width: 640px) {
+  #auth-modal .cv-card > div:last-child,
+  #credits-modal .cv-card,
+  #studio-preferences .preference-content { padding: 19px; }
+  #studio-preferences :is(select, input), #auth-modal #auth-form input { font-size: 16px; }
+  #studio-preferences select { width: 54%; padding: 8px; }
+  #studio-preferences footer button { flex: 1 1 130px; }
+  #credits-modal #credit-packs-grid > div { padding: 14px; }
+  #credits-modal #credit-packs-grid button { min-height: 44px; }
+  #credits-modal #wallet-history-list li { flex-wrap: wrap; gap: 2px; }
+  #credits-modal #wallet-history-list li + li { margin-top: 10px; }
+}
+@media (max-height: 580px) {
+  #auth-modal .cv-card { display: block; max-width: 480px; }
+  #auth-modal #auth-dark-panel { display: none; }
+}

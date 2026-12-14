@@ -19,12 +19,13 @@ import * as lucide from 'lucide';
 import { build } from 'esbuild';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pages = ['public/index.html', 'public/landing.html'];
+const pages = ['public/index.html', 'public/landing.html', 'public/v3-workspace.js', 'public/v3-editor.js'];
 
 const names = new Set();
 for (const rel of pages) {
   const src = fs.readFileSync(path.join(root, rel), 'utf8');
-  for (const m of src.matchAll(/data-lucide="([^"]+)"/g)) names.add(m[1]);
+  for (const m of src.matchAll(/data-lucide="([a-z0-9-]+)"/g)) names.add(m[1]);
+  for (const m of src.matchAll(/icon\('([a-z0-9-]+)'\)/g)) names.add(m[1]);
   for (const m of src.matchAll(/setAttribute\(\s*'data-lucide'\s*,\s*'([^']+)'\s*\)/g)) names.add(m[1]);
 }
 const kebabToPascal = s => s.split('-').map(w => (w === '2' ? '2' : w.charAt(0).toUpperCase() + w.slice(1))).join('');
