@@ -274,7 +274,20 @@ html[data-theme="light"] :is(#main-canvas,#caption-modal,.studio-dialog,#auth-mo
 .cv-result-media .caption-text:not(:has(.caption-presentation)) {
   font-size:8cqw;line-height:1.1;font-weight:800;text-shadow:0 2px 5px #000;
 }
-#home-stage, .cv-result-media {container-type:inline-size}
+/* ASS scales each bundled font to the Windows ascent + descent. CSS uses
+   units-per-em. These adjusted faces apply only to video subtitles, leaving
+   the approved workspace typography and preset artwork unchanged. */
+@font-face {font-family:"ASS Poppins ExtraBold";src:url("/caption-fonts/Poppins-ExtraBold.ttf");size-adjust:56.754%}
+@font-face {font-family:"ASS Archivo Black";src:url("/caption-fonts/ArchivoBlack-Regular.ttf");size-adjust:74.239%}
+@font-face {font-family:"ASS Anton";src:url("/caption-fonts/Anton-Regular.ttf");size-adjust:57.690%}
+@font-face {font-family:"ASS Bebas Neue";src:url("/caption-fonts/BebasNeue-Regular.ttf");size-adjust:76.923%}
+#home-stage, .cv-result-media {container-type:size}
+#home-stage .caption-overlay,.cv-result-media .caption-overlay {container-type:normal;font-size:0;line-height:0}
+#home-stage .cv-selected-caption .caption-presentation,.cv-result-media .caption-presentation {
+  font-size:var(--video-size);white-space:nowrap;font-weight:400;
+  line-height:1.05;text-shadow:none;paint-order:stroke fill;
+  -webkit-text-stroke:var(--video-stroke) #000;
+}
 :is(.cut-media,#home-stage,.cv-result-media)[data-style="hormozi"] .caption-text:not(:has(.caption-presentation)) {
   font-family:Anton,Impact,sans-serif;text-transform:uppercase;font-weight:400;
 }
@@ -299,6 +312,14 @@ html[data-theme="light"] :is(#main-canvas,#caption-modal,.studio-dialog,#auth-mo
 
 
 #vod-file-name {color:white;font-size:14px}
+html[data-theme=light] #vod-preview-card .text-emerald-300 {color:#14613e}
+#policy-modal,#caption-modal,#reaction-modal,#fc-modal,#ad-modal {z-index:90}
+#page-vod .cv-result-media .caption-overlay,#home-stage .cv-selected-caption {top:var(--caption-y,78.65%);left:0;right:0}
+#home-stage[data-ratio="1:1"],#home-stage[data-ratio="16:9"] {width:100%;height:auto}
+#finished-list {color:var(--ink-2);font-size:13px;margin-top:10px}
+#finished-list>div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--border);padding:6px 0}
+#finished-list a {color:var(--accent-strong);font-weight:600;padding:12px 0}
+#finished-exports h4 {font-size:15px;font-weight:600}
 @media(max-width:360px) {
   #clip-settings-summary {display:none}
   .import-options button {font-size:12px}

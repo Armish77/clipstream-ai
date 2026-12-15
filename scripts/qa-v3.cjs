@@ -11,6 +11,10 @@ async function exercise(browser) {
   const page = await browser.newPage({ serviceWorkers: 'block' });
   page.setDefaultTimeout(8000);
   const errors = [];
+  const hiddenMedia = [];
+  page.on('request', r => {
+    if (r.url().endsWith('/sample-clip.mp4')) hiddenMedia.push('legacy sample');
+  });
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const target = route.request().url();
@@ -32,6 +36,7 @@ async function exercise(browser) {
   await page.goto(origin, {waitUntil:'domcontentloaded'});
   await page.waitForSelector('.look[aria-pressed="true"]');
   await check('home-dark');
+  assert.deepEqual(hiddenMedia, []);
   await click('#cv2-sidebar-toggle');
   assert.equal(await page.getAttribute('html', 'data-sidebar'), 'collapsed');
   await click('#cv2-sidebar-toggle');
@@ -63,8 +68,19 @@ async function exercise(browser) {
   })), 'THE CLOCK HAS STARTED. WHAT NOW?');
   await click('.import-options [data-sample]');
   await page.waitForSelector('#clip-card-1');
-  await page.waitForFunction(() => document.querySelector('#home-stage-video').readyState >= 2);
+  await page.waitForFunction(() => {
+    const v = document.querySelector('#home-stage-video');
+    return !v.seeking && v.readyState >= 2 && v.currentTime > 0;
+  });
   await check('results');
+  await click('#mutebtn-0');
+  assert.equal(await page.locator('#vid-0').evaluate(v => v.muted), false);
+  await click('#mutebtn-0');
+  assert.equal(await page.locator('#vid-0').evaluate(v => v.muted), true);
+  await click('#playbtn-0');
+  await page.waitForFunction(() => !document.getElementById('vid-0').paused);
+  await click('#playbtn-0');
+  await page.waitForFunction(() => document.getElementById('vid-0').paused);
   // These normally hidden sample controls use the same nodes as real project
   // controls. Simulate a prior selection to exercise persistence across save.
   await page.evaluate(() => {
@@ -93,6 +109,7 @@ async function exercise(browser) {
   assert.equal(await cue.inputValue(), 'Caption test');
   await click('#cut-export');
   await page.waitForSelector('#sample-export');
+  assert.equal(await page.locator('#ce-captions .ce-cue').count(),0);
   await check('subtitles');
   const download = page.waitForEvent('download');
   await click('#download-cues');
@@ -110,10 +127,29 @@ async function exercise(browser) {
     document.querySelector('#home-stage-video').currentTime > 15);
   await escape();
   await view(1440);
-  await click('#back-to-projects');
+  await click('#home-ctx-open');
+  await page.waitForSelector('#my-vod-clips article');
+  await click('#nav-vod');
+  await page.waitForSelector('#vod-url');
+  await click('#home-recent-list [data-clip-idx]');
+  await page.waitForSelector('#clip-card-0');
+  await click('[aria-label="Workspace home"]');
+  await page.waitForSelector('#vod-url');
+  await view(390);
+  await click('#home-recent-list [data-clip-idx]');
+  await page.waitForSelector('#home-preview-col.is-sheet');
+  await escape();
+  await click('#cv-bottomnav [data-tab="vod"]');
+  await page.waitForSelector('#vod-url');
+  await view(1440);
   for (const name of ['podcast','studio','clips','live']) {
     await click('#nav-' + name);
-    if (name === 'clips') await page.waitForSelector('#campaigns-grid :is(.vc-campaign-card,.vc-empty)', {timeout:22000});
+    if (name === 'clips') {
+      // Returning from the library keeps the last tab. Reopen Discover
+      // explicitly before checking the campaign feed.
+      await click('#tab-btn-campaigns');
+      await page.waitForSelector('#campaigns-grid :is(.vc-campaign-card,.vc-empty)', {timeout:22000});
+    }
     await check(name);
     await view(390);
     await check(name + '-mobile');
@@ -138,6 +174,12 @@ async function exercise(browser) {
   await page.waitForSelector('#credit-packs-grid button:disabled');
   await check('pricing');
   await escape();
+  for (const item of ['pricing','terms','privacy','refund','contact']) {
+    await click(`[onclick="openPolicyModal('${item}')"]`);
+    await page.waitForSelector('#policy-modal');
+    await escape();
+    await page.waitForSelector('#policy-modal',{state:'hidden'});
+  }
   assert.deepEqual(errors, []);
 }
 

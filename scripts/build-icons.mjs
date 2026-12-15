@@ -71,3 +71,14 @@ const result = await build({
 const header = `/* Lucide ${JSON.parse(fs.readFileSync(path.join(root, 'node_modules/lucide/package.json'), 'utf8')).version} (ISC) — subset bundle of ${resolved.length} icons used by Clipvoro; built by scripts/build-icons.mjs. Icons: ${resolved.map(([k]) => k).join(' ')} */\n`;
 fs.writeFileSync(outFile, header + result.outputFiles[0].text);
 console.log(`build-icons: ${resolved.length} icons -> ${path.relative(root, outFile)} (${fs.statSync(outFile).size} bytes)`);
+
+// Use the same line breaks, visible word count and style aliases as FFmpeg's
+// ASS writer, including after an edit. Bundle only this pure browser helper.
+await build({
+  stdin: {
+    contents: "import { captionPresentation } from './server/captions.js'; window.studioCaptionPresentation = captionPresentation;",
+    resolveDir: root
+  },
+  bundle: true, minify: true, format: 'iife',
+  outfile: path.join(root, 'public/vendor/caption-presentation.min.js')
+});

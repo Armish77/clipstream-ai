@@ -4232,6 +4232,16 @@ function appendWatermarkToAss(assText, durationSec) {
     return;
   }
 
+  if (url.pathname === '/api/library/exports' && req.method === 'GET') {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const owner = auth.getSessionUser(req);
+    if (!owner?.id) return sendJson(res, 401, { error: 'Sign in to see your exports.' });
+    try {
+      return sendJson(res, 200, { files: mediaOwnership.finishedExports(owner.id) });
+    } catch {
+      return sendJson(res, 503, { error: 'The export library is temporarily unavailable.' });
+    }
+  }
   if (url.pathname === '/api/exports' && req.method === 'GET') {
     // P1b route audit: this listed EVERY export filename to anonymous
     // callers — filename knowledge was itself an authorization input
@@ -4669,7 +4679,10 @@ function appendWatermarkToAss(assText, durationSec) {
   if (url.pathname.startsWith('/api/jobs/') && req.method === 'GET') {
     const jobId = url.pathname.slice('/api/jobs/'.length);
     const job = processJobs.get(jobId);
-    if (!job) { sendJson(res, 404, { error: 'Job not found or expired.' }); return; }
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!job || (job.userId !== 'anon' && job.userId !== auth.getSessionUser(req)?.id)) {
+      sendJson(res, 404, { error: 'Job not found or expired.' }); return;
+    }
     sendJson(res, 200, job);
     return;
   }
@@ -5460,7 +5473,7 @@ function appendWatermarkToAss(assText, durationSec) {
         ffmpegArgs.push(
           '-t', String(duration),
           ...encoderArgs,
-          ...outputSizeArgs(exportProfile),
+          ...outputSizeArgs(exportProfile, hasFiller ? '9:16' : aspectRatio),
           '-c:a', 'aac', '-ar', '48000', '-b:a', exportProfile.audioBitrate, '-movflags', '+faststart', outputPath,
         );
 
@@ -5541,6 +5554,9 @@ function appendWatermarkToAss(assText, durationSec) {
           if (!fs.statSync(outputPath).size) throw new Error('Export produced an empty file.');
           const creditCheck = await hold.commit();
           completed = true;
+          // A library-index failure must not cause a second charge on retry.
+          try { mediaOwnership.finishExport(`/exports/${filename}`, sessUser2?.id); }
+          catch { console.warn('[library] Unable to persist the completed export index.'); }
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); }
           catch (error) { driveError = error.message; console.warn('Drive clip sync:', driveError); }
@@ -5641,7 +5657,9 @@ function appendWatermarkToAss(assText, durationSec) {
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   // The service worker script and the manifest must never be served stale:
   // a cached sw.js would delay PWA updates by a day.
-  const cacheControl = (ext === '.html' || ext === '.webmanifest' || safePath === '/sw.js' || safePath === 'sw.js') ? 'no-cache' : 'public, max-age=86400';
+  const privateMedia = /^\/(downloads|exports)\//i.test(safePath);
+  const cacheControl = privateMedia ? 'private, no-store'
+    : (ext === '.html' || ext === '.webmanifest' || safePath === '/sw.js' || safePath === 'sw.js') ? 'no-cache' : 'public, max-age=86400';
   const isMedia = ext === '.mp4' || ext === '.webm';
 
   if (isMedia) {

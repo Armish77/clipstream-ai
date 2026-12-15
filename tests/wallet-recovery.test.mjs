@@ -77,6 +77,7 @@ function makePool(row) {
 
 const OLD = new Date(Date.now() - 60_000).toISOString();
 const NEWER = new Date(Date.now() + 600_000).toISOString();
+const WINDOW_START = Date.UTC(2026, 0, 1);
 
 test('no marker: inspection reports nothing to reconcile and recovery refuses', async t => {
   const dir = tempDir(t);
@@ -169,16 +170,24 @@ test('a confirmation token expires and cannot be reused later', async t => {
   fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
   const pool = makePool(null);
 
-  const t0 = Date.now();
-  const report = await inspectWalletRecovery({ pool, dataDir: dir, now: () => new Date(t0) });
-  const late = () => new Date(t0 + CONFIRM_TTL_MS + 1000);
-  const record = await runWalletRecovery({
-    pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'], now: late,
-  });
-  assert.equal(record.result, 'refused');
-  assert.match(record.reason, /expired/);
-  assert.equal(pool.db.writes, 0);
-  assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), true);
+  // Confirmations expire at a fixed window boundary, even when issued just before it.
+  const expiresAt = WINDOW_START + CONFIRM_TTL_MS;
+  for (const [issuedAt, attemptAt, reason] of [
+    [WINDOW_START, expiresAt + 1000, /expired/],
+    [expiresAt - 1, expiresAt, /expired/],
+    // Only the immediately preceding window is recognized as expired.
+    [expiresAt - 1, expiresAt + CONFIRM_TTL_MS + 1000, /confirmation token mismatch/],
+  ]) {
+    const report = await inspectWalletRecovery({ pool, dataDir: dir, now: () => new Date(issuedAt) });
+    assert.equal(report.confirmationExpiresAt, new Date(expiresAt).toISOString());
+    const record = await runWalletRecovery({
+      pool, dataDir: dir, decision: 'push-local', confirm: report.decisions['push-local'], now: () => new Date(attemptAt),
+    });
+    assert.equal(record.result, 'refused');
+    assert.match(record.reason, reason);
+    assert.equal(pool.db.writes, 0);
+    assert.equal(fs.existsSync(path.join(dir, MARKER_NAME)), true);
+  }
 });
 
 test('a token cannot be replayed against a different incident', async t => {
@@ -186,15 +195,20 @@ test('a token cannot be replayed against a different incident', async t => {
   writeWallets(dir, { wallets: { w1: { credits: 5 } } }, Date.now());
   fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-abc');
   const pool = makePool(null);
-  const first = await inspectWalletRecovery({ pool, dataDir: dir });
-  assert.equal((await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: first.decisions['push-local'] })).result, 'applied');
+  // Both incidents occur in the same window so expiration cannot explain a refusal.
+  const now = () => new Date(WINDOW_START);
+  const first = await inspectWalletRecovery({ pool, dataDir: dir, now });
+  const request = { pool, dataDir: dir, decision: 'push-local', confirm: first.decisions['push-local'] };
+  assert.equal((await runWalletRecovery({ ...request, now })).result, 'applied');
 
   // A new incident reappears with different state; the old token must not apply.
   writeWallets(dir, { wallets: { w1: { credits: 8 } } }, Date.now());
   fs.writeFileSync(path.join(dir, MARKER_NAME), 'v-def');
-  const replay = await runWalletRecovery({ pool, dataDir: dir, decision: 'push-local', confirm: first.decisions['push-local'] });
+  const replay = await runWalletRecovery({ ...request, now: () => new Date(WINDOW_START + 1) });
   assert.equal(replay.result, 'refused');
   assert.match(replay.reason, /confirmation token mismatch/);
+  assert.equal(pool.db.writes, 1);
+  assert.equal(fs.readFileSync(path.join(dir, MARKER_NAME), 'utf8'), 'v-def');
 });
 
 test('ambiguous commit / concurrent writer: the guarded write loses the race and aborts', async t => {

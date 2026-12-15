@@ -9,6 +9,9 @@
   const end = el('ce-end');
   const ratio = el('ce-ratio');
   const style = el('ce-style');
+  const quality = el('ce-quality');
+  const title = el('ce-title');
+  const cleanup = el('ce-speech-cleanup');
   const header = el('ce-heading').parentElement;
   const close = header.querySelector('button');
   const undo = el('ce-undo');
@@ -26,6 +29,7 @@
           <div class="caption-overlay"><span class="caption-text"></span></div>
         </div>
         <span class="cut-message" role="status"></span>
+        <span class="cut-source-note" role="status" hidden></span>
       </div>
       <div class="cut-toolbar">
         <span class="cut-clock"><output id="cut-time"></output> / <span id="cut-length"></span></span>
@@ -59,7 +63,12 @@
   const media = find('.cut-media');
   const overlay = find('.caption-text');
   const notice = find('.cut-message');
+  const sourceNote = find('.cut-source-note');
+  const cleanupNote = cleanup.closest('label').querySelector('.ce-field-note');
+  const cleanupHelp = cleanupNote.textContent;
   const timeline = find('.cut-timeline');
+  const track = find('.cut-track');
+  const timeLabel = find('#cut-time');
   const tabs = body.querySelectorAll('.cut-tabs button');
   const trim = find('#cut-trim');
   const lines = find('#cut-lines');
@@ -82,11 +91,19 @@
   redo.setAttribute('aria-label', 'Redo');
   header.append(project, undo, redo, save, exportButton, close);
   const range = start.closest('div');
-  start.step = end.step = '0.01';
+  start.step = end.step = '0.001';
   const format = ratio.closest('div');
+  const titleLabel = title.closest('label');
+  titleLabel.replaceChildren('Clip title', title);
   const note = document.createElement('p');
   note.textContent = 'Use source time in seconds. Keep your clip between 15 and 60 seconds.';
-  trim.append(range, note, el('ce-title').closest('label'), format, el('ce-speech-cleanup').closest('label'));
+  const resolution = document.createElement('p');
+  resolution.id = 'cut-resolution';
+  quality.setAttribute('aria-describedby', resolution.id);
+  for (const option of quality.options) {
+    option.textContent = {high:'High', standard:'Standard', low:'Fast'}[option.value];
+  }
+  trim.append(range, note, titleLabel, format, resolution, cleanup.closest('label'));
   range.classList.add('cut-pair');
   format.classList.add('cut-pair');
   const styleLabel = style.closest('label');
@@ -113,8 +130,11 @@
   let rows = [];
   let currentLine;
   let startAnchor;
-  const duration = () => Math.max(0, Number(end.value) - Number(start.value));
-  const sourceTime = () => video.currentTime + offset;
+  let pendingSeek = null;
+  let bounded = false;
+  const seconds = n => Number(n.toFixed(3));
+  const duration = () => Math.max(0, seconds(Number(end.value) - Number(start.value)));
+  const sourceTime = () => pendingSeek ?? (video.currentTime + offset);
   const clock = seconds => {
     const value = Math.max(0, Math.floor(seconds));
     return Math.floor(value / 60) + ':' + String(value % 60).padStart(2, '0');
@@ -132,8 +152,38 @@
     const [w, h] = ratio.value.split(':').map(Number);
     media.style.setProperty('--cut-ratio', w / h);
     media.dataset.style = style.value;
-    const y = clip.timedCaptions?.[0]?.presentation?.y || 1510;
-    media.style.setProperty('--caption-y', (y / 19.2) + '%');
+    const short = quality.value === 'low' ? 720 : 1080;
+    const scale = short / Math.min(w, h);
+    resolution.textContent = 'Output size ' + (w * scale) + ' × ' + (h * scale) + ' px';
+    if (ratio.disabled) resolution.textContent += '. Split screen uses a vertical frame.';
+    project.textContent = title.value.trim() || clip.title || 'Untitled clip';
+    const split = ratio.disabled || ['speed','split','stacked'].includes(clip.framingStyle);
+    cleanup.disabled = split;
+    cleanupNote.textContent = split ? 'Speech cleanup is unavailable for split layouts.' : cleanupHelp;
+    const extras = clipExtras[editingClipIdx];
+    const effects = [];
+    if (split && ratio.value === '9:16') effects.push('split layout');
+    if (!split && (cleanup.checked || clip.removeSilence)) effects.push('audio cuts');
+    if (extras?.reactionId || extras?.sticker) effects.push('overlays');
+    sourceNote.hidden = !effects.length;
+    sourceNote.textContent = effects.length ? 'Source preview excludes ' + effects.join(' and ') + '.' : '';
+  }
+
+  function updateRow(item) {
+    const {row, block} = item;
+    const length = duration();
+    item.from = row.querySelector('[data-cue-start]').valueAsNumber;
+    item.to = row.querySelector('[data-cue-end]').valueAsNumber;
+    item.text = row.querySelector('[data-cue-text]').value.trim();
+    const from = Math.max(0, item.from);
+    const to = Math.min(length, item.to);
+    block.hidden = !item.text || !(to > from);
+    row.classList.toggle('is-outside', item.to <= 0 || item.from >= length);
+    if (block.hidden) return;
+    block.style.left = (100 * from / length) + '%';
+    block.style.width = (100 * (to - from) / length) + '%';
+    block.title = item.text;
+    block.textContent = to - from > length * 0.04 ? item.text : '';
   }
   function updateTimeline() {
     if (!clip) return;
@@ -141,8 +191,6 @@
     slider.max = String(length);
     find('#cut-length').textContent = clock(length);
     const ticks = find('.cut-scale');
-    const track = find('.cut-track');
-    track.replaceChildren();
     ticks.replaceChildren();
     for (let i = 0; i <= 4; i++) {
       const tick = document.createElement('span');
@@ -150,26 +198,14 @@
       ticks.append(tick);
     }
     rows = Array.from(cues.children, row => {
-      const read = name => row.querySelector('[data-cue-' + name + ']').value;
-      const from = Number(read('start'));
-      const to = Number(read('end'));
-      const text = read('text').trim();
-      const original = clip.timedCaptions?.[row.dataset.origIdx];
-      if (text && length && to > from && from < length && to > 0) {
-        const block = document.createElement('span');
-        block.style.left = (100 * Math.max(0, from) / length) + '%';
-        block.style.width = (100 * (Math.min(length, to) - Math.max(0, from)) / length) + '%';
-        block.title = text;
-        if (to - from > length * 0.04) block.textContent = text;
-        track.append(block);
-      }
-      return {row, from, to, text, original};
+      const item = {row, block:document.createElement('span'), original:clip.timedCaptions?.[row.dataset.origIdx]};
+      updateRow(item);
+      return item;
     });
+    track.replaceChildren(...rows.map(item => item.block));
     find('.cut-labels span').textContent = rows.length === 1 ? '1 caption' : rows.length + ' captions';
-    currentLine = undefined;
-    overlay.replaceChildren();
     updateFrame();
-    updatePosition();
+    updatePosition(false, true);
   }
 
   // Use the clip's existing framing data in the source preview.
@@ -185,35 +221,58 @@
     }
     return ratio.value === '9:16' && Number.isFinite(center) ? Math.max(0, Math.min(100, center)) : 50;
   }
-  function updatePosition(followSeek = false) {
+  function renderLine(line) {
+    if (!line || style.value === 'none') {
+      overlay.replaceChildren();
+      return;
+    }
+    // Match saveClipEdits. Only the original transcript knows which word
+    // was spoken. Edited and manually added text is a whole timed line.
+    const cue = line.original?.text === line.text ? line.original
+      : {text:line.text, layoutText:line.text, activeIndex:-1};
+    const placement = clip.template === 'podcast' ? 'podcast-heading' : 'bottom';
+    const p = window.studioCaptionPresentation(cue, style.value, placement);
+    media.style.setProperty('--caption-y', (p.y / 19.2) + '%');
+    // ASS uses a 1920-unit script height for every output aspect ratio.
+    overlay.style.setProperty('--cut-size', (p.size / 19.2) + 'cqh');
+    overlay.style.setProperty('--cut-stroke', (2 * p.outline / 19.2) + 'cqh');
+    overlay.innerHTML = p.words.length ? renderCaptionCue({ presentation:p }) : '';
+  }
+  function updatePosition(followSeek = false, refresh = false) {
     if (!clip) return;
     const length = duration();
-    const time = Math.max(0, Math.min(length, sourceTime() - Number(start.value)));
-    if (!video.paused && time >= length) video.pause();
+    const time = Math.max(0, Math.min(length, seconds(sourceTime() - Number(start.value))));
+    if (!video.paused && time >= length) {
+      video.pause();
+      if (sourceTime() > Number(end.value)) video.currentTime = Math.max(0, Number(end.value) - offset);
+    }
     const pos = length ? 100 * time / length : 0;
     timeline.style.setProperty('--cut-pos', pos + '%');
     slider.value = String(time);
-    find('#cut-time').textContent = clock(time);
+    const label = clock(time);
+    if (timeLabel.textContent !== label) timeLabel.textContent = label;
     video.style.objectPosition = cropAt(sourceTime() - clip.startTime) + '% center';
-    const line = rows.find(item => time >= item.from && time < item.to);
-    if (currentLine === line && !followSeek) return;
-    currentLine = line;
-    for (const item of rows) item.row.classList.toggle('is-playing', item === line);
+    const line = time < length ? rows.find(item => item.text && time >= item.from && time < item.to) : undefined;
+    if (line !== currentLine) {
+      currentLine?.row.classList.remove('is-playing');
+      currentLine = line;
+      currentLine?.row.classList.add('is-playing');
+      refresh = true;
+    }
+    if (refresh) renderLine(line);
+    if (!refresh && !followSeek) return;
     if (line && !lines.hidden && (!video.paused || followSeek) && !cues.contains(document.activeElement)) {
       const box = line.row.getBoundingClientRect();
       const panel = cues.getBoundingClientRect();
       if (box.bottom > panel.bottom || box.top < panel.top) cues.scrollTop += box.top - panel.top - 8;
     }
-    if (!line || style.value === 'none') { overlay.replaceChildren(); return; }
-    const original = line.original;
-    const unchanged = original?.text === line.text && style.value === clip.captionStyle;
-    overlay.innerHTML = renderCaptionCue(unchanged ? original : {
-      text: line.text, activeIndex: original?.activeIndex ?? -1
-    });
   }
   function seek(relative) {
+    if (!clip || !Number.isFinite(relative)) return;
     const at = Math.max(0, Math.min(duration(), relative));
-    video.currentTime = Math.max(0, Number(start.value) + at - offset);
+    const target = Number(start.value) + at;
+    pendingSeek = video.readyState ? null : target;
+    if (pendingSeek === null) video.currentTime = Math.max(0, target - offset);
     updatePosition(true);
   }
   function play() {
@@ -234,18 +293,25 @@
   video.onloadedmetadata = () => {
     if (!clip) return;
     notice.textContent = '';
-    seek(0);
+    video.playbackRate = Number(find('#cut-rate').value);
+    seek((pendingSeek ?? Number(start.value)) - Number(start.value));
   };
+  function loadSource() {
+    pendingSeek = sourceTime();
+    bounded = false;
+    offset = 0;
+    video.src = clip.videoUrl;
+  }
   video.onerror = () => {
     if (!clip) return;
-    if (video.getAttribute('src') === clip.previewUrl && clip.videoUrl && clip.videoUrl !== clip.previewUrl) {
-      offset = 0;
-      video.src = clip.videoUrl;
+    if (bounded && clip.videoUrl && clip.videoUrl !== clip.previewUrl) {
+      loadSource();
       return;
     }
     notice.textContent = 'This preview is unavailable. The source may have expired.';
   };
   video.onplay = () => {
+    cancelAnimationFrame(frame);
     find('#cut-play').setAttribute('aria-label','Pause');
     body.classList.add('is-playing');
     tick();
@@ -257,6 +323,9 @@
     updatePosition();
   };
   video.onseeked = () => updatePosition();
+  video.ontimeupdate = () => {
+    if (document.hidden || video.paused) updatePosition();
+  };
   video.onclick = togglePlay;
   find('#cut-play').onclick = togglePlay;
   find('#cut-back').onclick = () => step(-5);
@@ -273,7 +342,9 @@
   });
   window.ceSeekCue = button => {
     const line = button.closest('.ce-cue');
-    seek(Number(line.querySelector('[data-cue-start]').value));
+    const at = line.querySelector('[data-cue-start]').valueAsNumber;
+    if (!Number.isFinite(at) || at >= duration() || line.querySelector('[data-cue-end]').valueAsNumber <= 0) return;
+    seek(at);
     play();
   };
 
@@ -283,104 +354,203 @@
     Array.from(cues.children).forEach((row, index) => {
       for (const key of ['start', 'end']) {
         const input = row.querySelector('[data-cue-' + key + ']');
-        input.step = '0.01';
+        input.step = '0.001';
         const value = state[index]?.[key];
-        if (value !== undefined) input.value = String(Number(Number(value).toFixed(3)));
+        if (value !== undefined) input.value = value === '' ? '' : String(seconds(Number(value)));
       }
     });
   }
+  // Commit a single undo entry when typing starts, so Ctrl+Z and the
+  // button both work before blur. Transport state never enters history.
+  function snapshot() {
+    ceFocusSnapshot = JSON.stringify(ceCollectState());
+  }
+  window.ceBindHistory = () => {
+    if (modal.dataset.ceHistoryBound) return;
+    modal.dataset.ceHistoryBound = '1';
+    const panel = find('.cut-panel');
+    panel.addEventListener('input', () => {
+      if (!ceFocusSnapshot) return;
+      ceHistory.undo.push(ceFocusSnapshot);
+      if (ceHistory.undo.length > 50) ceHistory.undo.shift();
+      ceHistory.redo = [];
+      ceFocusSnapshot = null;
+      ceSyncHistoryButtons();
+    });
+    panel.addEventListener('change', snapshot);
+    panel.addEventListener('focusout', () => {
+      if (clip && !ceFocusSnapshot) snapshot();
+    });
+    modal.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      // The trim change handler shifts clip-relative captions on blur.
+      // Include this shift in the redo entry even when still typing.
+      if (event.target === start || event.target === end) {
+        event.target.blur();
+        event.target.focus();
+      }
+      if (key === 'y' || event.shiftKey) ceRedo();
+      else ceUndo();
+    });
+  };
+  function refreshRows() {
+    if (!clip) return;
+    cueChanges.takeRecords();
+    updateTimeline();
+    snapshot();
+  }
+  const cueChanges = new MutationObserver(refreshRows);
+  cueChanges.observe(cues, {childList:true});
   window.ceApplyState = state => {
+    const at = sourceTime();
+    const focused = document.activeElement;
+    const rowIndex = rows.findIndex(item => item.row.contains(focused));
+    const fieldIndex = rowIndex < 0 ? -1 : Array.from(rows[rowIndex].row.children).indexOf(focused);
     renderState(state);
     restorePrecision(state.cues);
     startAnchor = Number(start.value);
-    updateTimeline();
-    seek(0);
+    refreshRows();
+    seek(at - startAnchor);
+    if (rowIndex >= 0) (rows[rowIndex]?.row.children[fieldIndex] || add).focus();
+  };
+  window.ceAddCue = () => {
+    cePushHistory();
+    const length = duration();
+    const last = Math.max(0, ...rows.map(item => item.to || 0));
+    const from = last < length ? last : Math.max(0, length - 2);
+    const to = Math.min(length, seconds(from + 2));
+    cues.insertAdjacentHTML('beforeend', ceCueRow({ start:from, end:to, text:'' }, null));
+    const row = cues.lastElementChild;
+    row.querySelector('[data-cue-start]').value = from;
+    row.querySelector('[data-cue-end]').value = to;
+    for (const input of row.querySelectorAll('input[type=number]')) input.step = '0.001';
+    refreshRows();
+    row.querySelector('[data-cue-text]').focus();
+    seek(from);
   };
   // Cue timestamps are clip-relative. Move the relative origin on a trim
   // so the same syllable still appears at the same source frame.
   function trimChanged() {
-    if (!start.value || !end.value || duration() <= 0) return;
+    if (!start.value || Number(start.value) < 0) return;
     const delta = startAnchor - Number(start.value);
     if (delta) {
       for (const row of cues.children) {
         for (const input of row.querySelectorAll('[data-cue-start],[data-cue-end]')) {
-          input.value = (Number(input.value) + delta).toFixed(2);
+          if (input.value) input.value = seconds(Number(input.value) + delta);
         }
       }
       startAnchor = Number(start.value);
     }
-    if (clip.previewUrl && clip.videoUrl && (Number(start.value) < clip.startTime || Number(end.value) > clip.endTime)) {
-      offset = 0;
-      if (video.getAttribute('src') !== clip.videoUrl) video.src = clip.videoUrl;
+    if (bounded && clip.videoUrl && (Number(start.value) < clip.startTime || Number(end.value) > clip.endTime)) {
+      loadSource();
     }
+    video.pause();
     updateTimeline();
     seek(0);
   }
   start.onchange = end.onchange = trimChanged;
-  style.onchange = ratio.onchange = updateTimeline;
-  cues.addEventListener('input', updateTimeline);
-  new MutationObserver(updateTimeline).observe(cues, {childList:true});
+  style.onchange = ratio.onchange = () => {
+    updateFrame();
+    updatePosition(false, true);
+  };
+  quality.onchange = cleanup.onchange = updateFrame;
+  title.oninput = () => { project.textContent = title.value.trim() || clip.title || 'Untitled clip'; };
+  cues.addEventListener('input', event => {
+    const row = event.target.closest('.ce-cue');
+    const item = rows.find(line => line.row === row);
+    if (!item) return;
+    updateRow(item);
+    updatePosition(false, item === currentLine);
+  });
 
   window.openClipEditor = index => {
     clip = generatedClips[index];
     if (!clip) return;
     for (const playing of document.querySelectorAll('video')) if (!playing.paused) playing.pause();
     openOriginal(index);
-    project.textContent = clip.title || 'Untitled clip';
     start.value = clip.startTime;
     end.value = clip.endTime;
     startAnchor = Number(start.value);
-    offset = clip.previewUrl ? Number(clip.startTime) : 0;
+    bounded = Boolean(clip.previewUrl);
+    offset = bounded ? Number(clip.startTime) : 0;
+    pendingSeek = startAnchor;
+    ratio.disabled = ['podcast','gameplay'].includes(clip.template);
+    if (ratio.disabled) ratio.value = '9:16';
     restorePrecision(clip.timedCaptions || []);
     switchTab(tabs[0]);
     cues.scrollTop = 0;
+    trim.scrollTop = 0;
     notice.textContent = 'Loading preview…';
     video.src = clip.previewUrl || clip.videoUrl || activeVideoUrl;
     find('#cut-rate').value = '1';
-    updateTimeline();
+    refreshRows();
   };
 
   new MutationObserver(() => {
     if (!modal.classList.contains('hidden')) return;
     clip = null;
+    rows = [];
+    currentLine = undefined;
+    // Each open starts with a fresh history. Release the previous transcript
+    // and its input nodes even if the editor is never opened again.
+    cues.replaceChildren();
+    track.replaceChildren();
+    overlay.replaceChildren();
+    ceHistory = { undo:[], redo:[] };
+    ceFocusSnapshot = null;
     video.pause();
     video.removeAttribute('src');
     video.load();
     cancelAnimationFrame(frame);
   }).observe(modal, {attributes:true, attributeFilter:['class']});
 
+  function invalid(field, message) {
+    switchTab(lines.contains(field) ? tabs[0] : tabs[1]);
+    field.focus();
+    field.setCustomValidity(message);
+    field.reportValidity();
+    field.setCustomValidity('');
+  }
   function commit(exportNow) {
     const index = editingClipIdx;
     const edited = generatedClips[index];
     if (!edited || edited !== clip) return;
-    const before = ceCollectState();
     const length = duration();
     if (!start.value || !end.value || Number(start.value) < 0 || length < 15 || length > 60) {
-      switchTab(tabs[1]);
-      start.focus();
-      alert('Choose a clip between 15 and 60 seconds.');
-      return;
+      return invalid(!start.value || Number(start.value) < 0 ? start : end, 'Choose a clip between 15 and 60 seconds.');
     }
-    if (Number.isFinite(video.duration) && offset === 0 && !edited.previewUrl && Number(end.value) > video.duration + 0.05) {
-      switchTab(tabs[1]);
-      end.focus();
-      notice.textContent = 'End time exceeds the source length (' + video.duration.toFixed(1) + 's).';
-      return;
+    if (!bounded && Number.isFinite(video.duration) && Number(end.value) > video.duration + 0.05) {
+      return invalid(end, 'End time exceeds the source length (' + video.duration.toFixed(2) + 's).');
     }
     const trimmed = edited.startTime !== Number(start.value) || edited.endTime !== Number(end.value);
-    if (trimmed) {
-      for (const row of rows) {
-        if (row.to <= 0 || row.from >= length) row.row.querySelector('[data-cue-text]').value = '';
+    const outside = [];
+    for (const item of rows) {
+      if (!item.text) continue;
+      if (trimmed && item.original && item.to > item.from && (item.to <= 0 || item.from >= length)) {
+        outside.push(item);
+        continue;
+      }
+      if (!(Math.min(length, item.to) > Math.max(0, item.from))) {
+        const field = !Number.isFinite(item.from) || item.from >= length ? 'start' : 'end';
+        return invalid(item.row.querySelector('[data-cue-' + field + ']'), 'Enter a start and a later end inside the clip.');
       }
     }
     // A trimmed clip no longer matches its bounded preview. Switch to the
     // original source before the results player is rebuilt by saveOriginal.
     const oldPreview = edited.previewUrl;
+    const path = edited.previewPath;
+    const shift = edited.startTime - Number(start.value);
+    if (path && shift) edited.previewPath = path.map(point => ({...point, t:seconds(point.t + shift)}));
     if (trimmed && edited.videoUrl) delete edited.previewUrl;
+    for (const item of outside) item.row.querySelector('[data-cue-text]').value = '';
     saveOriginal();
     if (!modal.classList.contains('hidden')) {
       if (oldPreview) edited.previewUrl = oldPreview;
-      ceApplyState(before);
+      if (path) edited.previewPath = path;
+      for (const item of outside) item.row.querySelector('[data-cue-text]').value = item.text;
       return;
     }
     if (exportNow) {

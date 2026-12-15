@@ -138,8 +138,10 @@ export function buildVideoEncodeArgs(profile, options = {}) {
  * itself (the framing/caption chains are all authored at 1080x1920). Returns
  * an empty array when the profile keeps the native delivery size.
  */
-export function outputSizeArgs(profile) {
-  return profile.width === 1080 && profile.height === 1920
-    ? []
-    : ['-s', `${profile.width}x${profile.height}`];
+export function outputSizeArgs(profile, aspectRatio = '9:16') {
+  if (profile.width === 1080 && profile.height === 1920) return [];
+  const { width, height } = profile;
+  if (aspectRatio === '1:1') return ['-s', `${width}x${width}`];
+  if (aspectRatio === '16:9') return ['-s', `${height}x${width}`];
+  return ['-s', `${width}x${height}`];
 }

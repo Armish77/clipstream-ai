@@ -29,6 +29,7 @@ import { promisify } from 'node:util';
 const execFile = promisify(execFileCb);
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const POSIX = process.platform !== 'win32';
+let shimEnv = {};
 // A permitted source: no YouTube, no bot wall. Only its URL string reaches the
 // worker; the stand-in returns a local H.264/AAC MP4.
 const SOURCE_URL = 'https://archive.org/details/viracut-remote-mode-fixture';
@@ -139,12 +140,26 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     // Stand-in for the Python interpreter. Any local yt-dlp metadata or
     // subtitle request would record "-m yt_dlp" here; the assertion at the end
     // is that nothing does.
-    pythonShim = path.join(fixtureDir, 'fake-python');
-    await fs.writeFile(
-      pythonShim,
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${sentinelLog}"\nexit 2\n`,
-      { mode: 0o755 },
-    );
+    if (POSIX) {
+      pythonShim = path.join(fixtureDir, 'fake-python');
+      await fs.writeFile(pythonShim,
+        `#!/bin/sh\nprintf '%s\\n' "$*" >> "${sentinelLog}"\nexit 2\n`, { mode: 0o755 });
+    } else {
+      // Windows cannot spawn a shebang file. Use the configured Python's
+      // startup hook only in this disposable fixture and its child server.
+      pythonShim = process.env.CLIPSTREAM_PYTHON || 'python';
+      shimEnv = { PYTHONPATH:fixtureDir, PYTHONDONTWRITEBYTECODE:'1' };
+      await fs.writeFile(path.join(fixtureDir, 'sitecustomize.py'), [
+        'import os, sys',
+        `with open(${JSON.stringify(sentinelLog)}, "a", encoding="utf-8") as log:`,
+        '    print(" ".join(sys.orig_argv[1:]), file=log)',
+        'os._exit(2)'
+      ].join('\n'));
+      await assert.rejects(execFile(pythonShim, ['-m','fixture_probe'], {
+        env:{...process.env,...shimEnv}, windowsHide:true
+      }), err => err.code === 2);
+      assert.match(await sentinelInvocations(), /-m fixture_probe/);
+    }
 
     const mp4Path = path.join(fixtureDir, 'fixture.mp4');
     await execFile('ffmpeg', [
@@ -178,6 +193,7 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
         YTDLP_PROXY_URL: 'http://127.0.0.1:9',
         YTDLP_PATH: pythonShim,
         CLIPSTREAM_PYTHON: pythonShim,
+        ...shimEnv,
         CLIPSTREAM_ASR_MODEL: 'tiny',
         YOUTUBE_COOKIES: '',
         YOUTUBE_COOKIES_B64: '',
@@ -219,7 +235,7 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     }
   });
 
-  it('acquires through the worker only, with no local yt-dlp metadata probe', { skip: POSIX ? false : 'POSIX-only python shim' }, async () => {
+  it('acquires through the worker only, with no local yt-dlp metadata probe', async () => {
     remoteMode = 'ok';
     requests = [];
 
@@ -253,7 +269,7 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     }
   });
 
-  it('stops on an explicit source refusal instead of retrying or falling back', { skip: POSIX ? false : 'POSIX-only python shim' }, async () => {
+  it('stops on an explicit source refusal instead of retrying or falling back', async () => {
     remoteMode = 'botwall';
     requests = [];
 

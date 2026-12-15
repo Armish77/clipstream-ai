@@ -115,6 +115,30 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
     return Boolean(user?.isAdmin);
   }
 
+  // Registration happens before FFmpeg writes anything. Only publish the
+  // item to its owner's library after rendering and credit settlement.
+  function finishExport(relPath, ownerId) {
+    const item = record(relPath);
+    if (!ownerId || !item || item.kind !== 'export' || item.ownerId !== ownerId || item.legacy) return;
+    item.finishedAt = Date.now();
+    save();
+  }
+
+  function finishedExports(ownerId) {
+    if (!ownerId || !exportsDir) return [];
+    loadFromDisk();
+    return Object.entries(records)
+      .filter(([key, rec]) => rec?.ownerId === ownerId && rec.kind === 'export' &&
+        !rec.legacy && Number.isFinite(rec.finishedAt) && /^\/exports\/clipvoro-\d+-[a-f0-9]{8}\.mp4$/.test(key))
+      .sort((a,b) => b[1].finishedAt - a[1].finishedAt)
+      .slice(0, 50)
+      .flatMap(([key, rec]) => {
+        const name = path.basename(key);
+        const stat = fs.lstatSync(path.join(exportsDir, name), { throwIfNoEntry:false });
+        return stat?.isFile() && stat.size ? [{ name, size:stat.size, finishedAt:rec.finishedAt }] : [];
+      });
+  }
+
   // Access grants recorded on a record (kind 'source' only — see header).
   // Older records on disk may not carry the field yet; treat it as empty.
   function grantsOf(rec) {
@@ -235,5 +259,5 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
     return { added, pruned };
   }
 
-  return { register, record, canAccess, canMint, grantAccess, hasGrant, linkBind, revokeLinks, backfill, keyOf };
+  return { register, record, canAccess, canMint, grantAccess, hasGrant, linkBind, revokeLinks, backfill, keyOf, finishExport, finishedExports };
 }

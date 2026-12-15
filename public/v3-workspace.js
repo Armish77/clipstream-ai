@@ -16,9 +16,78 @@
     cv3CloseSheet();
   }
 
+  let libraryRequest = 0;
+  window.refreshFinishedExports = async () => {
+    const request = ++libraryRequest;
+    const section = byId('finished-exports');
+    const list = byId('finished-list');
+    list.replaceChildren();
+    section.hidden = !currentUser;
+    if (!currentUser) return;
+    list.textContent = 'Checking available exports…';
+    try {
+      const res = await fetch('/api/library/exports', {cache:'no-store'});
+      const result = await safeReadJson(res);
+      if (libraryRequest !== request) return;
+      if (!res.ok || !Array.isArray(result.files)) throw Error();
+      list.replaceChildren();
+      if (!result.files.length) list.textContent = 'No completed downloads available. Save a local copy when you export.';
+      for (const file of result.files) {
+        const row = document.createElement('div');
+        const link = document.createElement('a');
+        link.download = file.name;
+        link.href = '/exports/' + encodeURIComponent(file.name);
+        link.textContent = 'Download MP4';
+        const title = new Date(file.finishedAt).toLocaleString();
+        link.setAttribute('aria-label', 'Download export from ' + title);
+        row.append(title + ' · ' + (file.size/1048576).toFixed(1) + ' MB', link);
+        list.append(row);
+      }
+    } catch {
+      if (request === libraryRequest) list.textContent = 'Could not load exports. Use Refresh clips to retry.';
+    }
+  };
+
+  // An account switch must retire private media, including hidden players,
+  // drafts and late callbacks from the previous session.
+  window.clearWorkspaceMedia = () => {
+    libraryRequest++;
+    byId('finished-exports').hidden = true;
+    stopPreview();
+    cv3ClearStageClip();
+    previewObserver?.disconnect();
+    if (exportWait) cancelExportWait();
+    if (isClipProcessing()) hideProgress();
+    for (const id of ['clip-editor-modal','caption-modal','credits-modal']) {
+      if (!byId(id).classList.contains('hidden')) cvDialogClose(id);
+    }
+    for (const id of ['home-stage-video','podcast-preview-video']) {
+      const player = byId(id);
+      player.pause();
+      player.removeAttribute('src');
+      player.removeAttribute('poster');
+      player.load();
+    }
+    for (const id of ['finished-list','clips-grid','home-recent-list','my-vod-clips','my-live-clips','podcast-clips-grid','ce-captions']) byId(id).replaceChildren();
+    results.classList.add('hidden');
+    byId('podcast-results').classList.add('hidden');
+    for (const id of ['vod-url','podcast-url','podcast-file','ce-title']) byId(id).value = '';
+    pendingUploadFile = null;
+    generatedClips = [];
+    activeVideoUrl = '';
+    cv3SelectedClip = -1;
+    currentHeatMap = null;
+    for (const key of Object.keys(clipExtras)) delete clipExtras[key];
+    clearVodPreview();
+    window.studioUploadChanged();
+    cv3RenderRecent();
+    if (currentPage === 'clips') renderMyClips();
+  };
+
   window.studioPageChanged = page => {
     byId('studio-place').textContent = pageTitles[page] || 'Workspace';
     if (page !== 'vod') stopPreview();
+    else if (!results.classList.contains('hidden')) byId('back-to-projects').click();
     if (page !== 'live') byId('demo-video')?.pause();
     window.scrollTo(0, 0);
   };
@@ -151,6 +220,9 @@
   byId('back-to-projects').onclick = () => {
     stopPreview();
     cv3ClearStageClip();
+    const player = byId('home-stage-video');
+    player.removeAttribute('src');
+    player.load();
     results.classList.add('hidden');
     window.scrollTo(0,0);
   };
@@ -167,10 +239,10 @@
   async function openSample() {
     byId('workspace-help').close();
     if (loadingSample || !byId('progress-card').classList.contains('hidden')) return;
-    goToPage('vod');
     if (generatedClips.length && !generatedClips[0].isStudioDemo) {
       if (!confirm('Replace the current results with the sample? Download your edits first.')) return;
     }
+    goToPage('vod');
     loadingSample = true;
     const progress = byId('progress-card');
     progress.dataset.sample = 'true';
@@ -189,7 +261,10 @@
         ...clip, isStudioDemo:true, videoUrl:'/v3/interview.mp4', captionStyle:quick.value,
         poster:'/v3/clip-' + index + '.jpg', framingStyle:'center', captionText:clip.timedCaptions.map(cue => cue.text).join(' ')
       }));
-      for (const clip of clips) clip.captionStyle = quick.value;
+      for (const clip of clips) {
+        clip.captionStyle = quick.value;
+        for (const cue of clip.timedCaptions) cue.presentation = window.studioCaptionPresentation(cue, clip.captionStyle);
+      }
       activeVideoUrl = clips[0].videoUrl;
       setProgress(100);
       renderClips(clips,'NASA · 60 seconds with Jessica Meir',null);

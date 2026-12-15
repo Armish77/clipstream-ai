@@ -1,6 +1,6 @@
 // V2 preview-deployment fixes (2026-12-02), pinned as DOM/contract tests:
 //  FIX 1 — Home stage defaults to a real, properly framed sample CLIP
-//          (autoplay/muted/loop video with burned-in captions), not the
+//          (muted loop with burned-in captions, started on selection), not the
 //          poorly framed NASA still + mismatched Hinglish overlay line.
 //          The caption-style switcher keeps working via the poster-frame
 //          demo state, and a "Sample clip" affordance returns to the video.
@@ -18,11 +18,15 @@ import fs from 'fs';
 
 const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 
-test('FIX1: home stage defaults to the sample clip video (autoplay, muted, loop)', () => {
+test('FIX1: home stage retains its muted sample and plays it only when requested', () => {
   const m = html.match(/<video id="home-stage-video"[^>]*>/);
   assert.ok(m, 'stage video element exists');
   assert.ok(m[0].includes('src="/sample-clip.mp4"'), 'stage video defaults to the sample clip asset');
-  for (const attr of ['autoplay', 'muted', 'loop', 'playsinline']) {
+  assert.doesNotMatch(m[0], /\bautoplay\b/, 'the hidden V3 stage must not download and play a video at startup');
+  assert.match(m[0], /preload="none"/);
+  const sample = html.slice(html.indexOf('function cv3ShowSample()'), html.indexOf('function cv3SetStageVideo('));
+  assert.match(sample, /vid\.play\(\)/, 'choosing the sample starts playback');
+  for (const attr of ['muted', 'loop', 'playsinline']) {
     assert.ok(m[0].includes(attr), `stage video carries ${attr}`);
   }
   assert.ok(!m[0].includes('class="hidden"'), 'sample video is visible by default');

@@ -804,7 +804,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       </div>
       <div class="cv3-stage" id="home-stage">
         <img id="home-stage-img" class="hidden" src="/img-poster-sample.jpg" alt="Sample frame with caption style preview">
-        <video id="home-stage-video" src="/sample-clip.mp4" poster="/img-poster-sample.jpg" playsinline autoplay muted loop preload="none" aria-label="Sample clip — a real Clipvoro clip with captions burned in"></video>
+        <video id="home-stage-video" src="/sample-clip.mp4" poster="/img-poster-sample.jpg" playsinline muted loop preload="none" aria-label="Sample clip — a real Clipvoro clip with captions burned in"></video>
         <div id="home-stage-selected-caption" class="caption-overlay cv-selected-caption" hidden><span class="caption-text" id="home-stage-selected-text"></span></div>
         <div class="cv3-capline" id="home-stage-capline" style="display:none"><span id="home-stage-caption">yeh moment sabko hasa dega, pakka</span></div>
       </div>
@@ -939,7 +939,7 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
       <button type="button" id="demo-toggle-btn" onclick="toggleLiveDemo()" class="ml-auto px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition">Hide demo</button>
     </div>
     <div class="relative rounded-xl overflow-hidden bg-black">
-      <video id="demo-video" class="w-full aspect-video" src="/demo/demo-stream.mp4" preload="metadata" playsinline controls></video>
+      <video id="demo-video" class="w-full aspect-video" src="/demo/demo-stream.mp4" preload="none" playsinline controls></video>
       <div id="demo-caption" class="absolute left-0 right-0 bottom-10 text-center px-4 pointer-events-none" style="display:none">
         <span id="demo-caption-text" class="inline-block bg-black/70 text-white font-bold text-sm sm:text-base px-3 py-1 rounded-lg"></span>
       </div>
@@ -998,16 +998,25 @@ function demoDraw(){ const c=document.getElementById('demo-wave'), v=document.ge
   DEMO_HIGHS.forEach(h=>{ x.fillStyle='rgba(251,191,36,0.15)'; x.fillRect(h.start*bw,0,h.duration*bw,H); });
   DEMO_LOUD.forEach((db,i)=>{ const mag=Math.max(0.06,Math.min(1,(db+34)/16)); x.fillStyle = (i<=t) ? '#D3B078' : 'rgba(255,255,255,0.28)'; const bh=mag*(H-16); x.fillRect(i*bw+1,(H-bh)/2,Math.max(1,bw-2),bh); });
   x.fillStyle='#f87171'; x.fillRect(t*bw,0,2,H); }
-function demoSeek(s){ const v=document.getElementById('demo-video'); if(!v) return; v.currentTime=s; v.play(); demoFeed('▶ Previewing highlight at '+demoFmt(s)); }
+function playDemoAt(seconds) {
+  const video = document.getElementById('demo-video');
+  if (!video) return;
+  video.currentTime = seconds;
+  video.play().catch(error => {
+    // A reset or collapse can intentionally interrupt a pending seek.
+    if (error.name !== 'AbortError') demoFeed('Could not play the sample. Try the player controls.');
+  });
+}
+function demoSeek(s){ playDemoAt(s); demoFeed('▶ Previewing highlight at '+demoFmt(s)); }
 function demoClipNow(){ const v=document.getElementById('demo-video'); if(!v) return; const end=Math.floor(v.currentTime); if(end<4){ demoFeed('Play the demo stream for a few seconds first, then Clip Now.'); return; } const start=Math.max(0,end-12); demoClipCount++;
   const grid=document.getElementById('demo-cards'); const b=document.createElement('button'); b.type='button'; b.className='text-left bg-white/5 hover:bg-white/10 border border-brand/40 rounded-xl p-3 transition';
   b.innerHTML='<div class="text-[11px] font-bold text-brand-300">✂ YOUR MANUAL CLIP '+demoClipCount+'</div><div class="text-sm font-bold text-white mt-1">'+demoFmt(start)+' → '+demoFmt(end)+'</div><div class="text-[11px] text-zinc-400 mt-0.5">Tap to preview · on a real stream this renders as a captioned 9:16 clip</div>';
   b.onclick=()=>demoSeek(start); grid.appendChild(b); demoFeed('✂ Manual clip created: '+demoFmt(start)+' → '+demoFmt(end)); }
-function demoReplay(){ const v=document.getElementById('demo-video'); if(!v) return; demoFired=new Set(); v.currentTime=0; v.play(); }
+function demoReplay(){ demoFired=new Set(); playDemoAt(0); }
 function demoReset(){ const v=document.getElementById('demo-video'); if(!v) return; v.pause(); v.currentTime=0; demoFired=new Set(); demoClipCount=0; document.getElementById('demo-feed').innerHTML=''; document.querySelectorAll('#demo-cards > button:nth-child(n+4)').forEach(el=>el.remove()); demoDraw(); }
 document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementById('demo-video'); if(!v) return; demoDraw();
   v.addEventListener('timeupdate',()=>{ demoDraw(); const t=v.currentTime;
-    DEMO_HIGHS.forEach((h,i)=>{ if(t>=h.start && !demoFired.has(i)){ demoFired.add(i); demoFeed('⚡ AI highlight detected at '+demoFmt(h.start)+' — engagement +'+h.pct+'% vs the stream average. A captioned clip would be cut here.'); } });
+    DEMO_HIGHS.forEach((h,i)=>{ if(t>=h.start && !demoFired.has(i)){ demoFired.add(i); demoFeed('Sample highlight at '+demoFmt(h.start)+' · '+h.duration+' seconds'); } });
     const cue=DEMO_CUES.find(c=>t>=c.start && t<=c.end); const bar=document.getElementById('demo-caption'), txt=document.getElementById('demo-caption-text');
     if(cue){ bar.style.display='block'; txt.textContent=cue.text; } else bar.style.display='none'; });
   v.addEventListener('play',()=>demoFeed('● Demo stream playing — watch the waveform for engagement peaks.'));
@@ -1451,6 +1460,10 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
       </button>
     </div>
 
+    <section id="finished-exports" hidden aria-labelledby="finished-title">
+      <h4 id="finished-title">Completed exports</h4>
+      <div id="finished-list" role="status"></div>
+    </section>
     <!-- Live clips list -->
     <div class="space-y-3">
       <div class="flex items-center gap-2">
@@ -1777,11 +1790,11 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 </div>
 
 <!-- Policy / Legal Modal -->
-<div id="policy-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+<div id="policy-modal" role="dialog" aria-modal="true" aria-labelledby="policy-modal-title" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" onclick="if(event.target===this)cvDialogClose('policy-modal')">
   <div class="bg-white text-[#18161E] border border-[#E5E2EE] rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
     <div class="flex items-center justify-between border-b border-[#E5E2EE] pb-3">
       <h3 id="policy-modal-title" class="text-base font-bold">Policy</h3>
-      <button type="button" onclick="document.getElementById('policy-modal').classList.add('hidden')" class="text-zinc-500 hover:text-black text-sm font-bold">✕</button>
+      <button type="button" onclick="cvDialogClose('policy-modal')" aria-label="Close policy" class="text-zinc-500 hover:text-black text-sm font-bold">✕</button>
     </div>
     <div id="policy-modal-body" class="text-xs text-[#5C5768] leading-relaxed space-y-2 max-h-[60vh] overflow-y-auto"></div>
   </div>
@@ -2165,8 +2178,10 @@ async function refreshLiveCapabilities() {
   }
   const input = document.getElementById('live-url');
   const start = document.getElementById('live-start-btn');
-  input.disabled = start.disabled = off;
-  if (!local) input.placeholder = off ? 'Live clipping is unavailable' : 'Paste an approved HTTPS livestream URL';
+  input.disabled = off;
+  start.disabled = off || (!local && !liveCapabilities.canStart);
+  input.placeholder = local ? 'Paste a live YouTube, Twitch or Kick URL' : off ? 'Live clipping is unavailable' : 'Paste an approved HTTPS livestream URL';
+  if (!off && document.getElementById('live-error-text')?.textContent === 'Live clipping is currently unavailable.') hideLiveError();
   if (!local) {
     document.getElementById('live-clip-heading').textContent = 'Live Clips';
     document.getElementById('live-clip-description').textContent = 'Export a detected peak or a recent recording window.';
@@ -2228,7 +2243,7 @@ function goToPage(page) {
     if (currentPage === 'live' && liveCapabilities.mode === 'control') resumeRemoteLive();
   });
   else if (liveCapabilities.mode === 'control') clearInterval(livePollTimer);
-  if (page === 'clips') { renderCampaigns(); renderMyClips(); }
+  if (page === 'clips') { renderCampaigns(); if (campaignTab === 'exports') renderMyClips(); }
   if (page === 'studio') renderStudio();
   if (page === 'admin') loadAdminOverview();
   if (page === 'podcast' && !podcastBusy) updatePodcastGameplay('GET');
@@ -2338,18 +2353,24 @@ function cv3SetStageVideo(src, clip, autoplay = true) {
   let base=usingPreview?(Number(clip.startTime)||0):0;
   let from=Number(clip.startTime)-base,to=Number(clip.endTime)-base;
   let frame=0;
+  let lastHtml;
+  const ratio = clip.previewRatio || '9:16';
+  const stage = vid.closest('#home-stage');
+  stage.style.aspectRatio = ratio.replace(':',' / ');
+  stage.dataset.ratio = ratio;
+  vid.setAttribute('aria-label', 'Selected clip preview');
   const seekStart=()=>{try{vid.currentTime=Math.max(0,from);}catch{}};
   const update=()=>{
     const t=vid.currentTime+base-clip.startTime;
     const points=clip.previewPath||[];
     let center=Number(clip.previewCenters?.[0]??50);
     if(points.length){const i=points.findIndex(p=>p.t>t);const a=i<0?points.at(-1):points[Math.max(0,i-1)];const b=i<0?a:points[i];const f=b.cut||b.t<=a.t?0:Math.max(0,Math.min(1,(t-a.t)/(b.t-a.t)));center=Number(a.percent)+f*(Number(b.percent)-Number(a.percent));}
-    vid.style.objectPosition=Math.max(0,Math.min(100,Number.isFinite(center)?center:50))+'% center';
+    vid.style.objectPosition=(ratio === '9:16' ? Math.max(0,Math.min(100,Number.isFinite(center)?center:50)) : 50)+'% center';
     if(!overlay||!caption)return;
     overlay.hidden=false;
     overlay.style.setProperty('--caption-y',((clip.timedCaptions?.[0]?.presentation?.y||1510)/19.2)+'%');
     const next=previewCaptionAt(clip,vid.currentTime+base,vid.seeking||vid.readyState<2);
-    if(caption.innerHTML!==next)caption.innerHTML=next;
+    if (lastHtml !== next) { caption.innerHTML = next; lastHtml = next; }
   };
   const tick=()=>{if(vid.currentTime>=to||vid.currentTime<from-.25)seekStart();update();};
   const ready=()=>{
@@ -2357,12 +2378,19 @@ function cv3SetStageVideo(src, clip, autoplay = true) {
     update();
     if (autoplay) vid.play().catch(()=>{});
   };
-  const onPlay=()=>{document.querySelectorAll('video[id^="vid-"]').forEach(v=>v.pause());};
+  const animate = () => {
+    if (!vid.paused && vid.isConnected) { tick(); frame = requestAnimationFrame(animate); }
+  };
+  const onPause = () => { cancelAnimationFrame(frame); update(); };
+  const onPlay = () => {
+    document.querySelectorAll('video[id^="vid-"]').forEach(v => v.pause());
+    cancelAnimationFrame(frame);
+    animate();
+  };
   const onEnd=()=>{seekStart();vid.pause();update();};
   const onError=()=>{if(usingPreview&&clip.videoUrl&&vid.getAttribute('src')!==clip.videoUrl){usingPreview=false;base=0;from=Number(clip.startTime);to=Number(clip.endTime);vid.src=clip.videoUrl;}};
-  const listeners=[['loadedmetadata',ready],['timeupdate',tick],['seeked',tick],['play',onPlay],['ended',onEnd],['error',onError]];
+  const listeners=[['loadedmetadata',ready],['timeupdate',tick],['seeked',tick],['play',onPlay],['pause',onPause],['seeking',update],['ended',onEnd],['error',onError]];
   listeners.forEach(([ev,fn])=>vid.addEventListener(ev,fn));
-  const animate=()=>{if(!vid.paused)update();frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
   cv3StageCleanup=()=>{cancelAnimationFrame(frame);listeners.forEach(([ev,fn])=>vid.removeEventListener(ev,fn));if(caption)caption.textContent='';};
   vid.src=src;
   if(vid.readyState>=1)ready();
@@ -2629,6 +2657,8 @@ for (const button of document.querySelectorAll('[data-tab-record]')) {
 }
 
 async function startClipping() {
+  if (isClipProcessing()) return;
+  const generation = walletGeneration;
   closeModal();
   const qLang = document.getElementById('vod-quick-lang')?.value;
   const qStyle = document.getElementById('vod-quick-style')?.value;
@@ -2647,13 +2677,14 @@ async function startClipping() {
   setProgressText('Creating clips', 'Transcribing the speech and finding the best moments…');
 
   try {
-    const framingChoice = document.getElementById('opt-framing')?.value || document.getElementById('vod-quick-layout')?.value || chosenFraming || 'face';
+    const framingChoice = document.getElementById('opt-template')?.value === 'speed' ? 'speed' : document.getElementById('opt-framing')?.value || document.getElementById('vod-quick-layout')?.value || chosenFraming || 'face';
     const res = await requestEpisodeClips(pendingUploadFile, urlInput, {
       captionLang: chosenLang, captionStyle: chosenStyle, framingStyle: framingChoice,
       quality: document.getElementById('opt-quality')?.value || 'auto',
       walletId: getWalletId()
     });
     const data = await safeReadJson(res);
+    if (generation !== walletGeneration) return;
     if (!res.ok || data.error || !data.clips?.length) {
       hideProgress();
       showError(data.error || 'No clips were found. Try a longer video with clear speech.');
@@ -2664,6 +2695,12 @@ async function startClipping() {
     window.studioUploadChanged?.();
     setProgress(100);
     setProgressText(`${data.clips.length} clips ready from "${data.videoTitle}"`, `Transcribed and picked from the best moments${data.sourceHeight ? ` · Source: ${data.sourceHeight}p${data.sourceSizeBytes ? ` · ${(data.sourceSizeBytes / 1048576).toFixed(1)} MB` : ''}` : ''}${data.chatInfo ? ` · Chat replay: ${data.chatInfo.totalMessages.toLocaleString()} messages · ${data.chatInfo.spikes.length} spike${data.chatInfo.spikes.length === 1 ? '' : 's'} found` : ''}`);
+    const defaults = {
+      speechCleanup: !!document.getElementById('opt-speech-cleanup')?.checked,
+      template: document.getElementById('opt-template')?.value || 'full',
+      removeSilence: !!document.getElementById('opt-silence')?.checked
+    };
+    for (const clip of data.clips) Object.assign(clip, defaults);
     activeVideoUrl = data.videoUrl;
     if (data.driveSource?.url) {
       const driveStatus = document.getElementById('drive-status');
@@ -2673,12 +2710,11 @@ async function startClipping() {
       if (driveStatus) driveStatus.textContent = `Drive source sync failed: ${data.driveSourceError}`;
     }
 
-    setTimeout(() => {
-      hideProgress();
-      renderClips(data.clips, data.videoTitle, data.heatMap);
-    }, 600);
+    hideProgress();
+    renderClips(data.clips, data.videoTitle, data.heatMap);
 
   } catch (err) {
+    if (generation !== walletGeneration) return;
     hideProgress();
     showError('Network error: ' + err.message);
   }
@@ -2692,6 +2728,7 @@ async function safeReadJson(res) {
 }
 
 async function requestEpisodeClips(file, url, settings) {
+  const generation = walletGeneration;
   if (file) {
     // HTTP headers only accept a limited character set. Keep uploads usable
     // when the local filename contains emoji or non-Latin characters.
@@ -2711,7 +2748,9 @@ async function requestEpisodeClips(file, url, settings) {
   let waits = 0;
   for (let i = 0; i < 480; i++) {
     await new Promise(r => setTimeout(r, 2500));
-    const pollRes = await fetch(`/api/jobs/${encodeURIComponent(initData.jobId)}`);
+    if (generation !== walletGeneration) throw new Error('Session changed. Start again after signing in.');
+    const pollRes = await fetch(`/api/jobs/${encodeURIComponent(initData.jobId)}`, {cache:'no-store'}).catch(() => null);
+    if (!pollRes) continue;
     if (pollRes.status === 502 || pollRes.status === 503 || pollRes.status === 504) continue;
     const job = await safeReadJson(pollRes);
     if (job._nonJson) continue;
@@ -2872,6 +2911,7 @@ podcastURL.addEventListener('input', syncPodcastPreview);
 document.getElementById('podcast-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (podcastBusy) return;
+  const generation = walletGeneration;
   const file = podcastEpisode.files[0];
   const url = podcastURL.value.trim();
   if (!file && !/^https:\/\//i.test(url)) {
@@ -2892,6 +2932,7 @@ document.getElementById('podcast-form').addEventListener('submit', async event =
       quality: document.getElementById('opt-quality')?.value || 'auto'
     });
     const data = await safeReadJson(res);
+    if (generation !== walletGeneration) return;
     if (!res.ok || data.error) throw new Error(data.error || 'Could not process the episode.');
     podcastGrid.replaceChildren();
     for (const clip of data.clips) renderPodcastCard(clip);
@@ -2899,7 +2940,7 @@ document.getElementById('podcast-form').addEventListener('submit', async event =
     document.getElementById('podcast-results').classList.toggle('hidden', !data.clips.length);
     podcastStatus.textContent = data.clips.length ? `${data.clips.length} clip${data.clips.length === 1 ? '' : 's'} ready.` : 'No highlights with timed captions were found in this episode.';
   } catch (error) {
-    renderSourceError(podcastStatus, error.message, 'podcast');
+    if (generation === walletGeneration) renderSourceError(podcastStatus, error.message, 'podcast');
   } finally {
     setPodcastBusy(false);
   }
@@ -2934,7 +2975,15 @@ async function exportPodcastClip(clip, card, previewOnly = false) {
       timedCaptions: clip.timedCaptions, captionStyle: clip.captionStyle || 'podcast',
       hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast', quality: 'high',
       walletId: getWalletId(), guestCapability: clip.exportCapability || undefined
-    }, undefined, previewOnly ? '/api/podcast/preview' : undefined);
+    }, percent => {
+      if (exportGeneration === walletGeneration) status.textContent = (previewOnly ? 'Rendering preview' : 'Exporting') + ' · ' + Math.round(percent) + '%';
+    }, previewOnly ? '/api/podcast/preview' : undefined);
+    if (exportGeneration !== walletGeneration) return;
+    if (!previewOnly) {
+      if (typeof data.credits === 'number') applyWalletUpdate({walletId:getWalletId(),credits:data.credits});
+      void refreshBilling();
+      if (currentPage === 'clips') void renderMyClips();
+    }
     const preview = document.createElement('video');
     preview.className = '';
     preview.src = data.downloadUrl;
@@ -3119,7 +3168,9 @@ function clipExcerpt(clip) {
   return phrases.join(' ');
 }
 
+let previewObserver;
 function renderClips(clips, title, heatMap) {
+  previewObserver?.disconnect();
   // A save redraws the current project. Retain each card's own controls and
   // recorded takes only for that exact project, never for a new upload.
   const sameProject = clips === generatedClips;
@@ -3242,6 +3293,7 @@ function renderClips(clips, title, heatMap) {
           </button>
           <p class="text-[10px] text-zinc-500">Optional — sticker and reaction are burned into the export, like the editor in the reel you sent.</p>
         </div>
+        <label class="flex items-center gap-2 text-xs"><input id="cleanup-${idx}" type="checkbox" ${clip.speechCleanup ? 'checked' : ''}> Remove fillers and shorten pauses</label>
         <div id="wm-row-${idx}" class="hidden items-center justify-between gap-2 px-3 py-2 rounded-xl bg-brand-bg border border-brand-border text-[11px]">
           <label class="inline-flex items-center gap-2 cursor-pointer select-none font-semibold text-zinc-200">
             <input id="wm-remove-${idx}" type="checkbox" onchange="onWatermarkToggle(${idx})" class="rounded accent-[#B98A56] w-3.5 h-3.5">
@@ -3283,6 +3335,18 @@ function renderClips(clips, title, heatMap) {
     const vidBg = document.getElementById(`vid-bg-${idx}`);
     const capSpan = document.getElementById(`caption-${idx}`);
     if (!vid) return;
+    const ratio = document.getElementById('ratio-' + idx);
+    const syncRatio = () => {
+      clip.previewRatio = ratio.value;
+      vid.closest('.cv-result-media').style.aspectRatio = ratio.value.replace(':',' / ');
+      if (ratio.value !== '9:16') vid.style.objectPosition = 'center';
+    };
+    if (clip.template === 'gameplay') { ratio.value = '9:16'; ratio.disabled = true; }
+    syncRatio();
+    ratio.onchange = () => {
+      syncRatio();
+      if (cv3SelectedClip === idx) cv3SelectClip(idx, {autoplay:false,scroll:false});
+    };
     // Element-time window for this card's media (P0c): with a preview
     // rendition the element timeline is [0, duration]; with the source
     // it is [startTime, endTime]. `base` maps element time to source
@@ -3308,15 +3372,22 @@ function renderClips(clips, title, heatMap) {
     vid.closest('.cv-result-media').dataset.style = clip.captionStyle;
     if (clip.isStudioDemo) {
       vid.poster = clip.poster;
-      vid.preload = 'auto';
+      vid.preload = 'none';
       vid.closest('.cv-result-media').classList.add('is-ready');
     }
     vid.addEventListener("loadeddata",()=>vid.closest(".cv-result-media")?.classList.add("is-ready"));
     vid.addEventListener("loadedmetadata", () => {
       if (vid.paused) vid.currentTime = winStart + (clip.isStudioDemo ? 0.72 : 0);
     });
-    if(clip.previewUrl && "IntersectionObserver" in window){const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){vid.preload="metadata";observer.disconnect();}},{rootMargin:"80px"});observer.observe(vid);}
-    vid.currentTime = winStart;
+    if (clip.previewUrl && 'IntersectionObserver' in window) {
+      previewObserver ??= new IntersectionObserver(entries => {
+        for (const entry of entries) if (entry.isIntersecting) {
+          entry.target.preload = 'metadata';
+          previewObserver.unobserve(entry.target);
+        }
+      }, { rootMargin:'80px' });
+      previewObserver.observe(vid);
+    } else if (clip.previewUrl) vid.preload = 'metadata';
     if (vidBg) { vidBg.currentTime = winStart; }
 
     vid.addEventListener('timeupdate', () => {
@@ -3342,10 +3413,8 @@ function renderClips(clips, title, heatMap) {
       document.querySelectorAll('video[id^="vid-"]').forEach(other => {
         if (other === vid || other.paused) return;
         other.pause();
-        const otherBtn = document.getElementById('playbtn-' + other.id.slice(4));
-        if (otherBtn) otherBtn.innerHTML = `<i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>`;
       });
-      window.lucide?.createIcons();
+      syncPlayButton(idx);
     });
     // If the source itself ends inside the clip window, loop back to the
     // clip start (the timeupdate handler covers the mid-file clip end).
@@ -3354,10 +3423,11 @@ function renderClips(clips, title, heatMap) {
       vid.play().catch(() => {});
     });
 
+    let lastHtml;
     const updateCaption = () => {
       if (!capSpan) return;
       const html = previewCaptionAt(clip, vid.currentTime + base, vid.seeking || vid.ended || vid.readyState < 2);
-      if (capSpan.innerHTML !== html) capSpan.innerHTML = html;
+      if (lastHtml !== html) { capSpan.innerHTML = html; lastHtml = html; }
     };
     for (const event of ['loadeddata', 'play', 'pause', 'seeking', 'seeked', 'ended', 'emptied', 'timeupdate']) {
       vid.addEventListener(event, updateCaption);
@@ -3368,9 +3438,10 @@ function renderClips(clips, title, heatMap) {
     // which made preview captions visibly trail the speaker's lips even with
     // correct timings. Poll on animation frames while the clip is playing.
     let lastCropTime;
+    let frame;
     const syncCaptionFrame = () => {
       if (!vid.isConnected) return;
-      if (clip.previewPath?.length && vid.currentTime !== lastCropTime) {
+      if (clip.previewRatio === '9:16' && clip.previewPath?.length && vid.currentTime !== lastCropTime) {
         lastCropTime = vid.currentTime;
         const t = vid.currentTime + base - clip.startTime;
         const points = clip.previewPath;
@@ -3380,10 +3451,17 @@ function renderClips(clips, title, heatMap) {
         const progress = b.cut || b.t <= a.t ? 0 : Math.max(0, (t - a.t) / (b.t - a.t));
         vid.style.objectPosition = `${a.percent + progress * (b.percent - a.percent)}% center`;
       }
-      if (!vid.paused) updateCaption();
-      requestAnimationFrame(syncCaptionFrame);
+      if (!vid.paused) {
+        updateCaption();
+        frame = requestAnimationFrame(syncCaptionFrame);
+      }
     };
-    requestAnimationFrame(syncCaptionFrame);
+    vid.addEventListener('play', () => { cancelAnimationFrame(frame); syncCaptionFrame(); });
+    vid.addEventListener('pause', () => {
+      cancelAnimationFrame(frame);
+      if (vid.isConnected) syncPlayButton(idx);
+    });
+    vid.addEventListener('seeked', () => { if (vid.paused) syncCaptionFrame(); });
   });
   if (clips.length && (sheetOpen || window.matchMedia('(min-width:1024px)').matches)) {
     cv3SelectClip(clips[cv3SelectedClip] ? cv3SelectedClip : 0, {autoplay:false,scroll:false,sheet:sheetOpen});
@@ -3392,21 +3470,30 @@ function renderClips(clips, title, heatMap) {
 }
 
 // ── Video Controls ────────────────────────────────────────────────────────────
+function syncPlayButton(idx) {
+  const video = document.getElementById('vid-' + idx);
+  const button = document.getElementById('playbtn-' + idx);
+  if (!button || !video) return;
+  const action = video.paused ? 'play' : 'pause';
+  button.setAttribute('aria-label', (video.paused ? 'Play' : 'Pause') + ' clip ' + (idx + 1));
+  button.innerHTML = `<i data-lucide="${action}" class="w-3.5 h-3.5 fill-white"></i>`;
+  window.lucide?.createIcons({root:button});
+}
 function togglePlay(idx) {
   const vid = document.getElementById(`vid-${idx}`);
   const vidBg = document.getElementById(`vid-bg-${idx}`);
-  const btn = document.getElementById(`playbtn-${idx}`);
   if (!vid) return;
   if (vid.paused) {
-    vid.play();
+    vid.play().catch(error => {
+      if (error.name === 'AbortError' || !vid.isConnected) return;
+      syncPlayButton(idx);
+      document.getElementById('timecode-' + idx).textContent = 'Unavailable';
+    });
     if (vidBg) vidBg.play().catch(()=>{});
-    btn.innerHTML = `<i data-lucide="pause" class="w-3.5 h-3.5 fill-white"></i>`;
   } else {
     vid.pause();
     if (vidBg) vidBg.pause();
-    btn.innerHTML = `<i data-lucide="play" class="w-3.5 h-3.5 fill-white"></i>`;
   }
-  window.lucide?.createIcons();
 }
 
 function toggleMute(idx) {
@@ -3418,13 +3505,17 @@ function toggleMute(idx) {
   if (vid.muted) {
     label.textContent = 'Unmute';
     btn.className = 'p-1.5 rounded-lg bg-white/10 border border-white/25 text-zinc-50 transition flex items-center gap-1 text-[11px] font-semibold';
-    btn.querySelector('i').setAttribute('data-lucide', 'volume-x');
   } else {
     label.textContent = 'Mute';
     btn.className = 'p-1.5 rounded-lg bg-green-500/20 border border-green-500/50 text-green-700 transition flex items-center gap-1 text-[11px] font-bold';
-    btn.querySelector('i').setAttribute('data-lucide', 'volume-2');
   }
-  window.lucide?.createIcons();
+  btn.setAttribute('aria-label', label.textContent + ' clip ' + (idx + 1));
+  // Lucide replaces the original i with an svg after the first render.
+  const icon = document.createElement('i');
+  icon.dataset.lucide = vid.muted ? 'volume-x' : 'volume-2';
+  icon.className = 'w-3.5 h-3.5';
+  btn.replaceChildren(icon, label);
+  window.lucide?.createIcons({root:btn});
 }
 
 function seekTo(idx, val) {
@@ -3566,7 +3657,8 @@ function closeReactionRecorder() {
   document.getElementById('reaction-modal').classList.add('hidden');
 }
 
-async function requestClipExport(settings, onProgress, endpoint = '/api/export-high-res') {
+async function requestClipExport(settings, onProgress, endpoint = '/api/export-high-res', signal) {
+  const generation = walletGeneration;
   const response = await fetch(endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings)
@@ -3577,7 +3669,7 @@ async function requestClipExport(settings, onProgress, endpoint = '/api/export-h
   let gatewayFailures = 0;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 2500));
-    if (window.__exportWaitCancelled) throw new Error('Export waiting cancelled by user.');
+    if (signal?.aborted || generation !== walletGeneration) throw new Error('Export waiting cancelled by user.');
     const poll = await fetch(`/api/export-high-res/${encodeURIComponent(data.jobId)}`, { cache: 'no-store', headers: data.jobToken ? { 'X-Export-Token': data.jobToken } : {} }).catch(() => null);
     if (!poll || [502, 503, 504].includes(poll.status)) {
       // A restarting server answers 502/503 for a while; tolerate about a
@@ -3589,6 +3681,7 @@ async function requestClipExport(settings, onProgress, endpoint = '/api/export-h
     }
     gatewayFailures = 0;
     const job = await safeReadJson(poll);
+    if (signal?.aborted || generation !== walletGeneration) throw new Error('Export waiting cancelled by user.');
     if (!poll.ok || job.status === 'error') throw new Error(job.error || 'Could not check HD export.');
     if (Number.isFinite(job.progress)) onProgress?.(Math.max(0, Math.min(100, job.progress)));
     if (job.status === 'done' && job.downloadUrl) return job;
@@ -3618,7 +3711,16 @@ async function exportClip(idx) {
     return;
   }
 
-  showExportModal(`Exporting Clip ${idx+1}…`, 'Burning captions · 1080×1920 HD · 0%');
+  const aspect = document.getElementById('ratio-' + idx)?.value || '9:16';
+  const square = aspect === '1:1', wide = aspect === '16:9';
+  const size = clip.exportQuality === 'low'
+    ? (square ? '720×720' : wide ? '1280×720' : '720×1280')
+    : (square ? '1080×1080' : wide ? '1920×1080' : '1080×1920');
+  const progressTitle = (clip.captionStyle === 'none' ? 'Rendering video' : 'Burning captions') + ' · ' + size;
+  if (exportWait) return;
+  const wait = new AbortController();
+  exportWait = wait;
+  showExportModal(`Exporting Clip ${idx+1}…`, progressTitle + ' · 0%');
 
   try {
     const data = await requestClipExport({
@@ -3628,15 +3730,15 @@ async function exportClip(idx) {
       captionText: clip.captionText,
       captionStyle: clip.captionStyle || chosenStyle,
       hookTitle: chosenTemplate === 'minimal' ? '' : (clip.title || ''),
-      removeSilence: !!document.getElementById('opt-silence')?.checked,
-      speechCleanup: !!document.getElementById('opt-speech-cleanup')?.checked,
-      template: document.getElementById('opt-template')?.value || 'full',
+      removeSilence: clip.removeSilence,
+      speechCleanup: !!document.getElementById('cleanup-' + idx)?.checked,
+      template: clip.template || 'full',
       timedCaptions: clip.timedCaptions || [],
       sticker: buildStickerPayload(idx),
       reactionId: (clipExtras[idx] && clipExtras[idx].reactionId) || null,
       framingStyle: clip.framingStyle || 'face',
-      aspectRatio: document.getElementById(`ratio-${idx}`)?.value || '9:16',
-      cleanFillers: true,
+      aspectRatio: aspect,
+      cleanFillers: false,
       music: (clipExtras[idx] && clipExtras[idx].music) || null,
       walletId: getWalletId(),
       guestCapability: clip.exportCapability || undefined,
@@ -3645,12 +3747,14 @@ async function exportClip(idx) {
       adToken: adToken || undefined
     }, progress => {
       document.getElementById('export-modal-bar').style.width = progress + '%';
-      document.getElementById('export-modal-desc').textContent = 'Burning captions · 1080×1920 HD · ' + progress + '%';
-    });
+      document.getElementById('export-modal-desc').textContent = progressTitle + ' · ' + progress + '%';
+    }, undefined, wait.signal);
+    if (exportWait !== wait) return;
     hideExportModal();
     if (exportGeneration !== walletGeneration) return;
     if (typeof data.credits === 'number') {try{applyWalletUpdate({walletId:getWalletId(),credits:data.credits});}catch(err){console.warn('Wallet display refresh failed',err);}}
 
+    if (currentPage === 'clips') void renderMyClips();
     if (data.reactionApplied) {
       const s = document.getElementById('drive-status');
       if (s && !data.driveFile?.url) s.textContent = 'Reaction added to your export ✓';
@@ -3673,6 +3777,7 @@ async function exportClip(idx) {
       if (status) status.textContent = `Drive sync failed: ${data.driveError}`;
     }
   } catch (err) {
+    if (exportWait !== wait) return;
     hideExportModal();
     if (/waiting cancelled/.test(err.message)) return;
     if (/0 export credits|Buy a Credit Pack/i.test(err.message)) {
@@ -3723,7 +3828,9 @@ function previewCaptionAt(clip, mediaTime, unavailable) {
   if (unavailable || mediaTime < clip.startTime || mediaTime >= clip.endTime) return '';
   const offset = mediaTime - clip.startTime;
   const cue = clip.timedCaptions?.find(c => offset >= c.start && offset < c.end);
-  return cue?.text ? renderCaptionCue(cue) : '';
+  if (!cue?.text) return '';
+  cue.presentation ??= window.studioCaptionPresentation(cue, clip.captionStyle);
+  return renderCaptionCue(cue);
 }
 
 function renderCaptionCue(cue) {
@@ -3735,7 +3842,7 @@ function renderCaptionCue(cue) {
     }).join('');
     const color = /^#[0-9a-f]{6}$/i.test(p.highlight) ? p.highlight : '#ffffff';
     const font = ['Poppins ExtraBold', 'Archivo Black', 'Bebas Neue', 'Anton', 'Noto Sans Devanagari'].includes(p.font) ? p.font : 'sans-serif';
-    return `<span class="caption-presentation" style="font-size:${Number(p.size) / 10.8}cqw;font-family:'${font}','Nirmala UI',sans-serif;--caption-highlight:${color}">${body}</span>`;
+    return `<span class="caption-presentation" style="--video-size:${Number(p.size) / 19.2}cqh;--video-stroke:${2 * Number(p.outline) / 19.2}cqh;font-family:'ASS ${font}','${font}','Nirmala UI',sans-serif;--caption-highlight:${color}">${body}</span>`;
   }
   const words = String(cue?.text || '').split(/\s+/).filter(Boolean);
   const active = cue?.activeIndex === -1 ? -1 : Math.max(0, Math.min(words.length - 1, Number(cue?.activeIndex) || 0));
@@ -4300,8 +4407,9 @@ function showError(msg) {
 }
 
 // ── Export Modal ──────────────────────────────────────────────────────────────
+let exportWait = null, exportDismiss;
 function showExportModal(title, desc) {
-  window.__exportWaitCancelled = false;
+  clearTimeout(exportDismiss);
   document.getElementById('export-modal-title').textContent = title;
   document.getElementById('export-modal-desc').textContent = desc;
   document.getElementById('export-modal-bar').style.width = '0%';
@@ -4309,12 +4417,14 @@ function showExportModal(title, desc) {
 
 }
 function cancelExportWait() {
-  window.__exportWaitCancelled = true;
+  exportWait?.abort();
+  exportWait = null;
   document.getElementById('export-modal').classList.add('hidden');
 }
 function hideExportModal() {
   document.getElementById('export-modal-bar').style.width = '100%';
-  setTimeout(() => document.getElementById('export-modal').classList.add('hidden'), 400);
+  exportWait = null;
+  exportDismiss = setTimeout(() => document.getElementById('export-modal').classList.add('hidden'), 400);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -5107,26 +5217,104 @@ async function manualLiveClip(seconds) {
 // ── My Clips page ────────────────────────────────────────────────────────────
 // ── Studio: brand kit, share links, scheduler, workspaces ───────────────────
 let pendingScheduleFile = '';
+const studioById = id => document.getElementById(id);
+let studioSession = new AbortController();
+function clearScheduleForm() {
+  pendingScheduleFile = '';
+  studioById('sched-form').classList.add('hidden');
+  studioById('sched-file-label').textContent = '';
+  studioById('sched-title').value = studioById('sched-at').value = '';
+  studioById('sched-platform').selectedIndex = 0;
+}
+function studioControls(anchor, disabled) {
+  studioById(anchor).closest('section').querySelectorAll('input,select,button').forEach(el => el.disabled = disabled);
+}
+function resetStudioSession(message = '') {
+  // Invalidate pending reads as well as clearing already rendered owner data.
+  studioSession.abort();
+  studioSession = new AbortController();
+  clearScheduleForm();
+  for (const id of ['ws-name','brand-name','brand-logo-file','clean-source-hours','clean-export-days','clean-export-mb','clean-live-hours']) {
+    studioById(id).value = '';
+  }
+  studioById('brand-color').value = '#0d9488';
+  studioById('brand-logo-preview').removeAttribute('src');
+  studioById('brand-logo-preview').classList.add('hidden');
+  studioById('clean-enabled').checked = false;
+  for (const id of ['yt-status','storage-status','ws-status','sched-status']) {
+    if (studioById(id)) studioById(id).textContent = '';
+  }
+  for (const id of ['brand-status','exports-list','schedule-list','ws-list','storage-stats']) {
+    studioById(id).textContent = message;
+    studioControls(id, true);
+  }
+}
+async function studioRequest(path, body, signal = studioSession.signal) {
+  const init = {signal, cache:'no-store'};
+  if (body) Object.assign(init, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const response = await fetch('/api/' + path, init);
+  const data = await safeReadJson(response);
+  signal.throwIfAborted();
+  // These routes share the same owner gate. Drive and file sharing have
+  // independent permissions and must not invalidate the whole workspace.
+  if ((response.status === 401 || response.status === 403) && path !== 'share' && path !== 'drive/status') {
+    resetStudioSession('Sign in as the workspace owner to manage this section.');
+    signal.throwIfAborted();
+  }
+  if (!response.ok || data?.error || !data || (body && path !== 'share' && !data.ok)) {
+    throw new Error(data?.error || 'Could not complete this request. Please try again.');
+  }
+  return data;
+}
+async function changeStudio(statusId, path, body, onSuccess) {
+  const status = studioById(statusId);
+  const {signal} = studioSession;
+  if (status.getAttribute('aria-busy') === 'true') return;
+  status.setAttribute('aria-busy','true');
+  status.textContent = 'Working…';
+  studioControls(statusId, true);
+  try {
+    const data = await studioRequest(path, body, signal);
+    status.textContent = '';
+    await onSuccess(data, status);
+  } catch (error) {
+    if (!signal.aborted) status.textContent = error.message || 'Please try again.';
+  } finally {
+    status.removeAttribute('aria-busy');
+    if (!signal.aborted) studioControls(statusId, false);
+  }
+}
 async function renderStudio() {
+  const {signal} = studioSession;
+  for (const id of ['brand-status','ws-status','sched-status','storage-status']) studioById(id).textContent = '';
+  await Promise.all([refreshExports(), refreshSchedule(), refreshWorkspaces(), refreshStorage(), refreshBrand(),
+    studioRequest('drive/status').then(st => {
+      studioById('yt-status').textContent = st.connected ? (st.youtube ? 'YouTube posting permission granted.' : 'Reconnect Google to grant YouTube posting access.') : 'Google is not connected yet.';
+    }).catch(() => { if (!signal.aborted) studioById('yt-status').textContent = 'Could not check Google access.'; })
+  ]);
+}
+async function refreshBrand() {
+  const {signal} = studioSession;
+  studioControls('brand-status', true);
   try {
-    const brand = await (await fetch('/api/brand')).json();
-    document.getElementById('brand-name').value = brand.name || '';
-    document.getElementById('brand-color').value = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#0d9488';
-    const prev = document.getElementById('brand-logo-preview');
-    if (brand.logoUrl) { prev.src = brand.logoUrl; prev.classList.remove('hidden'); } else prev.classList.add('hidden');
-  } catch {}
-  try {
-    const st = await (await fetch('/api/drive/status')).json();
-    document.getElementById('yt-status').textContent = st.connected ? (st.youtube ? 'YouTube posting permission: granted.' : 'YouTube posting permission: not granted yet — reconnect Google from the sidebar to add it.') : 'Google is not connected yet.';
-  } catch {}
-  await refreshExports(); await refreshSchedule(); await refreshWorkspaces(); await refreshStorage();
+    const brand = await studioRequest('brand');
+    studioById('brand-name').value = brand.name || '';
+    studioById('brand-color').value = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#0d9488';
+    const prev = studioById('brand-logo-preview');
+    if (brand.logoUrl) prev.src = brand.logoUrl;
+    else prev.removeAttribute('src');
+    prev.classList.toggle('hidden', !brand.logoUrl);
+    studioControls('brand-status', false);
+  } catch { if (!signal.aborted) studioById('brand-status').textContent = 'Could not load the brand kit.'; }
 }
 function fmtBytes(b) { if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB'; if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB'; if (b >= 1024) return (b / 1024).toFixed(0) + ' KB'; return b + ' B'; }
 async function refreshStorage() {
   const box = document.getElementById('storage-stats');
   if (!box) return;
+  const {signal} = studioSession;
+  studioControls('storage-stats', true);
   try {
-    const data = await (await fetch('/api/storage')).json();
+    const data = await studioRequest('storage');
     const s = data.stats, st = data.settings;
     box.innerHTML = `Sources: <b>${fmtBytes(s.sources.bytes)}</b> (${s.sources.files} files) · Live buffers: <b>${fmtBytes(s.live.bytes)}</b> (${s.live.dirs} sessions) · Exports: <b>${fmtBytes(s.exports.bytes)}</b> (${s.exports.files} files) · <b>Total ${fmtBytes(s.totalBytes)}</b>` + (st.lastRun ? `<br>Last cleanup: ${new Date(st.lastRun.at).toLocaleString()} — removed ${st.lastRun.removed} files, freed ${fmtBytes(st.lastRun.freedBytes)}.` : '<br>No cleanup has run yet.');
     document.getElementById('clean-enabled').checked = !!st.enabled;
@@ -5134,77 +5322,113 @@ async function refreshStorage() {
     document.getElementById('clean-export-days').value = st.exportDays;
     document.getElementById('clean-export-mb').value = st.exportMaxMB;
     document.getElementById('clean-live-hours').value = st.liveHours;
-  } catch { box.textContent = 'Could not load storage info.'; }
+    studioControls('storage-stats', false);
+  } catch { if (!signal.aborted) box.textContent = 'Could not load storage info.'; }
 }
 async function saveCleanupSettings() {
+  for (const field of studioById('storage-stats').closest('section').querySelectorAll('input[type="number"]')) {
+    field.required = true;
+    if (!field.reportValidity()) return;
+  }
   const body = { enabled: document.getElementById('clean-enabled').checked, sourceHours: Number(document.getElementById('clean-source-hours').value), exportDays: Number(document.getElementById('clean-export-days').value), exportMaxMB: Number(document.getElementById('clean-export-mb').value), liveHours: Number(document.getElementById('clean-live-hours').value) };
-  const data = await (await fetch('/api/storage/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-  document.getElementById('storage-status').textContent = data.ok ? 'Saved.' : ('Error: ' + (data.error || 'failed'));
-  if (data.ok) refreshStorage();
+  return changeStudio('storage-status', 'storage/settings', body, (data, status) => {
+    status.textContent = 'Saved.';
+    return refreshStorage();
+  });
 }
 async function runCleanupNow() {
-  document.getElementById('storage-status').textContent = 'Cleaning…';
-  try {
-    const data = await (await fetch('/api/storage/cleanup', { method: 'POST' })).json();
-    document.getElementById('storage-status').textContent = data.ok ? `Done — removed ${data.result.removed} files, freed ${fmtBytes(data.result.freedBytes)}.` : 'Cleanup failed.';
-  } catch { document.getElementById('storage-status').textContent = 'Cleanup failed.'; }
-  refreshStorage(); refreshExports();
+  return changeStudio('storage-status', 'storage/cleanup', {}, ({result}, status) => {
+    status.textContent = `Removed ${result.removed} files and freed ${fmtBytes(result.freedBytes)}.`;
+    return Promise.all([refreshStorage(), refreshExports()]);
+  });
 }
 async function saveBrand() {
   const body = { name: document.getElementById('brand-name').value, color: document.getElementById('brand-color').value };
   const file = document.getElementById('brand-logo-file').files[0];
-  if (file) body.logoDataUrl = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
-  const data = await (await fetch('/api/brand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-  document.getElementById('brand-status').textContent = data.ok ? 'Saved — new exports will use it.' : ('Error: ' + (data.error || 'failed'));
-  if (data.ok) renderStudio();
+  const {signal} = studioSession;
+  if (file) {
+    if (!file.type.startsWith('image/') || file.size > 2 * 1024 ** 2) {
+      studioById('brand-status').textContent = 'Choose an image up to 2 MB.';
+      return;
+    }
+    const reader = new FileReader();
+    try {
+      body.logoDataUrl = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    } catch {
+      if (!signal.aborted) studioById('brand-status').textContent = 'Could not read this logo.';
+      return;
+    }
+    if (signal.aborted) return;
+  }
+  return changeStudio('brand-status', 'brand', body, (data, status) => {
+    studioById('brand-logo-file').value = '';
+    status.textContent = 'Saved. New exports will use this brand kit.';
+    return refreshBrand();
+  });
 }
 async function refreshExports() {
   const box = document.getElementById('exports-list');
   if (!box) return;
+  const {signal} = studioSession;
   try {
-    const response = await fetch('/api/exports');
-    if (response.status === 401 || response.status === 403) {
-      box.textContent = 'Only the workspace owner can manage these exports.';
-      return;
-    }
-    const data = await safeReadJson(response);
+    const data = await studioRequest('exports');
     const exports = data.files.filter(file => !file.name.startsWith('preview-'));
+    if (pendingScheduleFile && !exports.some(f => f.name === pendingScheduleFile)) clearScheduleForm();
     box.innerHTML = exports.length ? exports.map(f => `
       <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
         <span class="text-xs font-mono text-zinc-200 truncate max-w-[260px]">${escapeHtml(f.name)}</span>
-        <span class="text-[10px] text-zinc-500">${(f.size / 1048576).toFixed(1)} MB</span>
+        <span class="text-[10px] text-zinc-500">${fmtBytes(f.size)}</span>
         <span class="ml-auto flex gap-1.5">
           <a href="/exports/${encodeURIComponent(f.name)}" download class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Download</a>
-          <button onclick="shareClip('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button>
-          <button onclick="scheduleFor('${escapeHtml(f.name)}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand text-brand-ink">Schedule</button>
+          <button data-file="${escapeAttribute(f.name)}" onclick="shareClip(this.dataset.file)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button>
+          <button data-file="${escapeAttribute(f.name)}" onclick="scheduleFor(this.dataset.file)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand text-brand-ink">Schedule</button>
         </span>
       </div>`).join('') : '<p class="text-xs text-zinc-500">No exported clips yet.</p>';
-  } catch { box.innerHTML = '<p class="text-xs text-zinc-500">Could not load exports.</p>'; }
+  } catch { if (!signal.aborted) box.innerHTML = '<p class="text-xs text-zinc-500">Could not load exports.</p>'; }
 }
 async function shareClip(filename) {
+  const {signal} = studioSession;
   try {
-    const data = await (await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename }) })).json();
-    if (data.url) { try { await navigator.clipboard.writeText(data.url); } catch {} alert('Share link copied:\n' + data.url); }
-    else alert('Share failed: ' + (data.error || 'unknown error'));
-  } catch (err) { alert('Share failed: ' + err.message); }
+    const data = await studioRequest('share', {filename});
+    if (!data.url) throw new Error('No link was returned.');
+    let copied = false;
+    try { await navigator.clipboard.writeText(data.url); copied = true; } catch {}
+    if (!signal.aborted) alert((copied ? 'Share link copied.\n' : 'Copy this share link.\n') + data.url);
+  } catch (err) { if (!signal.aborted) alert('Share failed. ' + err.message); }
 }
 function scheduleFor(filename) {
+  if (filename !== pendingScheduleFile) clearScheduleForm();
   pendingScheduleFile = filename;
-  const form = document.getElementById('sched-form');
-  if (form) { form.classList.remove('hidden'); document.getElementById('sched-file-label').textContent = filename; }
+  studioById('sched-status').textContent = '';
+  studioById('sched-form').classList.remove('hidden');
+  studioById('sched-file-label').textContent = filename;
+  studioById('sched-platform').focus();
 }
 async function submitSchedule() {
-  const body = { filename: pendingScheduleFile, platform: document.getElementById('sched-platform').value, at: document.getElementById('sched-at').value, title: document.getElementById('sched-title').value };
-  if (!body.filename || !body.at) { alert('Pick a clip and a date/time first.'); return; }
-  const data = await (await fetch('/api/schedule', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-  if (data.ok) { document.getElementById('sched-form').classList.add('hidden'); refreshSchedule(); }
-  else alert('Schedule failed: ' + (data.error || 'unknown error'));
+  const at = new Date(studioById('sched-at').value);
+  if (!pendingScheduleFile || !Number.isFinite(at.getTime())) {
+    studioById('sched-status').textContent = 'Pick a clip and a valid date and time.';
+    studioById('sched-at').focus();
+    return;
+  }
+  // datetime-local belongs to the viewer's timezone, which may differ from the server's.
+  const body = {filename:pendingScheduleFile, platform:studioById('sched-platform').value, at:at.toISOString(), title:studioById('sched-title').value};
+  return changeStudio('sched-status', 'schedule', body, () => {
+    clearScheduleForm();
+    return refreshSchedule();
+  });
 }
 async function refreshSchedule() {
   const box = document.getElementById('schedule-list');
   if (!box) return;
+  const {signal} = studioSession;
   try {
-    const data = await (await fetch('/api/schedule')).json();
+    const data = await studioRequest('schedule');
+    studioControls('schedule-list', false);
     box.innerHTML = data.items.length ? data.items.map(i => `
       <div class="flex flex-wrap items-center gap-2 bg-brand-bg border border-brand-border rounded-xl px-3 py-2.5">
         <span class="text-xs font-semibold text-zinc-100">${escapeHtml(i.platform)}</span>
@@ -5213,32 +5437,39 @@ async function refreshSchedule() {
         <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${i.status === 'posted' ? 'bg-violet-500/15 text-violet-300' : i.status === 'failed' ? 'bg-red-100 text-red-700' : i.status === 'manual' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-800 text-zinc-300'}">${escapeHtml(i.status)}</span>
         ${i.result ? `<span class="text-[10px] text-zinc-500 truncate max-w-[280px]">${escapeHtml(i.result)}</span>` : ''}
         <span class="ml-auto flex gap-1.5">
-          ${i.status === 'queued' || i.status === 'failed' ? `<button onclick="postNow('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Post now</button>` : ''}
-          <button onclick="removeSchedule('${i.id}')" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-red-400">Remove</button>
+          ${i.status === 'queued' || i.status === 'failed' ? `<button data-id="${escapeAttribute(i.id)}" onclick="postNow(this.dataset.id)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">${i.platform === 'youtube' ? 'Post now' : 'Remind now'}</button>` : ''}
+          <button data-id="${escapeAttribute(i.id)}" onclick="removeSchedule(this.dataset.id)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-red-400">Remove</button>
         </span>
       </div>`).join('') : '<p class="text-xs text-zinc-500">Nothing scheduled.</p>';
-  } catch { box.innerHTML = '<p class="text-xs text-zinc-500">Could not load the schedule.</p>'; }
+  } catch { if (!signal.aborted) box.innerHTML = '<p class="text-xs text-zinc-500">Could not load the schedule.</p>'; }
 }
-async function postNow(id) { await fetch('/api/schedule/post-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
-async function removeSchedule(id) { await fetch('/api/schedule/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }); refreshSchedule(); }
+function postNow(id) { return changeStudio('sched-status', 'schedule/post-now', {id}, refreshSchedule); }
+function removeSchedule(id) { return changeStudio('sched-status', 'schedule/remove', {id}, refreshSchedule); }
 async function refreshWorkspaces() {
   const box = document.getElementById('ws-list');
   if (!box) return;
+  const {signal} = studioSession;
+  studioControls('ws-list', true);
   try {
-    const ws = await (await fetch('/api/workspaces')).json();
-    box.innerHTML = ws.list.map(w => `<button onclick="activateWorkspace('${w.id}')" class="text-[11px] font-semibold px-3 py-1.5 rounded-full border ${w.id === ws.active ? 'bg-brand text-brand-ink border-transparent' : 'border-brand-border text-zinc-300'}">${escapeHtml(w.name)}${w.id === ws.active ? ' · active' : ''}</button>`).join('');
-  } catch {}
+    const ws = await studioRequest('workspaces');
+    box.innerHTML = ws.list.map(w => `<button data-id="${escapeAttribute(w.id)}" onclick="activateWorkspace(this.dataset.id)" class="text-[11px] font-semibold px-3 py-1.5 rounded-full border ${w.id === ws.active ? 'bg-brand text-brand-ink border-transparent' : 'border-brand-border text-zinc-300'}">${escapeHtml(w.name)}${w.id === ws.active ? ' · active' : ''}</button>`).join('');
+    studioControls('ws-list', false);
+  } catch { if (!signal.aborted) box.textContent = 'Could not load workspaces.'; }
 }
-async function addWorkspace() {
-  const name = document.getElementById('ws-name').value.trim();
-  if (!name) return;
-  await fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add', name }) });
-  document.getElementById('ws-name').value = '';
-  refreshWorkspaces();
+function addWorkspace() {
+  const name = studioById('ws-name').value.trim();
+  if (!name) {
+    studioById('ws-status').textContent = 'Enter a workspace name.';
+    studioById('ws-name').focus();
+    return;
+  }
+  return changeStudio('ws-status', 'workspaces', {action:'add', name}, () => {
+    studioById('ws-name').value = '';
+    return refreshWorkspaces();
+  });
 }
-async function activateWorkspace(id) {
-  await fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'activate', id }) });
-  refreshWorkspaces();
+function activateWorkspace(id) {
+  return changeStudio('ws-status', 'workspaces', {action:'activate', id}, refreshWorkspaces);
 }
 
 
@@ -5316,7 +5547,27 @@ function openCampaignDetail(id) {
     const list=savedCampaigns().filter(x=>x.id!==id); list.push({...c,notes:document.getElementById('campaign-notes').value});
     try { localStorage.setItem(campaignStorageKey(),JSON.stringify(list)); document.getElementById('campaign-note-status').textContent='Notes saved.'; filterCampaigns(); } catch { document.getElementById('campaign-note-status').textContent='Could not save. Browser storage is unavailable.'; }
   };
-  const use=mode=>{ const input=document.getElementById('campaign-source-url'); let u; try { u=new URL(input.value); } catch {} if(!u || !['http:','https:'].includes(u.protocol)) { input.setCustomValidity('Paste an approved video or live stream link.'); input.reportValidity(); return; } input.setCustomValidity(''); dialog.close(); goToPage(mode); document.getElementById(mode==='live'?'live-url':'vod-url').value=u.href; if(mode==='vod') previewVodUrl(u.href); };
+  const use = mode => {
+    const input = document.getElementById('campaign-source-url');
+    let url;
+    try { url = new URL(input.value); } catch {}
+    if (!url || url.protocol !== 'https:' || url.username || url.password) {
+      input.setCustomValidity('Paste an approved HTTPS video or live stream link.');
+      input.reportValidity();
+      return;
+    }
+    input.setCustomValidity('');
+    dialog.close();
+    goToPage(mode);
+    if (mode === 'vod') {
+      if (pendingUploadFile) document.getElementById('clear-upload').click();
+      document.getElementById('back-to-projects').click();
+    }
+    const target = document.getElementById(mode === 'live' ? 'live-url' : 'vod-url');
+    target.value = url.href;
+    target.dispatchEvent(new Event('input', { bubbles:true }));
+    target.focus();
+  };
   document.getElementById('campaign-source-url').oninput=e=>e.target.setCustomValidity('');
   document.getElementById('campaign-use-vod').onclick=()=>use('vod'); document.getElementById('campaign-use-live').onclick=()=>use('live');
   if(saved) document.getElementById('campaign-remove').onclick=()=>{saveCampaign(id,true);dialog.close();};
@@ -5325,15 +5576,19 @@ function openCampaignDetail(id) {
 document.getElementById('campaigns-grid').addEventListener('click', e=>{ const detail=e.target.closest('[data-campaign-detail]'), save=e.target.closest('[data-campaign-save]'); if(detail) openCampaignDetail(detail.dataset.campaignDetail); if(save) saveCampaign(save.dataset.campaignSave); });
 
 async function renderMyClips() {
+  const generation = walletGeneration;
+  void window.refreshFinishedExports?.();
   const liveBox = document.getElementById('my-live-clips');
   const vodBox = document.getElementById('my-vod-clips');
   if (!liveBox || !vodBox) return;
   try {
     const res = await fetch('/api/live/clips');
     const data = await safeReadJson(res);
+    if (generation !== walletGeneration) return;
     liveBox.innerHTML = !res.ok ? '<p class="text-xs col-span-full" style="color:var(--ink-2)">Live clips are unavailable right now.</p>'
       : (data.clips && data.clips.length) ? data.clips.map(clipCardHtml).join('') : '<p class="text-xs col-span-full" style="color:var(--ink-2)">No live clips yet. Start a live session to create some.</p>';
   } catch { liveBox.innerHTML = '<p class="text-xs col-span-full" style="color:var(--ink-2)">Could not load live clips right now.</p>'; }
+  if (generation !== walletGeneration) return;
   vodBox.innerHTML = generatedClips.length ? generatedClips.map((clip, idx) => `
     <article class="cv4-myclip">
       <div class="thumb">${(clip.previewUrl || clip.videoUrl) ? `<video src="${escapeAttribute(clip.previewUrl || clip.videoUrl)}" ${clip.isStudioDemo ? 'poster="' + escapeAttribute(clip.poster) + '"' : ''} preload="metadata" playsinline aria-label="Clip preview ${idx + 1}"></video>` : ''}
@@ -5475,7 +5730,7 @@ function renderWalletHistory(history) {
   }).join('') : '<li>No activity yet.</li>';
 }
 function applyWalletUpdate(w) {
-  if (!w) return;
+  if (!w || (currentUser?.walletId && w.walletId && w.walletId !== currentUser.walletId)) return;
   if (w.walletId?.startsWith('u_') && w.walletId !== currentUser?.walletId) return;
   if (typeof w.isPaid === 'boolean') {
     window.isPaidUser = w.isPaid;
@@ -5519,11 +5774,12 @@ function applyWalletUpdate(w) {
   if (typeof renderAuthSidebar === 'function') renderAuthSidebar();
 }
 async function refreshBilling() {
+  const revision = refreshBilling.revision = (refreshBilling.revision || 0) + 1;
   try {
     if (!currentUser) {
       const generation = walletGeneration;
       const config = await (await fetch('/api/billing/config')).json();
-      if (currentUser || generation !== walletGeneration) return;
+      if (currentUser || generation !== walletGeneration || revision !== refreshBilling.revision) return;
       billingConfig = config;
     window.clipvoroAdultAdsEnabled = Boolean(config?.adultAdsEnabled);
       renderCreditPacks();
@@ -5537,7 +5793,7 @@ async function refreshBilling() {
     ]);
     const config = await cfgRes.json();
     const wallet = await walRes.json();
-    if (generation !== walletGeneration || owner !== currentUser?.walletId) return;
+    if (generation !== walletGeneration || owner !== currentUser?.walletId || revision !== refreshBilling.revision) return;
     billingConfig = config;
     window.clipvoroAdultAdsEnabled = Boolean(config?.adultAdsEnabled);
     window.clipvoroServerAdEligible = Boolean(wallet?.adEligible);
@@ -5597,6 +5853,7 @@ function closeCreditsModal() {
   cvDialogClose('credits-modal');
 }
 async function fetchRecoveryCode() {
+  const view = window.walletViewEpoch;
   const generation = walletGeneration;
   const res = await fetch('/api/billing/reveal-recovery', {
     method: 'POST',
@@ -5605,7 +5862,7 @@ async function fetchRecoveryCode() {
   });
   const data = await safeReadJson(res);
   if (!res.ok) throw new Error(data.error || 'Could not load your recovery key.');
-  if (generation !== walletGeneration) throw Error('Sign in again to view a recovery key.');
+  if (generation !== walletGeneration || view !== window.walletViewEpoch) throw Error('Reopen your wallet to view a recovery key.');
   return data.recoveryCode || '';
 }
 async function revealRecoveryKey() {
@@ -5634,6 +5891,7 @@ async function copyRecoveryKey() {
   }
 }
 async function restoreWalletCredits() {
+  const generation = walletGeneration;
   const code = document.getElementById('restore-code-input')?.value.trim();
   if (!code) return;
   try {
@@ -5643,7 +5901,9 @@ async function restoreWalletCredits() {
       body: JSON.stringify({ recoveryCode: code })
     });
     const data = await safeReadJson(res);
-    if (!res.ok) throw new Error(data.error || 'Could not restore credits.');
+    if (generation !== walletGeneration) return;
+    if (!res.ok || data._nonJson) throw new Error(data.error || 'Could not restore credits.');
+    if (currentUser?.walletId && data.walletId !== currentUser.walletId) throw Error('Sign out before restoring a guest wallet.');
     applyWalletUpdate(data);
     document.getElementById('restore-code-input').value = '';
     alert(`Restored ${data.credits} credits!`);
@@ -5709,8 +5969,10 @@ async function buyCreditPack(packId) {
 // Billing refresh follows auth bootstrap or an explicit wallet open.
 
 // ── PeakCut-Style Instant URL Preview & Sidebar Streamers ───────────────────
-let oembedTimer = null;
+let oembedTimer = null, oembedRequest;
 function clearVodPreview() {
+  clearTimeout(oembedTimer);
+  oembedRequest?.abort();
   const inp = document.getElementById('vod-url');
   const card = document.getElementById('vod-preview-card');
   if (inp) inp.value = '';
@@ -5718,17 +5980,20 @@ function clearVodPreview() {
 }
 function previewVodUrl(raw) {
   clearTimeout(oembedTimer);
+  oembedRequest?.abort();
   const val = String(raw || '').trim();
   const card = document.getElementById('vod-preview-card');
   if (!val || !/^https:\/\/.+/i.test(val)) {
     if (card) card.classList.add('hidden');
     return;
   }
+  card?.classList.add('hidden');
   oembedTimer = setTimeout(async () => {
     try {
-      const r = await fetch('/api/oembed?url=' + encodeURIComponent(val));
-      const d = await r.json();
-      if (!r.ok || !d.ok) return;
+      const request = oembedRequest = new AbortController();
+      const r = await fetch('/api/oembed?url=' + encodeURIComponent(val), {signal:request.signal});
+      const d = await safeReadJson(r);
+      if (!r.ok || !d.ok || request.signal.aborted || pendingUploadFile || val !== document.getElementById('vod-url').value.trim()) return;
       const thumb = document.getElementById('vod-preview-thumb');
       const title = document.getElementById('vod-preview-title');
       const author = document.getElementById('vod-preview-author');
@@ -5783,7 +6048,7 @@ function openPolicyModal(kind) {
   }[kind] || ['Info', ''];
   title.textContent = content[0];
   body.innerHTML = content[1];
-  modal.classList.remove('hidden');
+  cvDialogOpen('policy-modal');
 }
 
 let editingClipIdx = -1;
@@ -5910,7 +6175,7 @@ function openClipEditor(idx) {
   const qualityEl = document.getElementById('ce-quality');
   if (qualityEl) qualityEl.value = c.exportQuality || 'high';
   const speechEl = document.getElementById('ce-speech-cleanup');
-  if (speechEl) speechEl.checked = !!document.getElementById('opt-speech-cleanup')?.checked;
+  if (speechEl) speechEl.checked = !!document.getElementById('cleanup-' + idx)?.checked;
   document.getElementById('ce-captions').innerHTML = (c.timedCaptions || []).map((cue, i) => ceCueRow(cue, i)).join('');
   ceHistory = { undo: [], redo: [] };
   ceFocusSnapshot = null;
@@ -5943,11 +6208,11 @@ function saveClipEdits() {
   if (!c) return;
   const s = Math.max(0, Number(document.getElementById('ce-start').value));
   const e = Number(document.getElementById('ce-end').value);
-  if (!Number.isFinite(s) || !Number.isFinite(e) || e - s < 15 || e - s > 60) {
+  const duration = Number((e - s).toFixed(2));
+  if (!Number.isFinite(s) || !Number.isFinite(e) || duration < 15 || duration > 60) {
     alert('Clip duration must be between 15 and 60 seconds.');
     return;
   }
-  const duration = Number((e - s).toFixed(1));
   const originals = c.timedCaptions || [];
   const next = [];
   const rows = document.querySelectorAll('#ce-captions .ce-cue');
@@ -5973,6 +6238,13 @@ function saveClipEdits() {
     cue.end = Number(end.toFixed(2));
     cue.text = text;
     if (orig && orig.text !== text) delete cue.presentation;
+    if (!orig || orig.text !== text) {
+      // The ASS renderer prefers layoutText. Never let the old phrase win
+      // over an explicit correction, or infer timing for its new words.
+      cue.layoutText = text;
+      cue.activeIndex = -1;
+      delete cue.words;
+    }
     next.push(cue);
   }
   if (originals.length && !next.length && !confirm('Remove ALL caption lines from this clip?')) return;
@@ -5990,11 +6262,14 @@ function saveClipEdits() {
   const ceRatio = document.getElementById('ce-ratio')?.value;
   if (ratioSel && ceRatio) ratioSel.value = ceRatio;
   c.exportQuality = document.getElementById('ce-quality')?.value || 'high';
-  const speechOpt = document.getElementById('opt-speech-cleanup');
+  const speechOpt = document.getElementById('cleanup-' + editingClipIdx);
   const ceSpeech = document.getElementById('ce-speech-cleanup');
   if (speechOpt && ceSpeech) speechOpt.checked = ceSpeech.checked;
+  if (!next.length) c.captionStyle = 'none';
+  for (const cue of next) cue.presentation ??= window.studioCaptionPresentation(cue, c.captionStyle);
   c.timedCaptions = next;
-  document.getElementById('clip-editor-modal').classList.add('hidden');
+  c.captionText = clipExcerpt(c);
+  cvDialogClose('clip-editor-modal');
   renderClips(generatedClips, document.getElementById('clips-title')?.textContent, currentHeatMap);
 }
 
@@ -6015,7 +6290,7 @@ function cvDialogOpen(id, closeFn) {
     modal.addEventListener('keydown', e => {
       if (e.key === 'Escape') { e.stopPropagation(); cvDialogClose(id); return; }
       if (e.key !== 'Tab') return;
-      const items = [...modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && el.offsetParent !== null);
+      const items = [...modal.querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && el.offsetParent !== null);
       if (!items.length) return;
       const first = items[0], last = items[items.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -6178,13 +6453,17 @@ async function refreshAuth() {
     if (gDiv) gDiv.classList.toggle('hidden', oauthOff);
     renderAuthSidebar();
     if (d.wallet) applyWalletUpdate(d.wallet);
+    if (typeof currentPage !== 'undefined' && currentPage === 'clips') void renderMyClips();
     if (currentUser) void refreshBilling();
+    if (currentUser) void globalThis.claimPendingReferral?.();
+    if (currentUser && typeof currentPage !== 'undefined' && currentPage === 'studio') void renderStudio();
     if (typeof loadTwitchPanel === 'function') loadTwitchPanel();
     return;
   }
 }
 async function submitAuthForm(e) {
   e.preventDefault();
+  const generation = walletGeneration;
   const errEl = document.getElementById('auth-error');
   const btnEl = document.getElementById('auth-submit-btn');
   errEl.classList.add('hidden');
@@ -6202,12 +6481,17 @@ async function submitAuthForm(e) {
       body: JSON.stringify({ email, password, name })
     });
     const d = await safeReadJson(r);
-    if (!r.ok || d.error) throw new Error(d.error || 'Authentication failed.');
+    if (generation !== walletGeneration) return;
+    if (!r.ok || d.error || !d.user) throw new Error(d.error || 'Authentication failed.');
+    walletGeneration++;
     currentUser = d.user;
     if (!currentUser?.isAdmin) walletUnlimited = false;
     renderAuthSidebar();
     if (d.wallet) applyWalletUpdate(d.wallet);
     if (currentUser) void refreshBilling();
+    if (currentUser) void globalThis.claimPendingReferral?.();
+    if (currentUser && typeof currentPage !== 'undefined' && currentPage === 'studio') void renderStudio();
+    if (currentPage === 'clips') void renderMyClips();
     const cb = pendingAuthAction;
     closeAuthModal();
     if (cb) cb();
@@ -6223,6 +6507,10 @@ async function submitAuthForm(e) {
 }
 async function logoutUser() {
   walletGeneration++;
+  window.resetStudioSession?.();
+  window.clearWorkspaceMedia?.();
+  window.clipvoroServerAdEligible = false;
+  window.clipvoroAdultAdsEnabled = false;
   window.clipvoroAdWalletId = null;
   const hadAds = Boolean(window.clipvoroAdScriptLoaded);
   const signout = fetch('/api/auth/logout', { method: 'POST' });
@@ -6571,6 +6859,7 @@ const CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE = false;
 // integrated directly in the page document (see ensureAdsterraResultsBanner).
 // Do not re-introduce a srcdoc/sandboxed wrapper iframe for the banner snippet.
 async function submitAdultAdsAttestation(attested) {
+  const generation = walletGeneration;
   const cb = document.getElementById('adult-ads-attestation-checkbox');
   try {
     const res = await fetch('/api/account/adult-ads-attestation', {
@@ -6578,8 +6867,9 @@ async function submitAdultAdsAttestation(attested) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ attested: Boolean(attested) })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Could not update 18+ attestation.');
+    const data = await safeReadJson(res);
+    if (generation !== walletGeneration) return;
+    if (!res.ok || data._nonJson) throw new Error(data.error || 'Could not update 18+ attestation.');
     if (currentUser) currentUser.adultAdsAttested = Boolean(data.adultAdsAttested);
     window.clipvoroServerAdEligible = Boolean(data.adEligible);
     if (cb) cb.checked = Boolean(data.adultAdsAttested);
@@ -6829,26 +7119,7 @@ function copyReferralLink() {
       localStorage.setItem('viracut_pending_ref', ref.trim());
       params.delete('ref');
       const clean = params.toString();
-      window.history.replaceState({}, '', window.location.pathname + (clean ? `?${clean}` : ''));
-    }
-    const pending = localStorage.getItem('viracut_pending_ref');
-    if (pending) {
-      setTimeout(async () => {
-        try {
-          const r = await fetch('/api/referral/claim', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ walletId: getWalletId(), referrerId: pending })
-          });
-          const d = await r.json();
-          if (d.claimed) {
-            localStorage.removeItem('viracut_pending_ref');
-            applyWalletUpdate(d);
-          } else if (d.reason === 'Referral already claimed.') {
-            localStorage.removeItem('viracut_pending_ref');
-          }
-        } catch {}
-      }, 1500);
+      window.history.replaceState({}, '', window.location.pathname + (clean ? `?${clean}` : '') + location.hash);
     }
   } catch {}
 })();
@@ -6875,6 +7146,7 @@ function copyReferralLink() {
   <p>Silent NASA sample · Download the source video or your edited captions. Use your own footage for a rendered HD export.</p>
   <div class="sample-downloads"><a download="NASA-interview.mp4" href="/v3/interview.mp4">Source MP4</a><button id="download-cues" class="studio-primary">Download SRT</button></div>
 </dialog>
+<script src="/vendor/caption-presentation.min.js"></script>
 <script src="/v3-workspace.js"></script>
 <script src="/v3-account.js"></script>
 <script src="/v3-spaces.js"></script>

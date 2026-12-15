@@ -56,15 +56,37 @@
   sample.setAttribute('aria-label', 'Example vertical split, speaker above and gameplay below');
 
   function updateSample() {
+    for (const card of picker.children) {
+      card.tabIndex = card.getAttribute('aria-checked') === 'true' ? 0 : -1;
+    }
     const style = picker.querySelector('[aria-checked="true"] .cv4-sample');
     caption.replaceChildren();
     if (style && styleSelect.value !== 'none') caption.append(style.cloneNode(true));
   }
-  new MutationObserver(updateSample).observe(picker, {childList: true});
+  // The original style selector replaces every card when the value changes.
+  // Keep one tab stop and return focus to the replacement after activation.
+  styleSelect.addEventListener('change', updateSample);
+  picker.addEventListener('click', event => {
+    if (!event.target.closest('[role="radio"]')) return;
+    updateSample();
+    picker.children[styleSelect.selectedIndex]?.focus();
+  });
+  picker.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const count = picker.children.length;
+    const next = {
+      ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1,
+      Home: -styleSelect.selectedIndex, End: count - 1 - styleSelect.selectedIndex
+    }[event.key];
+    if (next === undefined || !count) return;
+    event.preventDefault();
+    picker.children[(styleSelect.selectedIndex + next + count) % count].click();
+  });
   updateSample();
 
   function updatePreview() {
     const example = sourcePreview.classList.contains('hidden');
+    if (example) sourcePreview.pause();
     previewTitle.textContent = example ? 'Layout example' : 'Source preview';
     previewNote.textContent = example
       ? '50/50 split · 1080 × 1920'
@@ -73,6 +95,14 @@
   }
   new MutationObserver(updatePreview).observe(sourcePreview, {attributes: true, attributeFilter: ['class']});
   updatePreview();
+
+  // The source, generated previews and library clips are reused across visits.
+  // Stop audio on navigation while retaining the current playback positions.
+  for (const page of [podcast, library, live, byId('tab-exports-view')]) {
+    new MutationObserver(() => {
+      if (page.classList.contains('hidden')) page.querySelectorAll('video').forEach(video => video.pause());
+    }).observe(page, {attributes:true, attributeFilter:['class']});
+  }
 
   setHeading(live, 'Live Studio', 'Monitor a broadcast and save highlights as the action unfolds.');
   const connection = byId('live-title').closest('.cv-card');
@@ -91,13 +121,18 @@
   demo.querySelectorAll('#demo-cards button').forEach((button, i) => {
     button.firstElementChild.textContent = 'Highlight ' + (i + 1);
     button.lastElementChild.textContent = 'Preview highlight';
-    button.addEventListener('click', () => {
-      for (const other of byId('demo-cards').children) other.classList.toggle('current-highlight', other === button);
-    });
   });
-  demo.querySelector('[onclick="demoReset()"]').addEventListener('click', () => {
+  byId('demo-cards').addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    for (const other of byId('demo-cards').children) other.classList.toggle('current-highlight', other === button);
+  });
+  demo.querySelectorAll('[onclick="demoReset()"],[onclick="demoReplay()"]').forEach(button => button.addEventListener('click', () => {
     demo.querySelector('.current-highlight')?.classList.remove('current-highlight');
-  });
+  }));
+  byId('live-error').querySelector('button').setAttribute('aria-label','Dismiss live notice');
+  byId('live-error').setAttribute('role','alert');
+  byId('demo-feed').setAttribute('role','log');
   const jump = document.createElement('button');
   jump.type = 'button';
   jump.className = 'demo-jump';
@@ -120,6 +155,21 @@
   Array.from(byId('live-frame-layout').options).forEach((option, i) => {
     option.textContent = layoutLabels[i] || option.textContent;
   });
+  const captionPositions = {bottom:'Bottom', 'lower-third':'Lower third', top:'Top third', middle:'Middle · at the seam'};
+  function shortenPositions() {
+    for (const option of byId('live-caption-layout').options) option.textContent = captionPositions[option.value] || option.textContent;
+  }
+  byId('live-frame-layout').addEventListener('change', shortenPositions);
+  shortenPositions();
+  for (const option of byId('live-style').options) option.textContent = option.textContent.split(' (')[0];
+  byId('live-lang').querySelector('[value="hinglish"]').textContent = 'Roman Hinglish';
+  function describeLanguage() {
+    byId('live-lang').nextElementSibling.textContent = byId('live-lang').value === 'hinglish'
+      ? 'Hindi and English captions in the Roman alphabet.'
+      : 'Transcribe the stream in English.';
+  }
+  byId('live-lang').addEventListener('change', describeLanguage);
+  describeLanguage();
   const demoVideo = byId('demo-video');
   // The waveform's pixel width depends on the visible pane, including after navigation.
   new ResizeObserver(() => {
@@ -150,6 +200,27 @@
     byId('yt-status')
   );
   workspaces.querySelector('p').textContent = 'Group projects into separate workspaces on this device.';
+  for (const [panel, id] of [[workspaces,'ws-status'], [schedule,'sched-status']]) {
+    const status = document.createElement('p');
+    status.id = id;
+    panel.append(status);
+  }
+  for (const id of ['ws-status','sched-status','storage-status','brand-status']) byId(id).setAttribute('role','status');
+  byId('ws-name').maxLength = 40;
+  byId('brand-name').maxLength = 60;
+  byId('sched-title').maxLength = 100;
+  byId('ws-name').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) addWorkspace();
+  });
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'cv-btn';
+  cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', () => {
+    clearScheduleForm();
+    byId('sched-status').textContent = '';
+  });
+  byId('sched-form').append(cancel);
   storage.querySelector('h2').textContent = 'Storage & retention';
   storage.querySelector('p').textContent = 'Set a limit to 0 to keep those files indefinitely. Scheduled clips and active recordings are protected.';
   const tabs = document.createElement('nav');

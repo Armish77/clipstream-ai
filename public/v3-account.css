@@ -19,6 +19,12 @@
   background: rgb(7 6 5 / 65%) !important;
   backdrop-filter: blur(8px);
 }
+/* Keep the submit button above the fixed mobile navigation (z-index 60). */
+#auth-modal, #credits-modal { z-index: 70; }
+#auth-modal :focus-visible, #credits-modal :focus-visible, #studio-preferences :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 #studio-preferences {
   width: min(490px, calc(100% - 32px));
   margin: auto;
@@ -316,6 +322,7 @@
   #auth-modal .cv-card > div:last-child,
   #credits-modal .cv-card,
   #studio-preferences .preference-content { padding: 19px; }
+  #auth-modal .cv-card > div:last-child { padding-bottom: max(19px, env(safe-area-inset-bottom)); }
   #studio-preferences :is(select, input), #auth-modal #auth-form input { font-size: 16px; }
   #studio-preferences select { width: 54%; padding: 8px; }
   #studio-preferences footer button { flex: 1 1 130px; }
