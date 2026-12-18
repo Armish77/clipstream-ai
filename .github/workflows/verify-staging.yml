@@ -1,0 +1,52 @@
+name: V3 isolated verification
+on:
+  push:
+    branches: ['codex/verify-v3-2025c41']
+    paths: ['.github/workflows/verify-staging.yml', '.github/verification/**']
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      VIRACUT_RUNTIME_ROOT: /tmp/clipvoro-stage
+      VIRACUT_ENV_FILE: ''
+      DATABASE_URL: ''
+      ENABLE_SCHEDULER: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2025c41043b440c4d6cf14837917c1e7970ddcd5
+          path: frozen
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          sparse-checkout: .github/verification
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build isolated image from frozen application tree
+        id: image
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = 2025c41043b440c4d6cf14837917c1e7970ddcd5
+          test "$(git -C frozen rev-parse HEAD^{tree})" = c6f2fe38767070ece00bb46e545a9e0f6ba85345
+          git -C frozen diff --exit-code
+          docker build -t cv-verify:2025c41 frozen 2>&1 | tail -16
+      - name: Separate remote renderer, settlement, replacement and integration controls
+        run: bash qa/.github/verification/staging.sh render
+      - name: One authorized NASA YouTube import without credentials
+        if: always() && steps.image.outcome == 'success' && !cancelled()
+        run: bash qa/.github/verification/staging.sh acquire
+      - name: Destroy disposable test environment
+        if: always()
+        run: |
+          docker rm -f cv-app cv-render cv-acq >/dev/null 2>&1 || true
+          docker network rm cv-private >/dev/null 2>&1 || true
+          docker volume rm cv-ledger cv-media >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/cv-private.json"
+          for svc in cv-app cv-render cv-acq; do ! docker inspect "$svc" >/dev/null 2>&1 || exit 1; done
+          for vol in cv-ledger cv-media; do ! docker volume inspect "$vol" >/dev/null 2>&1 || exit 1; done
