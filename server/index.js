@@ -33,7 +33,10 @@ import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, 
 import { createResourceAccounting, DECEMBER_CAPS } from './resource-accounting.js';
 import { planExportsRetention } from './retention.js';
 import { clampCapBytes } from './usage-ledger.js';
-import { EXPORT_PROFILES, resolveExportQuality, exportQualityCapability, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
+import { EXPORT_PROFILES, resolveExportQuality, exportQualityCapability, buildVideoEncodeArgs, outputSizeArgs, hostedDecoderThreadArgs, hostedFilterThreadArgs, isHostedMemoryPosture } from './export-profiles.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createFramingCache, framingOwnerScope, normalizeFramingStyle } from './framing-cache.js';
+import { createAsrOrchestrator, resolveAsrConcurrency } from './asr-orchestrator.js';
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
 import { extractClipSegment, rewriteFfmpegArgsForSegment } from './segment-trim.js';
 import { evaluateFreeAccess } from './free-access.js';
@@ -363,6 +366,7 @@ const HEAVY_JOB_LIMIT = (() => {
 })();
 let heavyActive = 0;
 const heavyWaiters = [];
+const heavySlotContext = new AsyncLocalStorage();
 // Queue cap: an unbounded FIFO turns a traffic burst (or abandoned
 // browser tabs) into a pile of stale jobs that each eventually burn a
 // full pipeline. Beyond this many waiting jobs, new heavy work is
@@ -402,16 +406,23 @@ const HEAVY_QUEUE_MESSAGE = 'In queue — another video is processing right now.
 // caller actually has to wait, so job state can show an honest "queued"
 // message; hooks.onAcquired fires when the slot is granted.
 async function withHeavySlot(fn, hooks = {}) {
+  // Re-entrant within the same async work chain: a helper stage that calls
+  // withHeavySlot while its caller already holds the slot must not deadlock
+  // waiting for itself, and must not release the caller's slot early.
+  const held = heavySlotContext.getStore();
+  if (held?.active) return await fn();
   if (heavyActive >= HEAVY_JOB_LIMIT) {
     if (heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
     try { hooks.onQueued?.(); } catch { /* status hint only */ }
   }
   await acquireHeavySlot();
+  const token = { active: true };
   try { hooks.onAcquired?.(); } catch { /* status hint only */ }
   const startedAt = Date.now();
   try {
-    return await fn();
+    return await heavySlotContext.run(token, () => fn());
   } finally {
+    token.active = false;
     releaseHeavySlot();
     const mem = memorySnapshot();
     console.log(`[memory] heavy slot released after ${Math.round((Date.now() - startedAt) / 1000)}s — rss ${mem.rssMb} MB, heap ${mem.heapUsedMb} MB, heavy ${heavySnapshot().active} active / ${heavySnapshot().queued} queued`);
@@ -516,9 +527,16 @@ if (fs.existsSync(envFile)) {
   }
 }
 
+// Hosted Groq posture: when a key exists on a hosted memory profile, default
+// to the cloud-only route so an outage returns a clean Groq error instead of
+// attempting an unavailable local Whisper fallback inside the 512 MB image.
+if (!process.env.CLIPSTREAM_ASR_BACKEND && isHostedMemoryPosture(process.env) && String(process.env.GROQ_API_KEY || '').trim()) {
+  process.env.CLIPSTREAM_ASR_BACKEND = 'groq';
+}
+const asrCoordinator = createAsrOrchestrator({ maxConcurrent: resolveAsrConcurrency(process.env) });
 const PYTHON_EXE = pythonExecutablePath();
 function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
-  return new Promise((resolve, reject) => {
+  const exec = () => new Promise((resolve, reject) => {
     const cp = execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
       timeout, signal, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
     }, (err, stdout, stderr) => {
@@ -528,6 +546,9 @@ function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
     });
     try { if (cp && cp.pid) os.setPriority(cp.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
   });
+  return path.basename(String(scriptPath || '')) === 'asr_worker.py'
+    ? asrCoordinator.runTask(exec)
+    : exec();
 }
 
 [DOWNLOADS_DIR, EXPORTS_DIR].forEach(dir => {
@@ -1667,8 +1688,10 @@ function cropPathExpression(values, cropWidth) {
 
 // Framing is analysed once per clip during processing (so the preview crop
 // matches what export will do) and cached here; export reuses the cached
-// result instead of analysing a second time. Key: path|start|duration.
-const framingCache = new Map();
+// result instead of analysing a second time. The cache key includes source
+// bytes identity, clip interval, framing style/settings, analysis worker and
+// model version, and owner scope (no stale or cross-user reuse).
+const framingCache = createFramingCache();
 
 // Podcast framing crops the original speaker shot to the shape of one panel.
 // Count each face location once per sample and share the crop between hosts
@@ -2786,12 +2809,18 @@ async function applyReaction(exportPath, reactionFile) {
   } else {
     audioMap = '0:a?';
   }
-  const tmpOut = exportPath.replace(/\.mp4$/, '-reac.mp4');
-  const args = ['-y', '-i', exportPath, '-stream_loop', '-1', '-i', reactionFile, '-filter_complex', fc, '-map', '[v]', '-map', audioMap];
+  const tmpOut = exportPath.replace(/\.mp4$/, `-reac-${randomBytes(4).toString('hex')}.mp4`);
+  const args = ['-y', ...hostedFilterThreadArgs(), ...hostedDecoderThreadArgs(), '-i', exportPath,
+    '-stream_loop', '-1', ...hostedDecoderThreadArgs(), '-i', reactionFile, '-filter_complex', fc, '-map', '[v]', '-map', audioMap];
   if (outDur > 0) args.push('-t', String(outDur));
   args.push(...getH264EncoderArgs(EXPORT_BITRATE), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmpOut);
-  await new Promise((res, rej) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? rej(new Error('reaction composite ffmpeg failed')) : res()));
-  fs.renameSync(tmpOut, exportPath);
+  try {
+    await new Promise((res, rej) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? rej(new Error('reaction composite ffmpeg failed')) : res()));
+    fs.renameSync(tmpOut, exportPath);
+  } finally {
+    // A failed second pass must not leave a temporary sidecar behind.
+    try { fs.rmSync(tmpOut, { force: true }); } catch {}
+  }
 }
 
 // ─── Copyright-free music beds ──────────────────────────────────────────────
@@ -2819,13 +2848,18 @@ async function applyMusicBed(exportPath, style) {
   const dur = await probeDurationSeconds(exportPath);
   if (!dur || dur < 2) throw new Error('export too short for a music bed');
   const expr = musicBedExpression(style);
-  const tmpPath = exportPath.replace(/\.mp4$/, '-music.mp4');
+  const tmpPath = exportPath.replace(/\.mp4$/, `-music-${randomBytes(4).toString('hex')}.mp4`);
   const fadeOutStart = Math.max(0.5, dur - 1.5).toFixed(2);
-  const args = ['-y', '-i', exportPath, '-f', 'lavfi', '-i', `aevalsrc='${expr}':s=44100`,
+  const args = ['-y', ...hostedFilterThreadArgs(), ...hostedDecoderThreadArgs(), '-i', exportPath,
+    '-f', 'lavfi', ...hostedDecoderThreadArgs(), '-i', `aevalsrc='${expr}':s=44100`,
     '-filter_complex', `[1:a]afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOutStart}:d=1.5,pan=stereo|c0=c0|c1=c0[bed];[0:a][bed]amix=inputs=2:duration=first:weights=1 0.40:normalize=0,alimiter=limit=0.94[aout]`,
     '-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', dur.toFixed(3), '-movflags', '+faststart', tmpPath];
-  await new Promise((resolve, reject) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? reject(new Error('music mix ffmpeg failed')) : resolve()));
-  fs.renameSync(tmpPath, exportPath);
+  try {
+    await new Promise((resolve, reject) => execFile('ffmpeg', args, { timeout: 300000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (e) => e ? reject(new Error('music mix ffmpeg failed')) : resolve()));
+    fs.renameSync(tmpPath, exportPath);
+  } finally {
+    try { fs.rmSync(tmpPath, { force: true }); } catch {}
+  }
 }
 
 // ─── Generate Smart Vertical Clips ───────────────────────────────────────────
@@ -2973,9 +3007,15 @@ async function generateSmartClips(videoInfo, captionLang, captionStyle, framingS
       clip.framingStyle = 'podcast';
       clip.previewMode = 'podcast 50/50';
     } else try {
-      const framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, framingStyle === 'face' ? 'shot' : framingStyle);
-      if (framingCache.size > 500) framingCache.clear();
-      framingCache.set(`${videoInfo.localPath}|${sTime}|${clipDur}|${framingStyle}`, framing);
+      const framingKey = {
+        videoPath: videoInfo.localPath, start: sTime, duration: clipDur, framingStyle,
+        ownerScope: videoInfo.framingOwnerScope || framingOwnerScope({ userId: videoInfo.ownerId }),
+      };
+      let framing = framingCache.get(framingKey);
+      if (!framing) {
+        framing = await buildVerticalFilter(videoInfo.localPath, sTime, clipDur, normalizeFramingStyle(framingStyle));
+        framingCache.set(framingKey, framing);
+      }
       clip.framingStyle = framingStyle;
       clip.previewMode = framing.mode;
       clip.previewCenters = framing.previewCenters || [];
@@ -3119,6 +3159,7 @@ const live = createLiveManager({
   judgeLiveWindow,
   liveBounds,
   tryAcquireRender,
+  withHeavySlot,
 });
 
 function sendJson(res, status, obj) {
@@ -4686,6 +4727,7 @@ function appendWatermarkToAss(assText, durationSec) {
           if (videoInfo.downloadFailed || !videoInfo.videoUrl) {
             throw new Error('Could not download video. Please check URL.');
           }
+          videoInfo.framingOwnerScope = framingOwnerScope({ userId: acqUserId, walletId: guestWalletId, loopback: isLoopbackRequest(req) });
           const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
           return attachGuestCapabilities({
             success: true,
@@ -4834,6 +4876,7 @@ function appendWatermarkToAss(assText, durationSec) {
         title: rawName.replace(/\.[^.]+$/, '') || 'Uploaded video',
         duration,
         ownerId: uploadUser?.id || null,
+        framingOwnerScope: framingOwnerScope({ userId: uploadUser?.id, walletId: uploadUser ? null : url.searchParams.get('walletId'), loopback: isLoopbackRequest(req) }),
         videoUrl: `/downloads/${uploadId}.mp4`,
         rawCues,
         localPath: savedPath,
@@ -5268,11 +5311,23 @@ function appendWatermarkToAss(assText, durationSec) {
         const template = previewOnly ? 'podcast' : (['gameplay', 'podcast'].includes(p.template) ? p.template : 'full');
         const framingStyle = template === 'podcast' ? 'podcast'
           : ['face', 'smooth', 'center', 'speed', 'split', 'stacked', 'director', 'auto'].includes(p.framingStyle) ? p.framingStyle : 'auto';
-        let framing = framingCache.get(`${inputVideo}|${startTime}|${duration}|${framingStyle}`);
+        const framingCacheKey = {
+          videoPath: inputVideo, start: startTime, duration, framingStyle,
+          ownerScope: framingOwnerScope({
+            userId: sessUser2?.id,
+            walletId: sessUser2 ? null : effectiveWalletId,
+            loopback: isLoopbackRequest(req),
+          }),
+        };
+        // One shared heavy slot covers framing, the main render, every
+        // post-processing pass (reaction, music, future Editor Studio effects)
+        // and the final settle. Inner withHeavySlot calls are re-entrant.
+        await withHeavySlot(async () => {
+        let framing = framingCache.get(framingCacheKey);
         if (!framing) {
           try {
-            framing = await withHeavySlot(() => buildVerticalFilter(inputVideo, startTime, duration, framingStyle === 'face' ? 'shot' : framingStyle));
-            if (template === 'podcast') { if (framingCache.size > 500) framingCache.clear(); framingCache.set(`${inputVideo}|${startTime}|${duration}|${framingStyle}`, framing); }
+            framing = await buildVerticalFilter(inputVideo, startTime, duration, normalizeFramingStyle(framingStyle));
+            framingCache.set(framingCacheKey, framing);
           } catch (frameError) {
             console.warn('Face analysis unavailable; using a centered crop:', frameError.message);
             framing = { graph: 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920', mode: 'center fallback', complex: false };
@@ -5382,8 +5437,14 @@ function appendWatermarkToAss(assText, durationSec) {
         if (addWatermark) assText = appendWatermarkToAss(assText, duration);
         fs.writeFileSync(assPath, assText, 'utf8');
         const boundedPodcast = template === 'podcast' && Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1');
-        const decoderThreads = boundedPodcast ? ['-threads', '1'] : [];
-        const filterThreads = boundedPodcast ? ['-filter_threads', '1', '-filter_complex_threads', '1'] : [];
+        // Hosted decoder cap applies to all templates: a controlled 15 s matrix
+        // showed single-thread decode cuts FFmpeg peak RSS ~31% with identical
+        // output/time. The filter scheduler cap gave no measurable memory gain
+        // there, so keep it only on the existing bounded podcast path. Encoder
+        // quality settings (profile, CRF, preset, frame rate, audio bitrate)
+        // do not change.
+        const decoderThreads = hostedDecoderThreadArgs();
+        const filterThreads = boundedPodcast ? hostedFilterThreadArgs() : [];
         const ffmpegArgs = ['-y', ...filterThreads, '-accurate_seek', '-ss', String(startTime), '-t', String(duration), ...decoderThreads, '-i', inputVideo];
         // The filler loops forever, so bound it on input AND output: unbound,
         // the vstack framesync kept generating frames past the clip window
@@ -5559,6 +5620,7 @@ function appendWatermarkToAss(assText, durationSec) {
           job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, restoreUntil:confirmation?.restoreUntil || null, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, quality: exportQualityDecision.quality, requestedQuality: exportQualityDecision.requestedQuality, qualityDowngraded: exportQualityDecision.qualityDowngraded, qualityDowngradeReason: exportQualityDecision.qualityDowngradeReason, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits };
           try { exportJobStore.update(job.id, { status: 'done', creditSettled: 'committed', state: job.state }); } catch {}
         }
+        });
       } catch (cause) {
         if (job) console.error(previewOnly ? 'Podcast preview failed:' : 'HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
         const error = previewOnly ? 'Could not render the podcast preview.' : 'Could not render this HD clip. No export credit was charged.';
@@ -5856,7 +5918,7 @@ export { withHeavySlot, heavySnapshot, memorySnapshot, HEAVY_JOB_LIMIT };
 export { buildVerticalFilter, directorAutoEligibility, AUTO_DIRECTOR_MIN_COVERAGE };
 export { ensureFillerLoop };
 export { analyzeLocalNarrativeMoments };
-export { resolveAsrCacheConfig, transcribeCachedSource };
+export { resolveAsrCacheConfig, transcribeCachedSource, framingCache, asrCoordinator };
 export { buildCleanupPlan, planSpeechCleanup };
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

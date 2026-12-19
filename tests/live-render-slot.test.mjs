@@ -9,7 +9,12 @@
 // stuck slot produces a visible failure instead of an infinite hang.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { acquireRenderSlot, RENDER_SLOT_WAIT_MS } from '../server/live.js';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function busyThenFree(freeAfterCalls) {
   let calls = 0;
@@ -68,4 +73,11 @@ test('abort during the wait rejects instead of hanging', async () => {
 
 test('production default wait is minutes, not seconds (a long render must not kill auto-clips)', () => {
   assert.ok(RENDER_SLOT_WAIT_MS >= 5 * 60_000, `default wait ${RENDER_SLOT_WAIT_MS}ms should be >= 5 minutes`);
+});
+
+test('live clip export is gated by the shared heavy slot after render-slot acquisition', () => {
+  const liveSrc = fs.readFileSync(path.join(ROOT, 'server', 'live.js'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(ROOT, 'server', 'index.js'), 'utf8');
+  assert.match(liveSrc, /const runExport = \(\) => exportWindowClip\(s, opts\);[\s\S]{0,160}return await \(deps\.withHeavySlot \? deps\.withHeavySlot\(runExport\) : runExport\(\)\);/);
+  assert.match(indexSrc, /const live = createLiveManager\(\{[\s\S]{0,1200}?withHeavySlot,/);
 });

@@ -140,7 +140,7 @@ describe('real HTTP export race (PostgreSQL + FFmpeg)', { skip: SKIP }, () => {
   after(async () => {
     try { child?.kill('SIGKILL'); } catch {}
     await db?.end().catch(() => {});
-    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   });
 
   test('two simultaneous VOD exports: one admitted, one refused, one credit charged', async () => {

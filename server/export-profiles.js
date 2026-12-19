@@ -84,6 +84,21 @@ export function defaultExportProfile(env = process.env) {
   return env.RENDER || env.LOW_MEMORY === '1' ? 'standard' : 'high';
 }
 
+/** True when the host runs the memory-bounded hosted profile. */
+export function isHostedMemoryPosture(env = process.env) {
+  return Boolean(env.RENDER || env.LOW_MEMORY === '1');
+}
+
+/** Decoder thread cap for hosted exports (quality settings stay unchanged). */
+export function hostedDecoderThreadArgs(env = process.env) {
+  return isHostedMemoryPosture(env) ? ['-threads', '1'] : [];
+}
+
+/** Filter scheduler cap for hosted exports (quality settings stay unchanged). */
+export function hostedFilterThreadArgs(env = process.env) {
+  return isHostedMemoryPosture(env) ? ['-filter_threads', '1', '-filter_complex_threads', '1'] : [];
+}
+
 /**
  * D1: an explicit `high` export under LOW_MEMORY=1 peaked at 548 MB RSS in
  * QA — over the 512 MB hosted cap — while `standard` (same 1080x1920@30,

@@ -80,7 +80,10 @@ test('podcast preview cache identity: each request uses a unique exportId and fr
   assert.match(serverSrc, /const filename = `\$\{previewOnly \? "podcast-preview" : "clipvoro"\}-\$\{exportId\}\.mp4`;/);
   assert.match(serverSrc, /const assPath = path\.join\(EXPORTS_DIR, `sub-\$\{exportId\}\.ass`\);/);
   // framingCache is strictly framing-only (video crop), never keyed/serving caption renders.
-  assert.match(serverSrc, /framingCache\.get\(`\$\{inputVideo\}\|\$\{startTime\}\|\$\{duration\}\|\$\{framingStyle\}`\)/);
+  // Its key carries source identity, interval, style and owner scope through the cache module.
+  assert.match(serverSrc, /const framingCacheKey = \{[\s\S]*?videoPath: inputVideo, start: startTime, duration, framingStyle,[\s\S]*?ownerScope: framingOwnerScope\(/);
+  assert.match(serverSrc, /framingCache\.get\(framingCacheKey\)/);
+  assert.match(serverSrc, /framingCache\.set\(framingCacheKey, framing\)/);
 });
 
 test('exportPodcastClip sends identical captionStyle and captionsEnabled fields for preview and export', () => {
