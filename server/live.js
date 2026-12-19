@@ -773,7 +773,14 @@ export function createLiveManager(deps) {
       opts.signal?.throwIfAborted();
       const release = await acquireRenderSlot(deps, { signal: opts.signal, wait: !!opts.waitForSlot });
       if (deps.tryAcquireRender && !release) throw new Error('Another video is rendering. Try again shortly.');
-      try { return await exportWindowClip(s, opts); }
+      try {
+        // Live renders share the heavy-job admission gate with VOD renders
+        // and processing pipelines, so they cannot overlap one another's
+        // ASR/FFmpeg work on a hosted instance. Lock order is always
+        // render slot -> heavy slot, matching VOD exports (no deadlock).
+        const runExport = () => exportWindowClip(s, opts);
+        return await (deps.withHeavySlot ? deps.withHeavySlot(runExport) : runExport());
+      }
       finally { release?.(); }
     }).finally(() => {
       for (const { name } of reserved) {

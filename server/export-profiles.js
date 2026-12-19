@@ -84,6 +84,21 @@ export function defaultExportProfile(env = process.env) {
   return env.RENDER || env.LOW_MEMORY === '1' ? 'standard' : 'high';
 }
 
+/** True when the host runs the memory-bounded hosted profile. */
+export function isHostedMemoryPosture(env = process.env) {
+  return Boolean(env.RENDER || env.LOW_MEMORY === '1');
+}
+
+/** Decoder thread cap for hosted exports (quality settings stay unchanged). */
+export function hostedDecoderThreadArgs(env = process.env) {
+  return isHostedMemoryPosture(env) ? ['-threads', '1'] : [];
+}
+
+/** Filter scheduler cap for hosted exports (quality settings stay unchanged). */
+export function hostedFilterThreadArgs(env = process.env) {
+  return isHostedMemoryPosture(env) ? ['-filter_threads', '1', '-filter_complex_threads', '1'] : [];
+}
+
 /**
  * Resolve a requested profile name to a concrete profile object.
  * Unknown/absent names fall back to the environment default (never throws:
