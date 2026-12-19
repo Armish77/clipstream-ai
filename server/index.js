@@ -5240,7 +5240,9 @@ function appendWatermarkToAss(assText, durationSec) {
         }
         if (previewOnly) {
           const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
-          fs.writeFileSync(assPath, buildKaraokeAss(timedCaptions, false, p.captionStyle || 'podcast', p.hookTitle || '', hexToAssColor(loadBrand().color), 'podcast-heading'));
+          const previewCaps = captionsOff ? [] : timedCaptions;
+          const previewHook = captionsOff ? '' : (p.hookTitle || '');
+          fs.writeFileSync(assPath, buildKaraokeAss(previewCaps, false, p.captionStyle || 'podcast', previewHook, hexToAssColor(loadBrand().color), 'podcast-heading'));
           const stack = podcastStack({ ...framing, fps: 24 }, 360, 320);
           await withHeavySlot(() => new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo,
             '-stream_loop', '-1', '-t', String(duration), '-i', filler, '-filter_complex_threads', '1',
