@@ -39,6 +39,7 @@ import { evaluateFreeAccess } from './free-access.js';
 import { planFraming, buildDirectorGraph } from './camera-director.js';
 import { targetClipCount, minimumStartSeparation, heatWeights, heatPeakThreshold } from './clip-planning.js';
 import { buildCleanupPlan, parseSilenceDetect, remapCueTimings, wordsFromKaraokeCues } from './speech-cleanup.js';
+import { createRenderGate, admitExport } from './export-admission.js';
 
 // Process safety net (added 2026-11-27): jobs live in memory, so one stray
 // async error anywhere (a timer, a background sync, a fire-and-forget
@@ -3086,11 +3087,9 @@ const liveBounds = workerMode ? {
     requireExisting: true,
   }),
 } : null;
-let hdExportActive = false;
+const renderGate = createRenderGate();
 function tryAcquireRender() {
-  if (hdExportActive) return null;
-  hdExportActive = true;
-  return () => { hdExportActive = false; };
+  return renderGate.tryAcquire();
 }
 const live = createLiveManager({
   enableWatch: !remoteLiveMode && process.env.ENABLE_SCHEDULER !== '0',
@@ -5115,7 +5114,7 @@ function appendWatermarkToAss(assText, durationSec) {
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
-      let hold, job, ticket, completed = false;
+      let hold, job, ticket, completed = false, admission = null;
       const files = [];
       try {
         const p = JSON.parse(body || '{}');
@@ -5190,21 +5189,28 @@ function appendWatermarkToAss(assText, durationSec) {
         if (!previewOnly && remoteRenderEnabled() && !bandwidth.guardForUser(sessUser2?.id || null, 'expensive').allowed) {
           return sendJson(res, 503, { error: 'HD exports are temporarily paused to protect the service. Your credits are untouched — please try again after the monthly bandwidth allowance renews.', code: 'BANDWIDTH_PAUSED' });
         }
-        if (hdExportActive) {
-          return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
-        }
-        if (!previewOnly) hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : await billing.reserveExport(effectiveWalletId, 'VOD clip export');
-        if (!previewOnly && !hold) {
+        // Atomic admission: claim the shared render slot synchronously BEFORE
+        // awaiting the credit reservation, so two concurrent requests cannot
+        // both pass the busy check while the first reservation is pending.
+        // admitExport releases the slot itself if reservation fails or throws.
+        const reserveHold = previewOnly ? null
+          : sessUser2?.isAdmin ? () => ({ release() {}, commit: () => ({ credits: 999999 }) })
+          : () => billing.reserveExport(effectiveWalletId, 'VOD clip export');
+        admission = await admitExport(renderGate, reserveHold);
+        if (!admission.admitted) {
+          if (admission.reason === 'busy') {
+            return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
+          }
           res.writeHead(402, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));
           return;
         }
+        hold = admission.hold || undefined;
 
         const jobId = randomBytes(16).toString('hex');
         const jobToken = sessUser2 ? null : randomBytes(32).toString('hex');
         job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
         hdExports.set(jobId, job);
-        hdExportActive = true;
         res.setHeader('Cache-Control', 'no-store');
         sendJson(res, 202, { jobId, jobToken, status: 'running' });
 
@@ -5515,13 +5521,13 @@ function appendWatermarkToAss(assText, durationSec) {
         if (job) job.state = { status: 'error', error };
         else sendJson(res, 400, { error: 'Invalid export request.' });
       } finally {
+        admission?.release();
         hold?.release();
         if (ticket && !completed) await archive.cancel(ticket).catch(()=>console.warn('[library] pending cleanup deferred'));
         for (const file of files.slice(completed ? 1 : 0)) {
           try { fs.rmSync(file, { force: true }); } catch {}
         }
         if (job) {
-          hdExportActive = false;
           setTimeout(() => hdExports.delete(job.id), 30 * 60 * 1000).unref();
         }
       }
