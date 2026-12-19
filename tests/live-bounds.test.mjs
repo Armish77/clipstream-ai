@@ -72,7 +72,7 @@ async function makeManager(t, boundsOverrides = {}) {
   const { server: dripServer, url } = await drip(4);
   t.after(async () => {
     dripServer.close();
-    await fsp.rm(root, { recursive: true, force: true });
+    await fsp.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   });
   const budget = createLiveBudget({
     file: path.join(dirs.dataDir, 'live-usage.json'),

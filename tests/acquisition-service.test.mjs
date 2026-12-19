@@ -17,6 +17,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,9 +48,20 @@ console.log(JSON.stringify({ title: 'Stub Video', format_id: '18', extractor: 's
 `, { mode: 0o755 });
 });
 
-let seq = 19500;
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.unref();
+    s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
 async function boot(extraEnv = {}) {
-  const port = (seq += 7);
+  const port = await findFreePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acq-svc-'));
   const env = {
     ...process.env,
