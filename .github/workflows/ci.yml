@@ -38,6 +38,10 @@ jobs:
       # Media workers need numpy + OpenCV; CI points the app at the system
       # interpreter (the repo no longer hard-codes a workstation venv path).
       CLIPSTREAM_PYTHON: python3
+      # OpenCV is mandatory in production: with this set, a missing cv2
+      # FAILS the director-auto-gate tests instead of skipping them (D5).
+      # The toolchain step below installs the pinned opencv wheel.
+      CLIPVORO_PRODUCTION_VALIDATION: '1'
       # Keep the suite hermetic: no database, local JSON wallet store.
       # Do NOT set CLIPVORO_WALLET_READ_ONLY here. Containment refuses every
       # wallet write (503), so the wallet, billing and payment suites fail en

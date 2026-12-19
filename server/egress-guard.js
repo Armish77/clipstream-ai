@@ -242,7 +242,21 @@ const FAIL_CLOSED_PROXY = 'http://127.0.0.1:9';
 
 export function resolveProxyUrl(env = process.env) {
   if (String(env?.VIRACUT_EGRESS_BLOCKED || '').trim() === '1') return FAIL_CLOSED_PROXY;
-  for (const key of ['YTDLP_PROXY_URL', 'YTDLP_PROXY', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) {
+  // Only a proxy Clipvoro itself configured counts as the egress guard: the
+  // guard server started in index.js (published as YTDLP_PROXY_URL /
+  // VIRACUT_EGRESS_URL) or an operator proxy named through the YTDLP_*
+  // variables. A generic ambient HTTP(S)_PROXY is host networking config,
+  // not an SSRF policy — it may happily fetch private addresses, and it
+  // comes with NO_PROXY semantics that must be honoured as a pair.
+  // Treating the ambient proxy as the guard and stripping NO_PROXY routed
+  // even loopback media through an external proxy, which EOF'd the
+  // connection (ffmpeg exit 187, zero segments — defect D3). When no
+  // Clipvoro proxy is configured, children simply inherit the ambient
+  // proxy + NO_PROXY unchanged (see childEgressEnv), so host egress
+  // routing still applies; production containment is unaffected because
+  // index.js always publishes the guard (or the fail-closed sentinel)
+  // through the variables above.
+  for (const key of ['YTDLP_PROXY_URL', 'YTDLP_PROXY', 'VIRACUT_EGRESS_URL']) {
     const value = String(env?.[key] ?? '').trim();
     if (value) return value;
   }

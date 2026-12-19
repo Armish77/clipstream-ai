@@ -45,5 +45,12 @@ services:
         value: "1"
       - key: GOOGLE_REDIRECT_URI
         value: "https://viracut.dpdns.org/drive/callback"
+      # Hosted ASR is Groq-or-nothing: the image ships no faster-whisper,
+      # so pin the backend instead of relying on key-presence routing
+      # (D6). With backend=groq and a missing GROQ_API_KEY, asr_worker.py
+      # exits with an explicit credential error — no silent fallback to
+      # the dead local path. GROQ_API_KEY itself stays a dashboard secret.
+      - key: CLIPSTREAM_ASR_BACKEND
+        value: "groq"
       - key: GROQ_API_KEY
         sync: false

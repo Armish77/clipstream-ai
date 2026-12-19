@@ -118,7 +118,10 @@ test('fetchGuarded refuses non-HTTP schemes', async () => {
 });
 
 test('child processes are given the guard for every protocol and lose NO_PROXY', () => {
-  const env = childEgressEnv({ HTTPS_PROXY: 'http://127.0.0.1:3128', NO_PROXY: '*', no_proxy: 'localhost' });
+  // The guard is the proxy Clipvoro configured (YTDLP_PROXY_URL, published
+  // by index.js) — a generic ambient HTTPS_PROXY is host config, not a
+  // guard, and is preserved with its NO_PROXY pair (defect D3).
+  const env = childEgressEnv({ YTDLP_PROXY_URL: 'http://127.0.0.1:3128', NO_PROXY: '*', no_proxy: 'localhost' });
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
     assert.equal(env[key], 'http://127.0.0.1:3128', `${key} must point at the guard`);
   }

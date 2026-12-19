@@ -20,6 +20,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const execFileP = promisify(execFile);
+
+// D5: face_worker.py imports cv2 at module top. Without OpenCV the
+// end-to-end tests below skip with an explicit reason in an ordinary local
+// run, but FAIL under production validation (CLIPVORO_PRODUCTION_VALIDATION=1,
+// set by CI/docker-verify) — OpenCV is mandatory in production and must
+// never be skipped silently there. Pure gate-logic tests always run.
+const { openCvGate } = await import('../server/opencv-detection.js');
+const cv2Gate = openCvGate();
+const cv2Skip = cv2Gate.action === 'run' ? false : cv2Gate.reason;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtureDir = path.join(here, 'fixtures', 'director');
 const NASA = path.join(fixtureDir, 'single.mp4');
@@ -71,40 +80,48 @@ test('gate: landscape multi-subject at confident coverage engages', () => {
 
 // --- End-to-end through buildVerticalFilter --------------------------------
 
-test("auto: portrait vlog stays on the legacy path (mall regression cannot recur)", async () => {
+test("auto: portrait vlog stays on the legacy path (mall regression cannot recur)", { skip: cv2Skip }, async () => {
   const r = await buildVerticalFilter(MALL, 0, 12, 'auto');
   assert.ok(!String(r.mode).includes('director'), `portrait must not use the director, got "${r.mode}"`);
   assert.ok(typeof r.graph === 'string' && r.graph.length > 0);
 });
 
-test('auto: landscape single-subject stays on the legacy path', async () => {
+test('auto: landscape single-subject stays on the legacy path', { skip: cv2Skip }, async () => {
   const r = await buildVerticalFilter(NASA, 0, 12, 'auto');
   assert.ok(!String(r.mode).includes('director'), `single-subject landscape must not use the director, got "${r.mode}"`);
   assert.ok(typeof r.graph === 'string' && r.graph.length > 0);
 });
 
-test('auto: landscape two-subject footage engages the Camera Director', async () => {
+test('auto: landscape two-subject footage engages the Camera Director', { skip: cv2Skip }, async () => {
   const r = await buildVerticalFilter(ISS, 0, 12, 'auto');
   assert.ok(String(r.mode).startsWith('camera director'), `expected director mode, got "${r.mode}"`);
   assert.ok(r.director && r.director.relevantIds.length >= 2, 'gate must have seen >= 2 relevant subjects');
 });
 
-test('auto: director failure (no faces ever found) falls back to legacy', async () => {
+test('auto: director failure (no faces ever found) falls back to legacy', { skip: cv2Skip }, async () => {
   const r = await buildVerticalFilter(FACELESS, 0, 4, 'auto');
   assert.ok(!String(r.mode).includes('director'), `faceless video must not use the director, got "${r.mode}"`);
   assert.ok(typeof r.graph === 'string' && r.graph.length > 0);
 });
 
-test('default (no style argument) is auto: landscape multi engages the Director', async () => {
+test('default (no style argument) is auto: landscape multi engages the Director', { skip: cv2Skip }, async () => {
   const r = await buildVerticalFilter(ISS, 0, 12);
   assert.ok(String(r.mode).startsWith('camera director'), `expected director mode, got "${r.mode}"`);
 });
 
-test("explicit choices are untouched by the gate: 'center' stays center, explicit 'director' bypasses the gate", async () => {
+test("explicit choices are untouched by the gate: 'center' stays center, explicit 'director' bypasses the gate", { skip: cv2Skip }, async () => {
   const c = await buildVerticalFilter(NASA, 0, 12, 'center');
   assert.equal(c.mode, 'center lock');
   // Explicit 'director' on single-subject footage engages exactly as it
   // did before 'auto' existed — the gate guards only the automatic path.
   const d = await buildVerticalFilter(NASA, 0, 12, 'director');
   assert.ok(String(d.mode).startsWith('camera director'), `explicit director must engage, got "${d.mode}"`);
+});
+
+test('production validation: OpenCV (cv2) is mandatory', (t) => {
+  if (!cv2Gate.productionValidation) {
+    t.skip('not a production-validation run (CLIPVORO_PRODUCTION_VALIDATION unset); cv2 absence skips locally');
+    return;
+  }
+  assert.equal(cv2Gate.action, 'run', cv2Gate.reason);
 });

@@ -85,14 +85,58 @@ export function defaultExportProfile(env = process.env) {
 }
 
 /**
+ * D1: an explicit `high` export under LOW_MEMORY=1 peaked at 548 MB RSS in
+ * QA — over the 512 MB hosted cap — while `standard` (same 1080x1920@30,
+ * CRF 23) peaked at 397 MB at SSIM 0.9966 vs high. High is therefore
+ * restricted on low-memory hosts; Full HD output is preserved via standard.
+ * RENDER alone keeps its pre-existing behaviour (explicit high honoured);
+ * the hosted deployment sets LOW_MEMORY=1 (render.yaml), so it is covered.
+ */
+export function isLowMemoryExportHost(env = process.env) {
+  return env.LOW_MEMORY === '1';
+}
+
+/** Capability the UI reads (via /api/health) to label/select quality honestly. */
+export function exportQualityCapability(env = process.env) {
+  const lowMemory = isLowMemoryExportHost(env);
+  return {
+    lowMemory,
+    highAvailable: !lowMemory,
+    defaultQuality: defaultExportProfile(env),
+    maxQuality: lowMemory ? 'standard' : 'high',
+  };
+}
+
+/**
  * Resolve a requested profile name to a concrete profile object.
  * Unknown/absent names fall back to the environment default (never throws:
- * a bad `quality` field must not break an export).
+ * a bad `quality` field must not break an export). Explicit `high` under
+ * LOW_MEMORY=1 is downgraded to `standard` (see above).
  */
 export function resolveExportProfile(requested, env = process.env) {
   const key = typeof requested === 'string' ? requested.trim().toLowerCase() : '';
   if (key === 'auto' || !key) return EXPORT_PROFILES[defaultExportProfile(env)];
+  if (key === 'high' && isLowMemoryExportHost(env)) return EXPORT_PROFILES.standard;
   return EXPORT_PROFILES[key] || EXPORT_PROFILES[defaultExportProfile(env)];
+}
+
+/**
+ * Like resolveExportProfile, plus the truthful reporting fields the export
+ * job/response carry so a downgrade is never silent.
+ */
+export function resolveExportQuality(requested, env = process.env) {
+  const key = typeof requested === 'string' ? requested.trim().toLowerCase() : '';
+  const profile = resolveExportProfile(requested, env);
+  const qualityDowngraded = key === 'high' && profile.name !== 'high';
+  return {
+    profile,
+    requestedQuality: key || 'auto',
+    quality: profile.name,
+    qualityDowngraded,
+    qualityDowngradeReason: qualityDowngraded
+      ? 'High quality exports are restricted under LOW_MEMORY=1 to stay within the hosted memory limit; exported at standard Full HD 1080x1920@30 instead.'
+      : null,
+  };
 }
 
 /** Bitrate used by non-profile call sites that only take a target bitrate. */

@@ -80,6 +80,31 @@ function clamp(n, lo, hi, fallback) {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 }
 
+// Bounded, sanitized tail of an ffmpeg child's stderr, safe to surface in
+// session state/logs in BOTH modes. Ingest stderr used to be suppressed in
+// bounded mode (it can contain the signed media URL), which made failures
+// unattributable — "ffmpeg exit 187" with zero segments and no cause
+// (defect D3). URLs are redacted wholesale (host, path and query can all
+// carry tokens), banner/progress noise is dropped, and the result is
+// capped, so what remains is the actual error lines.
+export function sanitizeFfmpegStderr(text, maxChars = 600) {
+  const lines = String(text || '')
+    .split(/\r?\n|\r/)
+    .map(line => line.trim())
+    .filter(line => line
+      && !/^frame=\s*\d+/.test(line)
+      && !/^ffmpeg version /.test(line)
+      && !/Opening '[^']*' for writing/.test(line)
+      && !/^\[out#/.test(line)
+      && !/^\s*(built with|configuration:|lib(av|sw|postproc))/.test(line));
+  const cleaned = lines.slice(-6).join(' ')
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi, '<url-redacted>')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > maxChars ? `…${cleaned.slice(-maxChars)}` : cleaned;
+}
+
 function execFileP(bin, args, timeout = 120000, maxBuffer = 32 * 1024 * 1024, signal, env = null) {
   return new Promise((resolve, reject) => execFile(bin, args, { timeout, maxBuffer, windowsHide: true, signal, ...(env ? { env } : {}) },
     (err, stdout, stderr) => err ? reject(new Error((stderr || err.message || '').slice(-1600))) : resolve({ stdout, stderr })));
@@ -555,6 +580,7 @@ export function createLiveManager(deps) {
       spikes: s.spikes || 0,
       verdicts: (s.verdicts || []).slice(-6),
       peaks: s.peaks, clips: s.clips, error: s.error || null,
+      ffmpegStderr: s.ffmpegStderr || null,
     };
   }
 
@@ -1346,18 +1372,26 @@ export function createLiveManager(deps) {
     s.proc = proc;
     proc.stdout.on('data', d => feedAudio(s, d));
     proc.stdout.on('end', () => { if (s.status === 'recording') s.audioDead = true; });
+    // Bounded stderr tail (never unbounded): enough to hold the banner
+    // plus the terminal error lines, which are what diagnose an ingest
+    // death. Sanitized before it is surfaced anywhere.
     let stderrTail = '';
-    proc.stderr.on('data', d => { stderrTail = (stderrTail + d.toString()).slice(-2000); });
+    proc.stderr.on('data', d => { stderrTail = (stderrTail + d.toString()).slice(-8000); });
     proc.on('error', err => {
       if (s.status !== 'recording') return;
       s.status = 'error'; s.error = `ffmpeg failed to start: ${err.message}`;
       onIngestEnded(s);
       broadcast('live_error', { sessionId: s.id, error: s.error }); persist();
     });
-    proc.on('exit', code => {
+    // 'close', not 'exit': stdio is fully flushed by then, so the final
+    // stderr lines (the actual cause) cannot be lost to a pipe race.
+    proc.on('close', (code, signal) => {
       if (s.status !== 'recording') return;
       s.status = 'error';
-      s.error = `Recording stopped unexpectedly (ffmpeg exit ${code}).` + (bounds ? '' : ` ${stderrTail.slice(-300)}`);
+      s.ffmpegStderr = sanitizeFfmpegStderr(stderrTail) || null;
+      s.error = `Recording stopped unexpectedly (ffmpeg exit ${code ?? signal ?? 'unknown'}).`
+        + (s.ffmpegStderr ? ` ${s.ffmpegStderr}` : '');
+      console.warn(`Live ingest ffmpeg died (session ${s.id}, exit ${code ?? signal ?? 'unknown'}): ${s.ffmpegStderr || '(no stderr)'}`);
       onIngestEnded(s);
       broadcast('live_error', { sessionId: s.id, error: s.error }); persist();
     });

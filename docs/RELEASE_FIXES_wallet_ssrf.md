@@ -143,9 +143,12 @@ The guard proxy was correct, but two real acquisition paths did not use it, so
 Fixes:
 
 - `resolveProxyUrl(env)` is the single resolver (`YTDLP_PROXY_URL`,
-  `YTDLP_PROXY`, operator `HTTPS_PROXY`, or fail-closed sentinel).
-- `childEgressEnv()` gives children `HTTP(S)_PROXY`/`ALL_PROXY` (both cases) and
-  **removes `NO_PROXY`**, because a `NO_PROXY` entry is a direct-egress hole.
+  `YTDLP_PROXY`, `VIRACUT_EGRESS_URL`, or fail-closed sentinel). A generic
+  ambient `HTTPS_PROXY` is host config, not the guard (D3): children inherit
+  it with its `NO_PROXY` pair unchanged.
+- When a Clipvoro proxy is configured, `childEgressEnv()` gives children
+  `HTTP(S)_PROXY`/`ALL_PROXY` (both cases) and **removes `NO_PROXY`**,
+  because a `NO_PROXY` entry is a direct-egress hole around the guard.
   It is passed to every yt-dlp, ffmpeg and ffprobe invocation that can touch a
   URL.
 - `fetchGuarded()` resolves and judges every redirect hop, then dials the exact

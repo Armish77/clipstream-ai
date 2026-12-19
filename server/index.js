@@ -1,4 +1,5 @@
 import { exportName } from './export-archive.js';
+import { createExportJobStore, recoverExportJobs, sweepOrphanedExports, hashExportToken, verifyExportToken } from './export-recovery.js';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -32,7 +33,7 @@ import { VideoAcquisitionService, AcquisitionError, ERROR_CODES, YtdlpProvider, 
 import { createResourceAccounting, DECEMBER_CAPS } from './resource-accounting.js';
 import { planExportsRetention } from './retention.js';
 import { clampCapBytes } from './usage-ledger.js';
-import { EXPORT_PROFILES, resolveExportProfile, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
+import { EXPORT_PROFILES, resolveExportQuality, exportQualityCapability, buildVideoEncodeArgs, outputSizeArgs } from './export-profiles.js';
 import { remoteRenderEnabled, runRemoteExport, getRenderWorkerStatus } from './render-remote.js';
 import { extractClipSegment, rewriteFfmpegArgsForSegment } from './segment-trim.js';
 import { evaluateFreeAccess } from './free-access.js';
@@ -3176,6 +3177,10 @@ function requireOwnerAccess(req, res) {
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
 const getCampaigns = createCampaignFeed();
 const hdExports = new Map();
+// D2: persisted HD export job receipts (data/export-jobs.json, mirrored via
+// the persister) so a restart mid-export recovers a clean retryable state
+// instead of a 404, and boot can sweep confirmed partial artifacts.
+const exportJobStore = createExportJobStore({ dataDir: DATA_DIR, persister });
 const liveEntitlements = remoteLiveMode === 'control'
   ? createLiveEntitlements({ file: path.join(DATA_DIR, 'live-usage-accounts.json'), persister })
   : null;
@@ -3311,6 +3316,7 @@ async function handleRequest(req, res) {
         ok: true,
         brand: 'Clipvoro',
         cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
+        exportQuality: exportQualityCapability(process.env),
         asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
         ai: groqActive ? (process.env.CLIPSTREAM_AI_MODEL === 'openai/gpt-oss-120b' ? 'Groq GPT-OSS 120B' : 'Groq') : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
         driveConnected: googleVerified && fs.existsSync(DRIVE_TOKEN_FILE),
@@ -5104,7 +5110,9 @@ function appendWatermarkToAss(assText, durationSec) {
     const token = String(req.headers['x-export-token'] || '');
     const authorized = job && (job.owner
       ? job.owner === owner
-      : !owner && /^[a-f0-9]{64}$/.test(token) && timingSafeEqual(Buffer.from(token), Buffer.from(job.token)));
+      : !owner && /^[a-f0-9]{64}$/.test(token) && (job.token
+        ? timingSafeEqual(Buffer.from(token), Buffer.from(job.token))
+        : verifyExportToken(job.tokenHash, token)));
     if (!authorized) return sendJson(res, 404, { error: 'Export job not found.' });
     res.setHeader('Cache-Control', 'no-store');
     return sendJson(res, 200, job.state);
@@ -5207,12 +5215,23 @@ function appendWatermarkToAss(assText, durationSec) {
         }
         hold = admission.hold || undefined;
 
+        // D1: effective quality decided up front (explicit high downgrades
+        // to standard Full HD under LOW_MEMORY=1) so the 202, the running
+        // job and the done state all report the same truthful quality.
+        const exportQualityDecision = resolveExportQuality(p.quality, process.env);
+        const qualityFields = {
+          requestedQuality: exportQualityDecision.requestedQuality,
+          quality: exportQualityDecision.quality,
+          qualityProfile: exportQualityDecision.quality,
+          qualityDowngraded: exportQualityDecision.qualityDowngraded,
+          qualityDowngradeReason: exportQualityDecision.qualityDowngradeReason,
+        };
         const jobId = randomBytes(16).toString('hex');
         const jobToken = sessUser2 ? null : randomBytes(32).toString('hex');
-        job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
+        job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0, ...qualityFields } };
         hdExports.set(jobId, job);
         res.setHeader('Cache-Control', 'no-store');
-        sendJson(res, 202, { jobId, jobToken, status: 'running' });
+        sendJson(res, 202, { jobId, jobToken, status: 'running', ...qualityFields });
 
         const exportId = Date.now() + '-' + randomBytes(4).toString('hex');
         const filename = `${previewOnly ? "podcast-preview" : "clipvoro"}-${exportId}.mp4`;
@@ -5225,6 +5244,21 @@ function appendWatermarkToAss(assText, durationSec) {
           kind: previewOnly ? 'podcast-preview' : 'export',
         });
         const assPath = path.join(EXPORTS_DIR, `sub-${exportId}.ass`);
+        // D2 receipt: persisted before rendering starts. Sidecar names are
+        // deterministic from exportId, so list every candidate now; the
+        // boot sweep only ever removes ones that actually exist. Best-
+        // effort: a receipt failure must not break the export itself (the
+        // settling marker below is the mandatory write).
+        job.tokenHash = jobToken ? hashExportToken(jobToken) : null;
+        try {
+          exportJobStore.record({
+            jobId, owner: sessUser2?.id || null, tokenHash: job.tokenHash,
+            status: 'running', filename,
+            sidecars: [`sub-${exportId}.ass`, `sticker-${exportId}.png`, `seg-${exportId}.mp4`],
+            creditHeld: !previewOnly, creditSettled: previewOnly ? null : 'reserved',
+            previewOnly, createdAt: Date.now(), state: job.state,
+          });
+        } catch (err) { console.warn('[export-recovery] receipt persist failed:', err.message); }
 
         files.push(outputPath, assPath);
         // Escape backslashes for FFmpeg subtitles filter on Windows
@@ -5258,6 +5292,7 @@ function appendWatermarkToAss(assText, durationSec) {
           if (!fs.statSync(outputPath).size) throw new Error('Podcast preview is empty.');
           completed = true;
           job.state = { status: 'done', progress: 100, downloadUrl: `/exports/${filename}` };
+          try { exportJobStore.update(job.id, { status: 'done', state: job.state }); } catch {}
           setTimeout(() => fs.promises.rm(outputPath, { force: true }).catch(() => {}), 30 * 60 * 1000).unref();
           return;
         }
@@ -5405,7 +5440,7 @@ function appendWatermarkToAss(assText, durationSec) {
         // the 30 fps cap come from one object instead of one hardcoded
         // encoder call, so "standard" cannot mean 60 fps H.264 at 8.9 Mbps
         // again. `quality` is optional; absent means the host default.
-        const exportProfile = resolveExportProfile(p.quality, process.env);
+        const exportProfile = exportQualityDecision.profile;
         console.log(`[export] profile=${exportProfile.name} (crf ${exportProfile.crf}, ${exportProfile.width}x${exportProfile.height}@${exportProfile.fps}, requested ${p.quality || 'auto'})`);
         ffmpegArgs.unshift('-progress', 'pipe:1', '-nostats');
         const encoderProfile = boundedPodcast
@@ -5506,6 +5541,12 @@ function appendWatermarkToAss(assText, durationSec) {
           // Admin and file-wallet configurations have no transactional debit.
           const atomic = ticket && persister.walletTransaction && !sessUser2.isAdmin;
           const receipt = ticket && !atomic ? await archive.settle(ticket) : null;
+          // D2: persist the settling marker BEFORE the credit commit. If
+          // the server dies from here on, recovery knows settlement had
+          // begun and delivers the valid file instead of charging again.
+          // This write is mandatory: if it fails, abort before committing
+          // (hold released in finally, no charge, clean retry).
+          exportJobStore.update(job.id, { status: 'settling', creditSettled: 'settling' });
           const creditCheck = await hold.commit(atomic ? ticket : undefined);
           const confirmation = creditCheck.receipt || receipt;
           completed = true;
@@ -5515,12 +5556,16 @@ function appendWatermarkToAss(assText, durationSec) {
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); }
           catch (error) { driveError = error.message; console.warn('Drive clip sync:', driveError); }
-          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, restoreUntil:confirmation?.restoreUntil || null, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits };
+          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, restoreUntil:confirmation?.restoreUntil || null, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, quality: exportQualityDecision.quality, requestedQuality: exportQualityDecision.requestedQuality, qualityDowngraded: exportQualityDecision.qualityDowngraded, qualityDowngradeReason: exportQualityDecision.qualityDowngradeReason, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits };
+          try { exportJobStore.update(job.id, { status: 'done', creditSettled: 'committed', state: job.state }); } catch {}
         }
       } catch (cause) {
         if (job) console.error(previewOnly ? 'Podcast preview failed:' : 'HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
         const error = previewOnly ? 'Could not render the podcast preview.' : 'Could not render this HD clip. No export credit was charged.';
-        if (job) job.state = { status: 'error', error };
+        if (job) {
+          job.state = { status: 'error', error };
+          try { exportJobStore.update(job.id, { status: 'error', creditSettled: previewOnly ? null : 'released', state: job.state }); } catch {}
+        }
         else sendJson(res, 400, { error: 'Invalid export request.' });
       } finally {
         admission?.release();
@@ -5744,6 +5789,7 @@ await persister.init([
   'billing-secret.key',
   'acquisition-quota.json',
   'process-jobs.json',
+  'export-jobs.json',
   'live-usage-accounts.json',
   'live-usage.json',
 ]);
@@ -5759,6 +5805,30 @@ loadAcquisitionQuota();
 // VIRACUT_NO_LISTEN=1 imports this module for tests without booting services.
 const BOOT_SERVICES = process.env.VIRACUT_NO_LISTEN !== '1';
 if (BOOT_SERVICES) restoreProcessJobs();
+// D2: restore HD export job receipts and sweep confirmed partial artifacts
+// before the media-registry backfill below (which then prunes the partial's
+// ownership record). Recovery makes no wallet writes: the reserve hold was
+// in-memory only and died with the previous process.
+if (BOOT_SERVICES) {
+  try {
+    const { jobs, interruptedArtifacts, protectedNames } =
+      recoverExportJobs(exportJobStore.load(), { exportsDir: EXPORTS_DIR });
+    for (const item of readJsonFile(SCHEDULE_FILE, [])) {
+      if (item?.status === 'queued' && item.filename) protectedNames.add(path.basename(item.filename));
+    }
+    let interrupted = 0;
+    for (const rec of jobs) {
+      hdExports.set(rec.jobId, { id: rec.jobId, token: null, tokenHash: rec.tokenHash, owner: rec.owner, state: rec.state });
+      setTimeout(() => hdExports.delete(rec.jobId), 60 * 60 * 1000).unref();
+      if (rec.state?.code === 'EXPORT_INTERRUPTED') interrupted++;
+      try { exportJobStore.update(rec.jobId, { status: rec.status, creditSettled: rec.creditSettled, state: rec.state }); } catch {}
+    }
+    const { removed } = sweepOrphanedExports({ exportsDir: EXPORTS_DIR, interruptedArtifacts, protectedNames });
+    if (jobs.length || removed.length) {
+      console.log(`[export-recovery] Restored ${jobs.length} export job record(s) (${interrupted} interrupted, retryable, no credit charged); swept ${removed.length} partial artifact(s).`);
+    }
+  } catch (err) { console.warn('[export-recovery] boot recovery skipped:', err.message); }
+}
 if (BOOT_SERVICES && archive) {
   const sweep = () => archive.cleanup().catch(()=>console.warn('[library] backup cleanup unavailable'));
   await sweep();

@@ -75,6 +75,14 @@ jobs:
           echo "GET / -> $code, $(wc -c < /tmp/index.html) bytes"
           grep -q -i "<html" /tmp/index.html || { echo "ROOT IS NOT HTML"; exit 1; }
 
+      - name: OpenCV mandatory in the production image (D5)
+        # Production validation: a missing cv2 must FAIL here, never skip.
+        # The director gate tests run the real detector in the image.
+        run: |
+          docker run --rm -e CLIPVORO_PRODUCTION_VALIDATION=1 viracut:verify sh -lc '
+            node --test tests/opencv-detection.test.mjs tests/director-auto-gate.test.mjs
+          '
+
       - name: Speech-cleanup export render on the shipped ffmpeg
         # The host runner ships ffmpeg 8, which keeps every frame through
         # fps+select; the image ships 5.1.9. Prove the export filter on the

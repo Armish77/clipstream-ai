@@ -3908,10 +3908,32 @@ async function uploadCookiesFile(input) {
     input.value = '';
   }
 }
+// D1: on low-memory hosts the server restricts high exports to standard
+// Full HD (1080x1920@30); mirror that in the selector so it never promises
+// or selects a quality the export will not actually use.
+let exportQualityCapability = null;
+function applyExportQualityCapability(capability) {
+  if (!capability || typeof capability !== 'object') return;
+  exportQualityCapability = capability;
+  if (capability.highAvailable !== false) return;
+  const qualityEl = document.getElementById('ce-quality');
+  const highOption = qualityEl?.querySelector('option[value="high"]');
+  if (highOption) {
+    highOption.disabled = true;
+    highOption.textContent = 'HD — 1080 × 1920 (best, unavailable on this host)';
+  }
+  if (qualityEl && qualityEl.value === 'high') qualityEl.value = 'standard';
+  if (typeof generatedClips !== 'undefined' && Array.isArray(generatedClips)) {
+    for (const clip of generatedClips) {
+      if (clip && clip.exportQuality === 'high') clip.exportQuality = 'standard';
+    }
+  }
+}
 async function refreshSystemHealth() {
   try {
     const res = await fetch('/api/health');
     const data = await safeReadJson(res);
+    applyExportQualityCapability(data.exportQuality);
     applyCookiesStatus(Boolean(data.cookiesConfigured));
     const pill = document.getElementById('engine-status-pill');
     if (pill) pill.textContent = data.ok ? 'AI Engine ready' : 'AI Engine';
@@ -6114,7 +6136,8 @@ function ceApplyState(st) {
   const ratioEl = document.getElementById('ce-ratio');
   if (ratioEl && st.ratio && [...ratioEl.options].some(o => o.value === st.ratio)) ratioEl.value = st.ratio;
   const qualityEl = document.getElementById('ce-quality');
-  if (qualityEl && st.quality && [...qualityEl.options].some(o => o.value === st.quality)) qualityEl.value = st.quality;
+  if (qualityEl && st.quality && [...qualityEl.options].some(o => o.value === st.quality && !o.disabled)) qualityEl.value = st.quality;
+  else if (qualityEl && st.quality === 'high') qualityEl.value = 'standard';
   const speechEl = document.getElementById('ce-speech-cleanup');
   if (speechEl && typeof st.speechCleanup === 'boolean') speechEl.checked = st.speechCleanup;
   document.getElementById('ce-captions').innerHTML = (st.cues || []).map(cue => ceCueRow(
@@ -6194,7 +6217,8 @@ function openClipEditor(idx) {
   const ratioEl = document.getElementById('ce-ratio');
   if (ratioEl) ratioEl.value = document.getElementById(`ratio-${idx}`)?.value || '9:16';
   const qualityEl = document.getElementById('ce-quality');
-  if (qualityEl) qualityEl.value = c.exportQuality || 'high';
+  if (qualityEl) qualityEl.value = (c.exportQuality === 'high' && exportQualityCapability?.highAvailable === false)
+    ? 'standard' : (c.exportQuality || (exportQualityCapability?.highAvailable === false ? 'standard' : 'high'));
   const speechEl = document.getElementById('ce-speech-cleanup');
   if (speechEl) speechEl.checked = !!document.getElementById('cleanup-' + idx)?.checked;
   document.getElementById('ce-captions').innerHTML = (c.timedCaptions || []).map((cue, i) => ceCueRow(cue, i)).join('');
