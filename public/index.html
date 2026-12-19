@@ -2975,6 +2975,7 @@ async function exportPodcastClip(clip, card, previewOnly = false) {
     const data = await requestClipExport({
       startTime: clip.startTime, duration: clip.duration, videoUrl: clip.videoUrl,
       timedCaptions: clip.timedCaptions, captionStyle: clip.captionStyle || 'podcast',
+      captionsEnabled: clip.captionsEnabled !== false && String(clip.captionStyle || '').toLowerCase() !== 'none',
       hookTitle: clip.title, framingStyle: 'podcast', template: 'podcast', quality: 'high',
       walletId: getWalletId(), guestCapability: clip.exportCapability || undefined
     }, percent => {
