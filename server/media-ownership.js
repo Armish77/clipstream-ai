@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { exportName } from './export-archive.js';
 import { randomBytes } from 'crypto';
 
 // ─── Per-owner media registry ────────────────────────────────────────────────
@@ -117,18 +118,52 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
 
   // Registration happens before FFmpeg writes anything. Only publish the
   // item to its owner's library after rendering and credit settlement.
-  function finishExport(relPath, ownerId) {
+  function finishExport(relPath, ownerId, receipt = {}) {
     const item = record(relPath);
     if (!ownerId || !item || item.kind !== 'export' || item.ownerId !== ownerId || item.legacy) return;
-    item.finishedAt = Date.now();
+    item.finishedAt = receipt.finishedAt ?? Date.now();
+    item.size = receipt.size;
+    delete item.missing;
     save();
+  }
+
+  function restored(name, ownerId, receipt) {
+    if (!ownerId || !exportName.test(name)) throw Error('Invalid export identity');
+    const key = '/exports/' + name;
+    const item = record(key);
+    if (item && (item.ownerId !== ownerId || item.kind !== 'export' || item.legacy)) throw Error('Conflicting owner');
+    if (!item) register(key, {ownerId,kind:'export'});
+    finishExport(key,ownerId,receipt);
+  }
+
+  async function history(ownerId) {
+    if (!ownerId) return [];
+    loadFromDisk();
+    const rows = new Map();
+    for (const [key, rec] of Object.entries(records)) {
+      const name = key.slice('/exports/'.length);
+      if (key.startsWith('/exports/') && exportName.test(name) && rec?.ownerId === ownerId &&
+          rec.kind === 'export' && !rec.legacy && Number.isFinite(rec.finishedAt)) {
+        rows.set(name,{name,size:rec.size,finishedAt:rec.finishedAt});
+      }
+    }
+    for (const row of await persister?.exportArchive?.history(ownerId) || []) rows.set(row.name,row);
+    return [...rows.values()].filter(row=>exportName.test(row.name))
+      .sort((a,b)=>b.finishedAt-a.finishedAt).slice(0,50).map(row=>{
+        const rec=records['/exports/'+row.name];
+        const stat=fs.lstatSync(path.join(exportsDir,row.name),{throwIfNoEntry:false});
+        const matches=rec?.ownerId===ownerId && rec.kind==='export' && !rec.legacy;
+        const local=matches && !rec.missing && stat?.isFile() && stat.size>0 && (!row.size || row.size===stat.size);
+        const restorable=(!rec || matches) && !stat && row.restoreUntil>Date.now();
+        return {...row,size:row.size || (local ? stat.size : null),available:Boolean(local || restorable)};
+      });
   }
 
   function finishedExports(ownerId) {
     if (!ownerId || !exportsDir) return [];
     loadFromDisk();
     return Object.entries(records)
-      .filter(([key, rec]) => rec?.ownerId === ownerId && rec.kind === 'export' &&
+      .filter(([key, rec]) => rec?.ownerId === ownerId && rec.kind === 'export' && !rec.missing &&
         !rec.legacy && Number.isFinite(rec.finishedAt) && /^\/exports\/clipvoro-\d+-[a-f0-9]{8}\.mp4$/.test(key))
       .sort((a,b) => b[1].finishedAt - a[1].finishedAt)
       .slice(0, 50)
@@ -178,6 +213,7 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
   // May this session (or anonymous visitor) read the file's bytes?
   function canAccess(relPath, user) {
     const rec = record(relPath);
+    if (rec?.missing) return false;
     if (!rec || rec.legacy || !rec.ownerId) return isFounder(user);
     if (isFounder(user)) return true;
     if (!user) return false;
@@ -198,7 +234,7 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
     if (isFounder(user)) return true;
     const rec = record(relPath);
     if (!rec || rec.legacy || !rec.ownerId) return false;
-    return user.id === rec.ownerId;
+    return !rec.missing && user.id === rec.ownerId;
   }
 
   // Value bound into signed-link HMACs for this file. Changes whenever the
@@ -226,7 +262,7 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
   function backfill() {
     loadFromDisk();
     let added = 0;
-    let pruned = 0;
+    let pruned = 0, changed = false;
     const dirs = [['downloads', downloadsDir], ['exports', exportsDir]];
     for (const [name, dir] of dirs) {
       if (!dir || !fs.existsSync(dir)) continue;
@@ -251,13 +287,23 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
       const dir = key.startsWith('/downloads/') ? downloadsDir : exportsDir;
       if (!dir) continue;
       if (!fs.existsSync(path.join(dir, path.basename(key)))) {
+        const rec = records[key];
+        // Keep the receipt, but revoke file access until verified bytes return.
+        if (rec?.kind === 'export' && rec.ownerId && Number.isFinite(rec.finishedAt)) {
+          if (!rec.missing) {
+            rec.missing = true;
+            rec.linkGen = (rec.linkGen || 0) + 1;
+            changed = true;
+          }
+          continue;
+        }
         delete records[key];
         pruned++;
       }
     }
-    if (added || pruned) save();
+    if (added || pruned || changed) save();
     return { added, pruned };
   }
 
-  return { register, record, canAccess, canMint, grantAccess, hasGrant, linkBind, revokeLinks, backfill, keyOf, finishExport, finishedExports };
+  return { register, record, canAccess, canMint, grantAccess, hasGrant, linkBind, revokeLinks, backfill, keyOf, finishExport, finishedExports, history, restored };
 }

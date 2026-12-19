@@ -34,13 +34,20 @@
       if (!result.files.length) list.textContent = 'No completed downloads available. Save a local copy when you export.';
       for (const file of result.files) {
         const row = document.createElement('div');
+        const title = new Date(file.finishedAt).toLocaleString();
+        const size = file.size ? ' · ' + (file.size/1048576).toFixed(1) + ' MB' : '';
+        if (file.available === false) {
+          row.textContent = title + size + ' · File no longer available';
+          list.append(row);
+          continue;
+        }
         const link = document.createElement('a');
         link.download = file.name;
         link.href = '/exports/' + encodeURIComponent(file.name);
         link.textContent = 'Download MP4';
-        const title = new Date(file.finishedAt).toLocaleString();
+        const expiry = file.restoreUntil > Date.now() ? ' · Backup until ' + new Date(file.restoreUntil).toLocaleString() : ' · Temporary';
         link.setAttribute('aria-label', 'Download export from ' + title);
-        row.append(title + ' · ' + (file.size/1048576).toFixed(1) + ' MB', link);
+        row.append(title + size + expiry, link);
         list.append(row);
       }
     } catch {

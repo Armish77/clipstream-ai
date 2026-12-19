@@ -31,9 +31,8 @@
 //      deleted first until under the cap (R0/R1 still apply).
 //
 // Ownership interaction: deleting a file does not delete its ownership
-// record immediately; the registry prunes records whose file is gone at
-// startup backfill, so access can never resurrect through a stale
-// record, and a recreated file re-registers with its true owner.
+// record immediately. Startup prunes transient items, but keeps a completed
+// export's receipt with access revoked until verified recovery.
 //
 // Known limitation, stated plainly: "still referenced" is enforced for
 // the references the app actually tracks — queued scheduled posts (R1),

@@ -33,7 +33,7 @@ test('downscaling preserves square and wide composition, HD uses native framing 
   for (const aspect of ['9:16','1:1','16:9']) assert.deepEqual(outputSizeArgs(EXPORT_PROFILES.high,aspect), []);
 });
 
-test('recover only settled, available, owned exports after restart', t => {
+test('recover only settled, available, owned exports after restart', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v3-gallery-'));
   t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
   const registry = () => createMediaOwnership({dataDir:dir, exportsDir:dir});
@@ -52,4 +52,14 @@ test('recover only settled, available, owned exports after restart', t => {
   assert.equal(fresh.canAccess(rel, {id:'b'}),false);
   fs.unlinkSync(path.join(dir,file));
   assert.deepEqual(fresh.finishedExports('a'), []);
+  fresh.backfill();
+  const restarted=registry();
+  assert.equal((await restarted.history('a'))[0].available,false);
+  assert.deepEqual(await restarted.history('b'),[]);
+  assert.equal(restarted.record(rel).ownerId,'a');
+  fs.writeFileSync(path.join(dir,file),'unverified replacement');
+  restarted.backfill();
+  assert.equal(restarted.canAccess(rel,{id:'a'}),false);
+  assert.equal(restarted.canMint(rel,{id:'a'}),false);
+  assert.equal((await restarted.history('a'))[0].available,false);
 });

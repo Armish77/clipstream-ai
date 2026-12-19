@@ -946,8 +946,13 @@ export function createBillingManager(dataDir, persister = null) {
     catch (error) { hold?.release(); throw error; }
     if (!hold) return null;
     let settlement;
-    return { release: hold.release, commit: () => {
-      settlement ??= transact(hold.commit).finally(hold.release);
+    return { release: hold.release, commit: (ticket) => {
+      settlement ??= transact(async () => {
+        const credit = hold.commit();
+        if (!ticket) return credit;
+        const receipt = await persister.exportArchive.settle(ticket, walletContext.getStore().query);
+        return { ...credit, receipt };
+      }).finally(hold.release);
       return settlement;
     } };
   };

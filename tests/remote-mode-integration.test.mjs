@@ -182,6 +182,7 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
         PORT: String(childPort),
         USE_ACQUISITION_SERVICE: '1',
         ACQUISITION_PROVIDER: 'remote',
+        BOTWALL_RETRY_DELAYS_MS: '10,20', // A stale setting must never retry a refusal.
         ACQUISITION_REMOTE_URL: `http://127.0.0.1:${remotePort}`,
         ACQUISITION_REMOTE_TOKEN: 'test-token',
         ACQUISITION_MAX_FILE_BYTES: String(10 * 1024 * 1024),
@@ -269,6 +270,32 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     }
   });
 
+  it('keeps credits untouched after refusal or a broken upload and refuses ad unlocks', async () => {
+    const base = 'http://127.0.0.1:' + childPort;
+    const post = (route,body,cookie='')=>fetch(base+route,{method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(body)});
+    const id = (await import('node:crypto')).randomUUID();
+    const registration = await post('/api/auth/register',{email:id+'@example.invalid',password:id,name:'QA'});
+    assert.equal(registration.status,200);
+    const cookie=registration.headers.get('set-cookie').split(';')[0];
+    const balance=async()=>{
+      const me=await (await fetch(base+'/api/auth/me',{headers:{cookie}})).json();
+      return me.wallet.credits;
+    };
+    const credits=await balance();
+    assert.equal(credits,3);
+    for(const route of ['/api/ad-start','/api/ad-unlock','/api/ad-reward-credit']){
+      assert.equal((await post(route,{},cookie)).status,503);
+    }
+    remoteMode='botwall';requests=[];
+    const refused=await post('/api/process-video',{url:BOTWALL_URL,async:false},cookie);
+    assert.equal(refused.ok,false);
+    assert.match((await refused.json()).error,/No credits were spent/);
+    assert.equal(requests.length,1);
+    assert.equal(await balance(),credits);
+    assert.equal((await post('/api/process-upload',{},cookie)).status,422);
+    assert.equal(await balance(),credits);
+  });
+
   it('stops on an explicit source refusal instead of retrying or falling back', async () => {
     remoteMode = 'botwall';
     requests = [];
@@ -276,8 +303,7 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     const jobId = await postJob(BOTWALL_URL);
     const job = await waitForJob(jobId);
 
-    // One refusal -> one worker call. No timed retry (BOTWALL_RETRY_DELAYS_MS
-    // is empty) and no local yt-dlp fallback.
+    // No timed retry even with the old opt-in, and no local fallback.
     assert.equal(requests.length, 1, `worker was called ${requests.length} times for a refusal`);
     assert.equal(job.status, 'error');
     assert.match(String(job.error || ''), /not releasing this video|busy right now/i);

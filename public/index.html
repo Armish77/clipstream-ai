@@ -1462,6 +1462,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
 
     <section id="finished-exports" hidden aria-labelledby="finished-title">
       <h4 id="finished-title">Completed exports</h4>
+      <p class="text-xs cv-dim">Save your MP4 when it’s ready. Temporary files can disappear on restart or cleanup.</p>
       <div id="finished-list" role="status"></div>
     </section>
     <!-- Live clips list -->
@@ -1949,6 +1950,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
     <div class="w-10 h-10 border-4 border-t-transparent rounded-full animate-spin mx-auto" style="border-color:var(--accent);border-top-color:transparent"></div>
     <h3 id="export-modal-title" class="text-base font-bold text-zinc-50">Exporting High-Resolution Clip…</h3>
     <p id="export-modal-desc" class="text-xs text-zinc-400">Burning captions · 1080×1920</p>
+    <p class="text-xs cv-dim">Keep the downloaded MP4. Server copies are temporary.</p>
     <div class="w-full bg-brand-bg rounded-full h-2 border border-brand-border overflow-hidden">
       <div id="export-modal-bar" class="bg-brand h-2 rounded-full w-0 transition-all duration-300"></div>
     </div>
@@ -4392,6 +4394,16 @@ function setProgressText(title, desc) {
   document.getElementById('prog-desc').textContent = desc;
 }
 function renderSourceError(el, msg, mode) {
+  if (mode !== 'live' && /YouTube is not releasing|not a bot|sign in to confirm|YouTube requires sign-in|bot.wall|source could not be imported|import allowance has been reached/i.test(msg)) {
+    el.textContent = 'This link could not be imported. No credits were spent. ';
+    const choose = document.createElement('button');
+    choose.type = 'button';
+    choose.className = 'underline font-semibold';
+    choose.textContent = 'Upload a video file';
+    choose.onclick = () => document.getElementById(mode === 'podcast' ? 'podcast-file' : 'vod-file').click();
+    el.append(choose);
+    return;
+  }
   if (/sign in to confirm|YouTube requires sign-in|bot.wall/i.test(msg)) {
     el.textContent = 'YouTube requires sign-in for this server to fetch the video. Clipvoro could read the link, but could not import the media.';
   } else if (/challenge solving failed|NChallengeInput|deno\$stdin|Only images are available|Requested format is not available/i.test(msg)) {

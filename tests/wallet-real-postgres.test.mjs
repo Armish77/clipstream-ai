@@ -589,3 +589,75 @@ test('accounts: the account and its wallet binding survive a restart, even with 
     });
   }
 });
+
+test('paid export and receipt commit together, private backup survives total volume loss', {skip:SKIP}, async t=>{
+  const sql=await resetDatabase(t);
+  await withEnv(t,{...transactionalEnv, CLIPVORO_PG_EXPORT_CACHE:'1'},async()=>{
+    const first=tempDir(t,'before');
+    const {persister:p,manager:b}=await manager(first);
+    const vault=p.exportArchive;
+    const owner='owner-A', wallet='w-archive';
+    const bytes=Buffer.alloc(1024*1024+19,0xa3);
+    const name='clipvoro-1832032020110-'+createHash('sha256').update(first).digest('hex').slice(0,8)+'.mp4';
+    const file=path.join(first,name);
+    fs.writeFileSync(file,bytes);
+    const ticket=await vault.prepare(file,owner);
+    assert.equal(ticket.sha256,createHash('sha256').update(bytes).digest('hex'));
+    assert.equal((await vault.history(owner)).length,0);
+    const bad=await b.reserveExport(wallet,'cancelled');
+    await assert.rejects(bad.commit({...ticket,owner:'other'}));
+    assert.equal((await b.getOrCreateWallet(wallet)).credits,3);
+    const hold=await b.reserveExport(wallet,'good');
+    const [a,c]=await Promise.all([hold.commit(ticket),hold.commit(ticket)]);
+    assert.equal(a.credits,2);
+    assert.equal(c.receipt.finishedAt,a.receipt.finishedAt);
+    assert.ok(a.receipt.restoreUntil > Date.now());
+    await p.close();
+    fs.unlinkSync(file);
+    const fresh=tempDir(t,'after');
+    const {persister:next,manager:again}=await manager(fresh);
+    t.after(()=>next.close());
+    const archive=next.exportArchive;
+    assert.equal((await archive.history(owner))[0].name,name);
+    assert.equal((await archive.history('other')).length,0);
+    assert.equal(await archive.restore(name,'other',fresh),null);
+    assert.equal(await archive.restore('../'+name,owner,fresh),null);
+    const target=path.join(fresh,name);
+    assert.equal(fs.existsSync(target),false);
+    await archive.restore(name,owner,fresh);
+    assert.ok(fs.readFileSync(target).equals(bytes));
+    const balance=await again.getOrCreateWallet(wallet);
+    assert.equal(balance.credits,2);
+    await assert.rejects(archive.restore(name,owner,fresh));
+    fs.unlinkSync(target);
+    await sql.query('UPDATE clipvoro_export_parts SET bytes=$2 WHERE name=$1 AND seq=0',[name,Buffer.from('bad')]);
+    await assert.rejects(archive.restore(name,owner,fresh));
+    assert.equal(fs.existsSync(target),false);
+    await sql.query("UPDATE clipvoro_export_history SET restore_until=now()-interval '1 hour' WHERE name=$1",[name]);
+    await archive.cleanup();
+    assert.equal((await sql.query('SELECT name FROM clipvoro_export_parts WHERE name=$1',[name])).rowCount,0);
+    assert.equal(await archive.restore(name,owner,fresh),null);
+    assert.equal((await archive.history(owner))[0].name,name);
+    assert.equal((await again.getOrCreateWallet(wallet)).credits,2);
+  });
+});
+
+test('backup limits are shared under contention and history remains available', {skip:SKIP},async t=>{
+  const client=await resetDatabase(t);
+  const {createExportArchive}=await import('../server/export-archive.js');
+  const pool=new pg.Pool(postgresOptions(PG_URL));
+  t.after(()=>pool.end());
+  const vault=createExportArchive(pool,{enabled:true,limits:{user:10,total:15,reads:5}});
+  const dir=tempDir(t,'caps');
+  const owner='limits-'+path.basename(dir);
+  const files=[0,1].map(i=>path.join(dir,'clipvoro-'+Date.now()+'-defabcd'+i+'.mp4'));
+  for(const f of files) fs.writeFileSync(f,'12345678');
+  const tickets=await Promise.all(files.map(f=>vault.prepare(f,owner)));
+  assert.equal(tickets.filter(r=>r.sha256).length,1);
+  for(const ticket of tickets) await vault.settle(ticket);
+  const archived=tickets.find(r=>r.sha256);
+  await assert.rejects(vault.restore(archived.name,owner,dir),/quota/);
+  assert.equal((await vault.history(owner)).length,2);
+  assert.equal((await client.query('SELECT count(*)::int AS n FROM clipvoro_export_parts WHERE name=$1',[archived.name])).rows[0].n,1);
+  await client.query('DELETE FROM clipvoro_export_history WHERE owner_id=$1',[owner]);
+});

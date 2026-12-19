@@ -3,6 +3,7 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import pg from 'pg';
 import { validateWalletSnapshot } from './billing.js';
+import { createExportArchive } from './export-archive.js';
 import { resolveWalletMode } from './wallet-mode.js';
 
 const { Pool } = pg;
@@ -94,7 +95,7 @@ export function createPersister(dataDir, options = {}) {
       );
       const result = await query('SELECT v FROM viracut_state WHERE k = $1 FOR UPDATE', [file]);
       if (!result.rows.length) throw stateUnavailable();
-      const transaction = { snapshot: result.rows[0]?.v, dirty: false };
+      const transaction = { snapshot: result.rows[0]?.v, dirty: false, query };
       const value = await operation(transaction);
       if (transaction.dirty) {
         await query('UPDATE viracut_state SET v = $2::jsonb, updated_at = NOW() WHERE k = $1',
@@ -271,6 +272,7 @@ export function createPersister(dataDir, options = {}) {
   }
 
   return {
+    exportArchive: createExportArchive(pool),
     init, sync, close, beginWalletWrite, walletMode, walletTransaction: transactionalWallets ? walletTransaction : null, isEnabled: () => Boolean(pool && ready),
     // Accounts are database-authoritative whenever a database is configured —
     // independent of the wallet mode, because a lost or truncated users.json

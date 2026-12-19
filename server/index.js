@@ -1,4 +1,4 @@
-import { createAdRewards } from './ad-rewards.js';
+import { exportName } from './export-archive.js';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -478,8 +478,7 @@ function restoreProcessJobs() {
 // error that does reach a customer is rewritten into a plain message. The
 // real error stays in the server logs only.
 const BOTWALL_RE = /not a bot|sign in to confirm|pass cookies|requires sign-in|cookies\.txt|YOUTUBE_COOKIES/i;
-const BOTWALL_PUBLIC_MESSAGE = 'YouTube is not releasing this video to our servers right now. It was not retried automatically \u2014 a refusal is treated as final. Please try again later, or upload the video file instead \u2014 uploads always work.';
-const BOTWALL_WAIT_MESSAGE = 'YouTube is busy right now \u2014 no action needed. We are retrying automatically in the background, and your clips will appear here as soon as it clears.';
+const BOTWALL_PUBLIC_MESSAGE = 'YouTube is not releasing this video to the server. No credits were spent. Upload a video you can use or paste a direct HTTPS media link.';
 function isBotwallError(err) {
   return !!err && (err.code === 'YT_BOTWALL' || err.code === ERROR_CODES.BOTWALL || BOTWALL_RE.test(String(err.message || '')));
 }
@@ -495,21 +494,13 @@ function publicErrorMessage(err) {
   }
   return message;
 }
-// BOTWALL stops the job. Empty by default: no timed re-attempts against a source
-// that has explicitly refused us. An operator can still opt in explicitly.
-// NB: filter empty entries first - ''.split(',') is [''], and Number('') is 0,
-// which used to leave one 0 ms retry in the "empty" default and re-attempted a
-// refusal the source had already answered.
-const BOTWALL_RETRY_DELAYS_MS = String(process.env.BOTWALL_RETRY_DELAYS_MS || '')
-  .split(',').map(v => v.trim()).filter(Boolean).map(v => Number(v)).filter(v => Number.isFinite(v) && v >= 0);
-
 // There is no access-avoidance path left in this file: no Piped mirror, no
 // GitHub fetch worker, no PO-token provider, no WARP egress. A refusal from a
 // source is reported to the user as a refusal.
 let driveFolderId = null;
 
 // Load private local settings without exposing them through the public static directory.
-const envFile = path.join(ROOT_DIR, '.env');
+const envFile = process.env.VIRACUT_ENV_FILE ?? path.join(ROOT_DIR, '.env');
 if (fs.existsSync(envFile)) {
   for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
     const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
@@ -2363,51 +2354,10 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       return '';
     }
   })();
-  const proxyArgs = normProxy ? ['--proxy', normProxy, '--no-check-certificates'] : [];
-  const proxyErrorRe = /Unable to connect to proxy|Tunnel connection failed|ProxyError/i;
-  let proxyDisabled = false;
-  const run = async (args, timeout) => {
-    const commonFlags = ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github'];
-    let activeFlags = (!proxyDisabled && proxyArgs.length) ? [...commonFlags, ...proxyArgs] : commonFlags;
-    let activeErr;
-    try {
-      return await runOnce([...activeFlags, ...cookieArgs, ...args], timeout);
-    } catch (err) {
-      activeErr = err;
-    }
-    console.warn('[yt-dlp] primary attempt failed:', activeErr.message.slice(-300));
-    if (!proxyDisabled && normProxy && proxyErrorRe.test(activeErr.message)) {
-      // Proxied mode (2026-11-27): do NOT fall back to a direct connection on a
-      // tunnel error - from a datacenter host, direct is a guaranteed bot wall.
-      // Keep the proxy and let the client-chain attempts below run through it.
-      // The first tunnel error is usually one player client (tv/android) whose
-      // API calls go to a Google API host the proxy denies, while web clients
-      // keep every call on www.youtube.com and pass.
-      console.warn('[yt-dlp] proxy/tunnel error; keeping proxy, will try web clients:', activeErr.message.slice(-300));
-    }
-    if (/Requested format is not available|Only images are available|not a bot|sign in to confirm|pass cookies/i.test(activeErr.message) || (normProxy && proxyErrorRe.test(activeErr.message))) {
-      const relaxedArgs = args.map((a, idx) => (idx > 0 && args[idx - 1] === '-f') ? 'bv*+ba/b/best' : a);
-      const attempts = normProxy ? [
-        ...(cookieArgs.length ? [[...activeFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=web_safari,mweb,web', ...relaxedArgs]] : []),
-        [...activeFlags, '--extractor-args', 'youtube:player_client=mweb,web', ...relaxedArgs],
-        [...activeFlags, '--extractor-args', 'youtube:player_client=web', ...relaxedArgs],
-      ] : [
-        ...(cookieArgs.length ? [[...activeFlags, ...cookieArgs, '--extractor-args', 'youtube:player_client=tv,web_safari,mweb,web', ...relaxedArgs]] : []),
-        [...activeFlags, '--extractor-args', 'youtube:player_client=mweb,web', ...relaxedArgs],
-        [...activeFlags, '--extractor-args', 'youtube:player_client=android_vr,ios', ...relaxedArgs],
-        [...activeFlags, '--extractor-args', 'youtube:player_client=tv,web_safari', ...relaxedArgs],
-      ];
-      for (const attempt of attempts) {
-        try { return await runOnce(attempt, timeout); } catch (e2) { console.warn('[yt-dlp] fallback failed:', e2.message.slice(-200)); }
-      }
-    }
-    if (/not a bot|sign in to confirm|pass cookies/i.test(activeErr.message)) {
-      const botwall = new Error('YouTube requires sign-in for this download. Upload fresh cookies.txt in the top bar (or set YOUTUBE_COOKIES_B64 in Render Env) or upload a video file.');
-      botwall.code = 'YT_BOTWALL';
-      throw botwall;
-    }
-    throw activeErr;
-  };
+  const proxyArgs = normProxy ? ['--proxy', normProxy] : [];
+  // An explicit refusal is terminal. Never switch player identities or routes.
+  const run = (args, timeout) => runOnce(['--ignore-config', '--js-runtimes', `node:${process.execPath}`,
+    ...proxyArgs, ...cookieArgs, ...args], timeout);
   const maxH = (process.env.RENDER || process.env.LOW_MEMORY === '1') ? 720 : 1080;
   const formatArgs = ['-f', `bv*[height<=${maxH}][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=${maxH}]+ba/b[height<=${maxH}]/bv*+ba/b/best`, '-S', 'res,fps,vcodec:h264,acodec:m4a'];
   const cachedPath = path.join(DOWNLOADS_DIR, fallbackId + '.mp4');
@@ -2503,7 +2453,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
               quality: options.quality || 'auto',
             });
           } catch (primaryAcqErr) {
-            const canLowMemFallback = process.env.LOW_MEMORY === '1'
+            const canLowMemFallback = !remoteMode && !isBotwallError(primaryAcqErr) && process.env.LOW_MEMORY === '1'
               && primaryAcqErr instanceof AcquisitionError
               && primaryAcqErr.code === ERROR_CODES.UNSUPPORTED;
             if (!canLowMemFallback) throw primaryAcqErr;
@@ -3231,7 +3181,7 @@ const remoteLive = createLiveTransport({
   live, auth, billing, exportsDir: EXPORTS_DIR, sendJson, entitlements: liveEntitlements,
   reserveTransfer: workerMode ? bytes => liveBounds.reserve({ seconds: 0, bytes }) : null,
 });
-const adRewards = createAdRewards();
+const archive = persister.exportArchive;
 const server = http.createServer((req, res) => {
   handleRequest(req, res).catch(error => {
     if (res.headersSent) return res.destroy();
@@ -3357,7 +3307,7 @@ async function handleRequest(req, res) {
         brand: 'Clipvoro',
         cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
         asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
-        ai: groqActive ? 'Groq Llama 3.3 70B' : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
+        ai: groqActive ? (process.env.CLIPSTREAM_AI_MODEL === 'openai/gpt-oss-120b' ? 'Groq GPT-OSS 120B' : 'Groq') : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
         driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
         cookiesConfigured: hasCookies,
         memory: memorySnapshot(),
@@ -3797,21 +3747,8 @@ function appendWatermarkToAss(assText, durationSec) {
   if (url.pathname === '/api/ad-reward-credit' && req.method === 'POST') {
     return sendJson(res, 503, { error: 'Ad credits are unavailable until ad completion can be verified.' });
   }
-  if (url.pathname === '/api/ad-start' && req.method === 'POST') {
-    try {
-      sendJson(res, 200, { challengeId: adRewards.start(), waitMs: 15000 });
-    } catch {
-      sendJson(res, 503, { error: 'Ad rewards are temporarily unavailable.' });
-    }
-    return;
-  }
-  if (url.pathname === '/api/ad-unlock' && req.method === 'POST') {
-    readJsonBody(req).then(payload => {
-      const id = String(payload?.challengeId || '');
-      const adToken = adRewards.unlock(id);
-      sendJson(res, 200, { ok: true, adToken, expiresInSec: 1800 });
-    }).catch(err => sendJson(res, err.status || 400, { error: err.message }));
-    return;
+  if (['/api/ad-start', '/api/ad-unlock'].includes(url.pathname) && req.method === 'POST') {
+    return sendJson(res, 503, { error: 'Rewarded watermark removal is unavailable.' });
   }
 
   if (url.pathname === '/api/referral/claim' && req.method === 'POST') {
@@ -4237,7 +4174,7 @@ function appendWatermarkToAss(assText, durationSec) {
     const owner = auth.getSessionUser(req);
     if (!owner?.id) return sendJson(res, 401, { error: 'Sign in to see your exports.' });
     try {
-      return sendJson(res, 200, { files: mediaOwnership.finishedExports(owner.id) });
+      return sendJson(res, 200, { files: await mediaOwnership.history(owner.id) });
     } catch {
       return sendJson(res, 503, { error: 'The export library is temporarily unavailable.' });
     }
@@ -4758,10 +4695,9 @@ function appendWatermarkToAss(assText, durationSec) {
           processJobs.set(jobId, entry);
           activeJobKeys.set(dedupeKey, jobId);
           persistProcessJobs();
-          let ttlTimer = setTimeout(() => forgetProcessJob(jobId), 30 * 60 * 1000).unref();
+          setTimeout(() => forgetProcessJob(jobId), 30 * 60 * 1000).unref();
           sendJson(res, 202, { jobId, status: 'running' });
-          const attempt = (n) => {
-            withHeavySlot(() => runJob(), {
+          withHeavySlot(() => runJob(), {
               onQueued: () => {
                 entry.status = 'waiting';
                 entry.message = HEAVY_QUEUE_MESSAGE;
@@ -4777,28 +4713,12 @@ function appendWatermarkToAss(assText, durationSec) {
             })
               .then(result => { entry.status = 'done'; entry.result = result; delete entry.message; activeJobKeys.delete(dedupeKey); persistProcessJobs(); })
               .catch(err => {
-                if (isBotwallError(err) && n < BOTWALL_RETRY_DELAYS_MS.length) {
-                  // Never show the customer the sign-in/cookies error: park
-                  // the job in a friendly 'waiting' state and retry the whole
-                  // job in the background with widening gaps.
-                  entry.status = 'waiting';
-                  entry.retryCount = n + 1;
-                  entry.message = BOTWALL_WAIT_MESSAGE;
-                  persistProcessJobs();
-                  clearTimeout(ttlTimer);
-                  ttlTimer = setTimeout(() => forgetProcessJob(jobId), 60 * 60 * 1000).unref();
-                  console.warn(`[jobs] ${jobId}: YouTube bot-wall on attempt ${n + 1}; background retry ${n + 1}/${BOTWALL_RETRY_DELAYS_MS.length} in ${Math.round(BOTWALL_RETRY_DELAYS_MS[n] / 1000)}s. Real error: ${err.message}`);
-                  setTimeout(() => { entry.status = 'running'; delete entry.message; attempt(n + 1); }, BOTWALL_RETRY_DELAYS_MS[n]).unref();
-                } else {
-                  entry.status = 'error';
-                  entry.error = publicErrorMessage(err);
-                  activeJobKeys.delete(dedupeKey);
-                  persistProcessJobs();
-                  if (isBotwallError(err)) console.warn(`[jobs] ${jobId}: YouTube bot-wall retries exhausted. Real error: ${err.message}`);
-                }
+                entry.status = 'error';
+                entry.error = publicErrorMessage(err);
+                activeJobKeys.delete(dedupeKey);
+                persistProcessJobs();
+                if (isBotwallError(err)) console.warn(`[jobs] ${jobId}: source refused access, stopped`);
               });
-          };
-          attempt(0);
           return;
         }
 
@@ -4836,100 +4756,103 @@ function appendWatermarkToAss(assText, durationSec) {
     // still names the first uploader.
     const uploadId = `upload-${Date.now()}-${randomBytes(4).toString('hex')}`;
     const savedPath = path.join(DOWNLOADS_DIR, `${uploadId}.mp4`);
-    const out = fs.createWriteStream(savedPath);
+    const maxBytes = 2 * 1024 * 1024 * 1024;
+    const tooLarge = () => {
+      req.resume();
+      sendJson(res,413,{error:'The upload limit is 2 GB. Choose a smaller video.'});
+    };
+    if (Number(req.headers['content-length']) > maxBytes) return tooLarge();
     let received = 0;
-    let tooBig = false;
-    req.on('data', (chunk) => {
-      received += chunk.length;
-      if (received > 2 * 1024 * 1024 * 1024) { tooBig = true; req.destroy(); return; }
-      // Respect the write stream's backpressure so a fast sender cannot
-      // grow an unbounded in-memory buffer ahead of the disk.
-      if (!out.write(chunk)) {
-        req.pause();
-        out.once('drain', () => req.resume());
-      }
-    });
-    req.on('error', () => { try { out.destroy(); } catch {} });
-    out.on('error', () => {});
-    req.on('end', async () => {
-      out.end();
-      await new Promise((resolve) => out.on('finish', resolve));
-      if (tooBig) {
-        try { fs.unlinkSync(savedPath); } catch {}
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'That file is over the 2 GB upload limit.' }));
-        return;
-      }
-      let uploadSlotHeld = false;
+    try {
+      const file = await fs.promises.open(savedPath, 'wx', 0o600);
       try {
-        if (!fs.existsSync(savedPath) || fs.statSync(savedPath).size < 10000) throw new Error('The uploaded file looks empty or unreadable.');
-        const duration = await probeDurationSeconds(savedPath);
-        const sourceHeight = await probeVideoHeight(savedPath);
-        let sourceSizeBytes = 0;
-        try { sourceSizeBytes = fs.statSync(savedPath).size; } catch { /* size is informational only */ }
-        if (!duration) throw new Error('Could not read that video file. Try an MP4, MOV or WebM export.');
-        // The transcription + clip pipeline below is a heavy pipeline:
-        // it queues behind any running one on hosted instances.
-        if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
-        await acquireHeavySlot(); uploadSlotHeld = true;
-        const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
-        await noteAsrEgress(savedPath, captionLang);
-        const rawCues = asr.segments || [];
-        if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
-        // Uploaded files are the user's private content: register the
-        // uploader as owner (kind 'upload' is owner-only in the registry).
-        const uploadUser = auth.getSessionUser(req);
-        mediaOwnership.register(`/downloads/${uploadId}.mp4`, {
-          ownerId: uploadUser?.id || null,
-          ownerEmail: uploadUser?.email || '',
-          kind: 'upload',
-        });
-        const videoInfo = {
-          id: uploadId,
-          title: rawName.replace(/\.[^.]+$/, '') || 'Uploaded video',
-          duration,
-          ownerId: uploadUser?.id || null,
-          videoUrl: `/downloads/${uploadId}.mp4`,
-          rawCues,
-          localPath: savedPath,
-          transcriptSource: `local Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto-detected'}) · uploaded file`,
-          sourceHeight: sourceHeight || null,
-          sourceSizeBytes: sourceSizeBytes || null,
-          driveSource: null,
-          driveSourceError: null
-        };
-        if (process.env.CLIPSTREAM_SYNC_RAW_SOURCES === 'true') {
-          driveUpload(savedPath)
-            .then(file => console.log(`Google Drive source sync complete: ${file?.name || savedPath}`))
-            .catch(err => console.warn('Google Drive source sync:', err.message));
+        for await (const chunk of req.iterator({destroyOnReturn:false})) {
+          received += chunk.length;
+          if (received > maxBytes) break;
+          await file.writeFile(chunk);
         }
-        const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(attachGuestCapabilities({
-          success: true,
-          videoTitle: videoInfo.title,
-          videoUrl: videoInfo.videoUrl,
-          totalDuration: videoInfo.duration,
-          sourceHeight: videoInfo.sourceHeight || null,
-          sourceSizeBytes: videoInfo.sourceSizeBytes || null,
-          transcriptSource: videoInfo.transcriptSource,
-          selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
-          chatInfo: globalThis.lastChatInfo || null,
-          heatMap: globalThis.lastHeatMap || null,
-          driveSource: null,
-          driveSourceError: null,
-          clips
-        }, { walletId: uploadUser ? null : (url.searchParams.get('walletId') || null), jobId: uploadId })));
-      } catch (err) {
-        res.writeHead(422, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
+      } finally { await file.close(); }
+      if (received > maxBytes) {
+        await fs.promises.rm(savedPath,{force:true});
+        return tooLarge();
       }
-      if (uploadSlotHeld) {
-        releaseHeavySlot();
-        const mem = memorySnapshot();
-        console.log(`[memory] upload pipeline released — rss ${mem.rssMb} MB, heap ${mem.heapUsedMb} MB, heavy ${heavySnapshot().active} active / ${heavySnapshot().queued} queued`);
+      if (!req.complete) throw Error('Upload interrupted');
+    } catch {
+      await fs.promises.rm(savedPath,{force:true}).catch(()=>{});
+      if (!res.destroyed) sendJson(res, 503, {error:'The file could not be saved. No credits were spent. Try uploading again.'});
+      return;
+    }
+    let uploadSlotHeld = false;
+    try {
+      if (!fs.existsSync(savedPath) || fs.statSync(savedPath).size < 10000) throw new Error('The uploaded file looks empty or unreadable.');
+      const duration = await probeDurationSeconds(savedPath);
+      const sourceHeight = await probeVideoHeight(savedPath);
+      let sourceSizeBytes = 0;
+      try { sourceSizeBytes = fs.statSync(savedPath).size; } catch { /* size is informational only */ }
+      if (!duration || !sourceHeight) throw new Error('Could not read that video file. Try an MP4, MOV or WebM export.');
+      // The transcription + clip pipeline below is a heavy pipeline:
+      // it queues behind any running one on hosted instances.
+      if (heavyActive >= HEAVY_JOB_LIMIT && heavyWaiters.length >= HEAVY_QUEUE_MAX) throw heavyQueueFullError();
+      await acquireHeavySlot(); uploadSlotHeld = true;
+      const asr = await runPythonJson(path.join(__dirname, 'asr_worker.py'), [savedPath, captionLang], 60 * 60 * 1000);
+      await noteAsrEgress(savedPath, captionLang);
+      const rawCues = asr.segments || [];
+      if (!rawCues.length) throw new Error('Whisper could not detect speech in this video.');
+      // Uploaded files are the user's private content: register the
+      // uploader as owner (kind 'upload' is owner-only in the registry).
+      const uploadUser = auth.getSessionUser(req);
+      mediaOwnership.register(`/downloads/${uploadId}.mp4`, {
+        ownerId: uploadUser?.id || null,
+        ownerEmail: uploadUser?.email || '',
+        kind: 'upload',
+      });
+      const videoInfo = {
+        id: uploadId,
+        title: rawName.replace(/\.[^.]+$/, '') || 'Uploaded video',
+        duration,
+        ownerId: uploadUser?.id || null,
+        videoUrl: `/downloads/${uploadId}.mp4`,
+        rawCues,
+        localPath: savedPath,
+        transcriptSource: `Whisper${asr.model ? ' ' + asr.model : ''} (${asr.language || 'auto-detected'}) · uploaded file`,
+        sourceHeight: sourceHeight || null,
+        sourceSizeBytes: sourceSizeBytes || null,
+        driveSource: null,
+        driveSourceError: null
+      };
+      if (process.env.CLIPSTREAM_SYNC_RAW_SOURCES === 'true') {
+        driveUpload(savedPath)
+          .then(file => console.log(`Google Drive source sync complete: ${file?.name || savedPath}`))
+          .catch(err => console.warn('Google Drive source sync:', err.message));
       }
-    });
+      const clips = await generateSmartClips(videoInfo, captionLang, captionStyle, framingStyle);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(attachGuestCapabilities({
+        success: true,
+        videoTitle: videoInfo.title,
+        videoUrl: videoInfo.videoUrl,
+        totalDuration: videoInfo.duration,
+        sourceHeight: videoInfo.sourceHeight || null,
+        sourceSizeBytes: videoInfo.sourceSizeBytes || null,
+        transcriptSource: videoInfo.transcriptSource,
+        selectionEngine: globalThis.lastClipSelectionEngine || 'local transcript scorer',
+        chatInfo: globalThis.lastChatInfo || null,
+        heatMap: globalThis.lastHeatMap || null,
+        driveSource: null,
+        driveSourceError: null,
+        clips
+      }, { walletId: uploadUser ? null : (url.searchParams.get('walletId') || null), jobId: uploadId })));
+    } catch (err) {
+      await fs.promises.rm(savedPath,{force:true}).catch(()=>{});
+      const error = /empty or unreadable|Could not read that video file|could not detect speech/i.test(err.message)
+        ? err.message : 'Could not process this upload. Check the video and audio tracks or try again later. No credits were spent.';
+      sendJson(res,422,{error});
+    }
+    if (uploadSlotHeld) {
+      releaseHeavySlot();
+      const mem = memorySnapshot();
+      console.log(`[memory] upload pipeline released — rss ${mem.rssMb} MB, heap ${mem.heapUsedMb} MB, heavy ${heavySnapshot().active} active / ${heavySnapshot().queued} queued`);
+    }
     return;
   }
 
@@ -5174,7 +5097,7 @@ function appendWatermarkToAss(assText, durationSec) {
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
-      let hold, job, completed = false;
+      let hold, job, ticket, completed = false;
       const files = [];
       try {
         const p = JSON.parse(body || '{}');
@@ -5239,14 +5162,10 @@ function appendWatermarkToAss(assText, durationSec) {
           }
         }
         const isPaidUser = Boolean(sessUser2?.isAdmin || await billing.isPaidWallet(effectiveWalletId));
-        const adTokenStr = String(p.adToken || '');
-        const adUnlocked = Boolean(!previewOnly && !isPaidUser && p.removeWatermark && adRewards.valid(adTokenStr));
-        if (!previewOnly && p.removeWatermark && !isPaidUser && !adUnlocked) {
-          res.writeHead(402, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Watch a short 15s ad to remove the Clipvoro watermark.', code: 'WATERMARK_AD_REQUIRED' }));
-          return;
+        if (!previewOnly && p.removeWatermark && !isPaidUser) {
+          return sendJson(res, 402, {error:'Free exports include a watermark.',code:'WATERMARK_REQUIRED'});
         }
-        const addWatermark = !isPaidUser && !adUnlocked;
+        const addWatermark = !isPaidUser;
         // Bandwidth protection (P0c): a remote-render submission uploads
         // the full source to the worker — an expensive operation that
         // pauses at the ladder's 85% level, before any credit is held.
@@ -5265,7 +5184,6 @@ function appendWatermarkToAss(assText, durationSec) {
 
         const jobId = randomBytes(16).toString('hex');
         const jobToken = sessUser2 ? null : randomBytes(32).toString('hex');
-        if (adUnlocked) adRewards.consume(adTokenStr);
         job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
         hdExports.set(jobId, job);
         hdExportActive = true;
@@ -5552,15 +5470,26 @@ function appendWatermarkToAss(assText, durationSec) {
             catch (e) { console.warn('Music bed failed; export kept without it:', e.message); }
           }
           if (!fs.statSync(outputPath).size) throw new Error('Export produced an empty file.');
-          const creditCheck = await hold.commit();
+          if (archive && sessUser2?.id) {
+            const budget = bandwidth.status();
+            const canBackUp = bandwidth.guardForUser(sessUser2.id, 'expensive').allowed &&
+              budget.totalBytes + fs.statSync(outputPath).size * 1.01 < budget.budgetBytes * 0.85;
+            ticket = await archive.prepare(outputPath, sessUser2.id, canBackUp);
+          }
+          // A production wallet and the export receipt settle in the same transaction.
+          // Admin and file-wallet configurations have no transactional debit.
+          const atomic = ticket && persister.walletTransaction && !sessUser2.isAdmin;
+          const receipt = ticket && !atomic ? await archive.settle(ticket) : null;
+          const creditCheck = await hold.commit(atomic ? ticket : undefined);
+          const confirmation = creditCheck.receipt || receipt;
           completed = true;
           // A library-index failure must not cause a second charge on retry.
-          try { mediaOwnership.finishExport(`/exports/${filename}`, sessUser2?.id); }
+          try { mediaOwnership.finishExport(`/exports/${filename}`, sessUser2?.id, {...confirmation, size:ticket?.size}); }
           catch { console.warn('[library] Unable to persist the completed export index.'); }
           let driveFile = null, driveError = null;
           try { driveFile = await driveUpload(outputPath); }
           catch (error) { driveError = error.message; console.warn('Drive clip sync:', driveError); }
-          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits };
+          job.state = { status: 'done', progress: 100, driveFile, driveError, success: true, restoreUntil:confirmation?.restoreUntil || null, downloadUrl: `/exports/${filename}`, filename, framingMode: framing.mode, qualityProfile: exportProfile.name, reactionApplied, musicApplied, speechCleanup: speechCleanupSummary, credits: creditCheck.credits };
         }
       } catch (cause) {
         if (job) console.error(previewOnly ? 'Podcast preview failed:' : 'HD export failed:', job.id, cause.stderr?.trim().slice(-4000) || cause.message);
@@ -5569,6 +5498,7 @@ function appendWatermarkToAss(assText, durationSec) {
         else sendJson(res, 400, { error: 'Invalid export request.' });
       } finally {
         hold?.release();
+        if (ticket && !completed) await archive.cancel(ticket).catch(()=>console.warn('[library] pending cleanup deferred'));
         for (const file of files.slice(completed ? 1 : 0)) {
           try { fs.rmSync(file, { force: true }); } catch {}
         }
@@ -5595,6 +5525,20 @@ function appendWatermarkToAss(assText, durationSec) {
   // get 401; a signed-in user reaching for someone else's file gets 403.
   if (/^\/(downloads|exports)\//i.test(safePath)) {
     const sessionUser = auth.getSessionUser(req);
+    res.setHeader('Cache-Control', 'private, no-store');
+    const name = safePath.slice('/exports/'.length);
+    if (archive && sessionUser?.id && safePath.startsWith('/exports/') && exportName.test(name) &&
+        ['GET','HEAD'].includes(req.method) && !fs.existsSync(path.join(EXPORTS_DIR,name))) {
+      const current = mediaOwnership.record(safePath);
+      if ((!current || (current.ownerId===sessionUser.id && !current.legacy && current.kind==='export')) && bandwidth.guard('media').allowed) {
+        try {
+          const recovered = await archive.restore(name,sessionUser.id,EXPORTS_DIR);
+          if (recovered) mediaOwnership.restored(name,sessionUser.id,recovered);
+        } catch {
+          return sendJson(res,503,{error:'Could not restore this export. Your credit balance is unchanged.'});
+        }
+      }
+    }
     const signedOk = auth.verifyMediaAccess(
       safePath, url.searchParams.get('exp'), url.searchParams.get('sig'),
       mediaOwnership.linkBind(safePath));
@@ -5787,6 +5731,11 @@ loadAcquisitionQuota();
 // VIRACUT_NO_LISTEN=1 imports this module for tests without booting services.
 const BOOT_SERVICES = process.env.VIRACUT_NO_LISTEN !== '1';
 if (BOOT_SERVICES) restoreProcessJobs();
+if (BOOT_SERVICES && archive) {
+  const sweep = () => archive.cleanup().catch(()=>console.warn('[library] backup cleanup unavailable'));
+  await sweep();
+  setInterval(sweep, 60 * 60 * 1000).unref();
+}
 // Media migration (audit S-7): any media file the registry does not know
 // is recorded as legacy (founder-only). Nothing is deleted or made public;
 // files created from now on are registered with their real owner.

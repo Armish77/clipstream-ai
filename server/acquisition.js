@@ -201,6 +201,7 @@ export class SourceValidator {
       throw new AcquisitionError(ERROR_CODES.INVALID_URL, `Malformed URL: ${rawUrl}`, { cause: err });
     }
 
+    if (parsed.username || parsed.password) throw new AcquisitionError(ERROR_CODES.INVALID_URL, 'URLs with credentials are not supported.');
     if (!this.allowedProtocols.has(parsed.protocol)) {
       throw new AcquisitionError(
         ERROR_CODES.INVALID_URL,
@@ -326,6 +327,7 @@ export class ErrorClassifier {
       lower.includes('bot detection') ||
       lower.includes('captcha') ||
       lower.includes('po token') ||
+      lower.includes('http error 401') || (!viaProxy && lower.includes('http error 403')) ||
       lower.includes('http error 429') ||
       lower.includes('too many requests') ||
       statusCode === 429

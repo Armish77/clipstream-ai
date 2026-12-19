@@ -88,6 +88,11 @@ describe('ErrorClassifier', () => {
 
     const rateLimit = ErrorClassifier.classify('HTTP Error 429: Too Many Requests');
     assert.equal(rateLimit.code, ERROR_CODES.BOTWALL);
+    for (const status of [401,403]) {
+      const denied = ErrorClassifier.classify('HTTP Error ' + status + ': authorization required');
+      assert.equal(denied.code, ERROR_CODES.BOTWALL);
+      assert.equal(denied.retryable,false);
+    }
   });
 
   it('classifies proxy 403 and proxy connection errors as PROXY_ERROR', () => {
