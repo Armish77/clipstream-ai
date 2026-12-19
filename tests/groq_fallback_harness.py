@@ -130,12 +130,24 @@ def make_media(tmp):
     return wav
 
 
-def run_call(media, queue):
+ENGLISH_PAYLOAD = {
+    "language": "en",
+    "segments": [
+        {"text": "this is a clear english sentence with enough words to pass checks", "start": 0.0, "end": 4.0,
+         "no_speech_prob": 0.01, "avg_logprob": -0.2},
+    ],
+    "words": [
+        {"word": "this", "start": 0.0, "end": 0.3},
+        {"word": "is", "start": 0.3, "end": 0.5},
+    ],
+}
+
+def run_call(media, queue, mode="hinglish"):
     recorder = Recorder(queue)
     original = urllib.request.urlopen
     urllib.request.urlopen = recorder
     try:
-        result = asr_worker.transcribe_with_groq(media, "hinglish", "test-key")
+        result = asr_worker.transcribe_with_groq(media, mode, "test-key")
         return {"ok": True, "requests": recorder.requests, "result": result}
     except Exception as error:  # noqa: BLE001 - harness reports, tests assert
         return {"ok": False, "requests": recorder.requests,
@@ -207,6 +219,29 @@ def main():
         elif scenario == "silence_drop":
             os.environ.pop("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", None)
             out = summarise(run_call(media, [SILENCE_PAYLOAD]))
+        elif scenario == "english_fatal_errors":
+            os.environ.pop("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", None)
+            rows = {}
+            for label, item in [
+                ("http_401", http_error(401)),
+                ("http_403", http_error(403)),
+                ("http_429", http_error(429)),
+                ("http_500", http_error(500)),
+                ("http_503", http_error(503)),
+                ("timeout", TimeoutError("timed out")),
+                ("conn_reset", urllib.error.URLError(ConnectionResetError("reset"))),
+            ]:
+                rows[label] = summarise(run_call(media, [item], mode="english"))
+            out = {"rows": rows}
+        elif scenario == "english_direct_ok":
+            os.environ.pop("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", None)
+            out = summarise(run_call(media, [ENGLISH_PAYLOAD], mode="english"))
+        elif scenario == "english_translate_non_english":
+            os.environ.pop("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", None)
+            out = summarise(run_call(media, [HINDI_PAYLOAD, ENGLISH_PAYLOAD], mode="english"))
+        elif scenario == "english_translate_bare_fallback":
+            os.environ.pop("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", None)
+            out = summarise(run_call(media, [HINDI_PAYLOAD, http_error(400), ENGLISH_PAYLOAD], mode="english"))
         else:
             print(json.dumps({"error": f"unknown scenario {scenario}"}))
             sys.exit(2)

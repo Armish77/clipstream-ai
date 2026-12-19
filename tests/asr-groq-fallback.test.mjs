@@ -121,3 +121,54 @@ test('drop rule yields zero production-visible hallucinations on the Groq path',
   assert.deepEqual(r.segment_texts, ['real speech stays here'],
     'segments above the no_speech thresholds must be dropped; genuine speech kept');
 });
+
+test('english mode does not retry auth, quota, network, timeout or 5xx errors as translations', async (t) => {
+  const r = await scenario(t, 'english_fatal_errors');
+  if (!r) return;
+  const expected = {
+    http_401: /HTTP 401 from Groq/,
+    http_403: /HTTP 403 from Groq/,
+    http_429: /HTTP 429 from Groq/,
+    http_500: /HTTP 500 from Groq/,
+    http_503: /HTTP 503 from Groq/,
+    timeout: /Groq request timed out/,
+    conn_reset: /Groq connection failed/,
+  };
+  for (const [label, pattern] of Object.entries(expected)) {
+    const row = r.rows[label];
+    assert.equal(row.ok, false, `${label}: must fail without fabricating transcript`);
+    assert.equal(row.request_count, 1, `${label}: must not retry against /audio/translations`);
+    assert.ok(row.requests[0].url.endsWith('/audio/transcriptions'), `${label}: only transcriptions endpoint should be called`);
+    assert.match(row.error, pattern, `${label}: must preserve clean error message`);
+  }
+});
+
+test('english mode succeeds in one request when transcriptions detects English', async (t) => {
+  const r = await scenario(t, 'english_direct_ok');
+  if (!r) return;
+  assert.equal(r.ok, true, r.error || 'call must succeed');
+  assert.equal(r.request_count, 1);
+  assert.ok(r.requests[0].url.endsWith('/audio/transcriptions'));
+});
+
+test('english mode still translates non-English transcriptions via /audio/translations', async (t) => {
+  const r = await scenario(t, 'english_translate_non_english');
+  if (!r) return;
+  assert.equal(r.ok, true, r.error || 'call must succeed');
+  assert.equal(r.request_count, 2);
+  assert.ok(r.requests[0].url.endsWith('/audio/transcriptions'));
+  assert.ok(r.requests[1].url.endsWith('/audio/translations'));
+  assert.equal(r.requests[1].word_granularity, true);
+});
+
+test('english mode preserves bare /audio/translations fallback when granularity is rejected with 400', async (t) => {
+  const r = await scenario(t, 'english_translate_bare_fallback');
+  if (!r) return;
+  assert.equal(r.ok, true, r.error || 'call must succeed');
+  assert.equal(r.request_count, 3);
+  assert.ok(r.requests[0].url.endsWith('/audio/transcriptions'));
+  assert.ok(r.requests[1].url.endsWith('/audio/translations'));
+  assert.ok(r.requests[2].url.endsWith('/audio/translations'));
+  assert.equal(r.requests[1].word_granularity, true);
+  assert.equal(r.requests[2].word_granularity, false);
+});

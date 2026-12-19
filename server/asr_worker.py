@@ -99,6 +99,11 @@ def clamp_initial_caption_onset(segments, boundary):
     return corrected
 
 
+class GroqFatalError(RuntimeError):
+    """Non-retryable Groq error (auth, quota, network/timeout, 5xx) that must
+    not be retried against the translation endpoint."""
+
+
 def transcribe_with_groq(video_path, caption_mode, groq_key):
     """Cloud transcription via Groq's free Whisper API (no local GPU/RAM needed)."""
     import mimetypes
@@ -151,11 +156,14 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
                 with urllib.request.urlopen(req, timeout=request_timeout) as resp:
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as http_error:
-                raise RuntimeError(f"HTTP {http_error.code} from Groq") from None
+                msg = f"HTTP {http_error.code} from Groq"
+                if http_error.code in (401, 403, 429) or http_error.code >= 500:
+                    raise GroqFatalError(msg) from None
+                raise RuntimeError(msg) from None
             except TimeoutError:
-                raise RuntimeError("Groq request timed out") from None
+                raise GroqFatalError("Groq request timed out") from None
             except urllib.error.URLError as network_error:
-                raise RuntimeError(f"Groq connection failed ({type(network_error.reason).__name__})") from None
+                raise GroqFatalError(f"Groq connection failed ({type(network_error.reason).__name__})") from None
 
         word_and_segment = [("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
         segment_only = [("timestamp_granularities[]", "segment")]
@@ -198,6 +206,8 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
                     continue
                 payload = candidate
                 break
+            except GroqFatalError:
+                raise
             except Exception as attempt_error:
                 last_error = attempt_error
         if payload is None:
