@@ -1,0 +1,49 @@
+name: V3 isolated verification
+on:
+  push:
+    branches: ['codex/v3-verify-runtime']
+    paths: ['.github/workflows/verify-staging.yml', '.github/verification/**']
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      VIRACUT_RUNTIME_ROOT: /tmp/clipvoro-stage
+      VIRACUT_ENV_FILE: ''
+      DATABASE_URL: ''
+      ENABLE_SCHEDULER: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 50c92f29b1d25a888ddabc52ab3f57927a59dff0
+          path: frozen
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          sparse-checkout: .github/verification
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build isolated image from frozen application tree
+        id: image
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = 50c92f29b1d25a888ddabc52ab3f57927a59dff0
+          test "$(git -C frozen rev-parse HEAD^{tree})" = 30a6ca65f430c2dce4f8e51d4d77cc605348accf
+          git -C frozen diff --exit-code
+          docker build -t cv-verify:launch frozen 2>&1 | tail -16
+      - name: Separate remote renderer, settlement, replacement and integration controls
+        run: bash qa/.github/verification/staging.sh render
+      - name: Destroy disposable test environment
+        if: always()
+        run: |
+          docker rm -f cv-app cv-render cv-acq cv-restore cv-database >/dev/null 2>&1 || true
+          docker network rm cv-private >/dev/null 2>&1 || true
+          docker volume rm cv-ledger cv-media >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/cv-private.json"
+          for svc in cv-app cv-render cv-acq cv-restore cv-database; do ! docker inspect "$svc" >/dev/null 2>&1 || exit 1; done
+          for vol in cv-ledger cv-media; do ! docker volume inspect "$vol" >/dev/null 2>&1 || exit 1; done

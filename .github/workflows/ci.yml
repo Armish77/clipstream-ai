@@ -1,11 +1,14 @@
 name: CI
-
-# Zero additional cost: standard GitHub-hosted runners only (free for public
-# repositories), no paid services, no external database, no deployment step.
+# Isolated verification ref. Check out the immutable V3 candidate in each job.
+# Exclude the three tests tied to unauthorized external media. Run NASA separately.
 on:
   push:
-    branches: [main, master, 'release/**', 'freebuff/**']
-  pull_request:
+    branches: ['codex/v3-verify-runtime']
+env:
+  VIRACUT_RUNTIME_ROOT: /tmp/clipvoro-v3-ci
+  VIRACUT_ENV_FILE: ''
+  DATABASE_URL: ''
+  ENABLE_SCHEDULER: '0'
 
 permissions:
   contents: read
@@ -18,7 +21,7 @@ jobs:
   test:
     name: Regression suite (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     # Node 22 is the runtime the Docker image ships (and the only mandatory
     # release gate here). Node 24 is a forward-compatibility lane: its result is
     # still reported and still prints failing test names, but it cannot block a
@@ -51,11 +54,15 @@ jobs:
       RATE_LIMIT: 'off'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 50c92f29b1d25a888ddabc52ab3f57927a59dff0
+          persist-credentials: false
+      - name: Verify frozen input
+        run: test "$(git rev-parse HEAD)" = 50c92f29b1d25a888ddabc52ab3f57927a59dff0
 
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
 
       - name: Install media toolchain
         run: |
@@ -91,7 +98,7 @@ jobs:
           set +e
           # Word splitting is intended: `files` is a list of test paths.
           files=$(ls tests/*.test.mjs | grep -v '/speech-cleanup-integration\.test\.mjs$')
-          node --test --test-concurrency=1 --test-reporter=tap $files > "$RUNNER_TEMP/regression.tap" 2>&1
+          node --test --test-concurrency=1 --test-reporter=tap --test-skip-pattern="acquires a real YouTube video|acquires video, burns ASS captions|E2E co-located URL-to-direct-export" $files > "$RUNNER_TEMP/regression.tap" 2>&1
           status=$?
           echo "--- summary and failing tests ---"
           grep -E '^(not ok|# (tests|pass|fail|skipped|cancelled))' "$RUNNER_TEMP/regression.tap" || true
@@ -106,7 +113,7 @@ jobs:
     # configuration itself (starter grant exactly once, free-credit export,
     # reservation release, payments disabled).
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:17
@@ -127,13 +134,17 @@ jobs:
       DATABASE_URL: ''
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 50c92f29b1d25a888ddabc52ab3f57927a59dff0
+          persist-credentials: false
+      - name: Verify frozen input
+        run: test "$(git rev-parse HEAD)" = 50c92f29b1d25a888ddabc52ab3f57927a59dff0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
       - run: npm ci
       - name: Wallet durability against real PostgreSQL
-        run: node --test --test-concurrency=1 tests/wallet-real-postgres.test.mjs
+        run: node --test --test-concurrency=1 tests/wallet-real-postgres.test.mjs tests/account-security-real-pg.test.mjs
 
   docker-pins:
     name: Image dependency pins resolve
@@ -142,9 +153,14 @@ jobs:
     # required >=3.12 and silently made `docker build` unsatisfiable; this job
     # fails fast on that class of drift without needing a container runtime.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 50c92f29b1d25a888ddabc52ab3f57927a59dff0
+          persist-credentials: false
+      - name: Verify frozen input
+        run: test "$(git rev-parse HEAD)" = 50c92f29b1d25a888ddabc52ab3f57927a59dff0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -168,17 +184,21 @@ jobs:
   security:
     name: Security regressions
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     env:
       CLIPSTREAM_PYTHON: python3
       DATABASE_URL: ''
       CLIPVORO_TRANSACTIONAL_WALLETS: '0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 50c92f29b1d25a888ddabc52ab3f57927a59dff0
+          persist-credentials: false
+      - name: Verify frozen input
+        run: test "$(git rev-parse HEAD)" = 50c92f29b1d25a888ddabc52ab3f57927a59dff0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
       - name: Install media toolchain
         run: |
           sudo apt-get update
