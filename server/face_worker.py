@@ -6,6 +6,9 @@ import sys
 import cv2
 import numpy as np
 
+if os.environ.get('LOW_MEMORY') == '1':
+    cv2.setNumThreads(1)
+
 if sys.platform == "win32":
     try:
         import ctypes
@@ -131,7 +134,8 @@ def shot_framing(video_path, start, duration):
             center = w / 2
             zoom_out = False
             span_w = crop
-            if multi_spans:
+            # A single incidental detection should not widen an entire long shot.
+            if multi_spans and (len(multi_spans) >= 2 or len(subjects) <= 4):
                 med_left = float(np.median([s[0] for s in multi_spans]))
                 med_right = float(np.median([s[1] for s in multi_spans]))
                 needed = med_right - med_left
@@ -144,7 +148,14 @@ def shot_framing(video_path, start, duration):
                     return sum(size * size * max(0, 1 - abs(candidate - x) / crop * 0.35)
                                for x, size in subjects
                                if abs(candidate - x) + min(size, crop * 0.9) / 2 <= crop / 2)
-                best_c = max(range(w), key=score)
+                # The objective is piecewise linear between face centers and fit limits.
+                # Evaluate the adjacent integers at those breakpoints.
+                candidates = {0, w-1}
+                for x, size in subjects:
+                    radius = (crop - min(size, crop * .9)) / 2
+                    for point in (x - radius, x, x + radius):
+                        candidates.update((int(np.floor(point)), int(np.ceil(point))))
+                best_c = max(sorted(c for c in candidates if 0 <= c < w), key=score)
                 if score(best_c) > 0:
                     center = best_c
                 else:

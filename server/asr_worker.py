@@ -199,6 +199,9 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
                 payload = candidate
                 break
             except Exception as attempt_error:
+                # Only retry incompatible translation options, never quota or service failures.
+                if not str(attempt_error).startswith(("HTTP 400 ", "HTTP 422 ", "Groq translation returned")):
+                    raise
                 last_error = attempt_error
         if payload is None:
             raise RuntimeError(f"Groq ASR request failed: {last_error}")
@@ -231,6 +234,7 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
     # picker needs sentence-sized cues (several per candidate window). Split
     # any long segment at sentence boundaries and share its time span across
     # the pieces in proportion to their length.
+    had_segments = bool(payload.get('segments'))
     split_segments = []
     for seg in (payload.get("segments") or []):
         try:
@@ -250,7 +254,7 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
             split_segments.append(seg)
             continue
         sentences = [s.strip() for s in re.split(r"(?<=[.!?\u0964])\s+", seg_text) if s.strip()] if seg_text else []
-        if len(sentences) <= 1 or (seg_end - seg_start) <= 12:
+        if payload.get('words') or len(sentences) <= 1 or (seg_end - seg_start) <= 12:
             split_segments.append(seg)
             continue
         total_chars = sum(len(s) for s in sentences) or 1
@@ -283,7 +287,7 @@ def transcribe_with_groq(video_path, caption_mode, groq_key):
                 seg_words.append(word)
         if text and s_end > s_start and not is_unreliable_segment(seg.get("no_speech_prob"), seg.get("avg_logprob")):
             segments.append({"start": s_start, "end": s_end, "text": text, "words": seg_words})
-    if not payload.get("segments") and raw_words:
+    if not had_segments and raw_words:
         segments.append({"start": raw_words[0]["start"], "end": raw_words[-1]["end"], "text": " ".join(w["text"] for w in raw_words), "words": raw_words})
 
     # Guarantee cue density for the clip picker: a translation can come back

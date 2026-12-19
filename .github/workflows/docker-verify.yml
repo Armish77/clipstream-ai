@@ -45,9 +45,10 @@ jobs:
             echo "yt-dlp module: $(python3 -m yt_dlp --version 2>&1 | tail -1)"
             python3 -c "import numpy; print(\"numpy\", numpy.__version__)" 2>&1 | tail -1
             python3 -c "import cv2; print(\"cv2\", cv2.__version__)" 2>&1 | tail -1
-            python3 -c "import faster_whisper; print(\"faster_whisper present\")" 2>&1 | tail -1
-            python3 -c "import av; print(\"av\", av.__version__)" 2>&1 | tail -1
-            python3 -c "import socks; print(\"PySocks present\")" 2>&1 | tail -1
+            test "$CLIPSTREAM_ASR_BACKEND" = groq || exit 1
+            python3 -c "import cv2, numpy, yt_dlp, urllib.request" || exit 1
+            ffmpeg -version >/dev/null && ffprobe -version >/dev/null || exit 1
+            echo "Cloud ASR image. Local Whisper, PyAV and PySocks optional."
             test -e /opt/bgutil && echo "bgutil: PRESENT (should be gone)" || echo "bgutil: absent"
             test -e /opt/warp && echo "warp: PRESENT (should be gone)" || echo "warp: absent"
             test -e server/asr_worker.py && echo "asr_worker.py: present" || echo "asr_worker.py: MISSING"

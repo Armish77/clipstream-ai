@@ -130,12 +130,12 @@ def make_media(tmp):
     return wav
 
 
-def run_call(media, queue):
+def run_call(media, queue, mode='hinglish'):
     recorder = Recorder(queue)
     original = urllib.request.urlopen
     urllib.request.urlopen = recorder
     try:
-        result = asr_worker.transcribe_with_groq(media, "hinglish", "test-key")
+        result = asr_worker.transcribe_with_groq(media, mode, "test-key")
         return {"ok": True, "requests": recorder.requests, "result": result}
     except Exception as error:  # noqa: BLE001 - harness reports, tests assert
         return {"ok": False, "requests": recorder.requests,
@@ -204,6 +204,10 @@ def main():
             ]:
                 rows[label] = summarise(run_call(media, [item]))
             out = {"rows": rows}
+        elif scenario == "outage_en":
+            out = summarise(run_call(media, [http_error(429)], 'english'))
+        elif scenario == "all_filtered":
+            out = summarise(run_call(media, [dict(SILENCE_PAYLOAD, segments=SILENCE_PAYLOAD["segments"][:2])]))
         elif scenario == "silence_drop":
             os.environ.pop("CLIPSTREAM_GROQ_SCRIPT_FALLBACK", None)
             out = summarise(run_call(media, [SILENCE_PAYLOAD]))

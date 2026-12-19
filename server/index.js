@@ -515,11 +515,21 @@ if (fs.existsSync(envFile)) {
 }
 
 const PYTHON_EXE = pythonExecutablePath();
+let asrRetryAt = 0;
+function transcriptUnavailable() {
+  return Object.assign(new Error('Transcription is temporarily unavailable. Please try again later. No credits were spent.'), {code:'ASR_UNAVAILABLE'});
+}
 function runPythonJson(scriptPath, args, timeout = 3600000, signal) {
   return new Promise((resolve, reject) => {
+    const speech = path.basename(scriptPath)==='asr_worker.py';
+    if (speech && Date.now()<asrRetryAt) return reject(transcriptUnavailable());
     const cp = execFile(PYTHON_EXE, [scriptPath, ...args.map(String)], {
       timeout, signal, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
     }, (err, stdout, stderr) => {
+      if (speech && err && /HTTP (?:401|403|429|5\d\d) from Groq|Groq (?:connection failed|request timed out|ASR is configured)|Local Whisper could not load/.test(stderr||'')) {
+        asrRetryAt=Date.now()+(/HTTP 429/.test(stderr)?60000:15000);
+        return reject(transcriptUnavailable());
+      }
       if (err) return reject(new Error((stderr || err.message).slice(-2400)));
       try { resolve(JSON.parse(stdout)); }
       catch (parseError) { reject(new Error(`Local media worker returned invalid JSON: ${parseError.message}`)); }
@@ -1371,8 +1381,12 @@ async function aiToHinglish(text) {
     if (!line || /[\u0900-\u097F]/.test(line)) return null;
     const srcWords = text.split(/\s+/).filter(Boolean).length;
     const outWords = line.split(/\s+/).filter(Boolean).length;
-    if (!srcWords || outWords < srcWords * 0.5 || outWords > srcWords * 1.8) return null;
-    return line.toUpperCase();
+    if (!srcWords || outWords !== srcWords) return null;
+    // Preserve existing English spellings and numbers on the same word clock.
+    const source = text.trim().split(/\s+/);
+    return line.split(/\s+/).map((word,i) =>
+      /^[\x20-\x7e]+$/.test(source[i]) && /[a-z0-9]/i.test(source[i]) ? source[i] : word
+    ).join(' ').toUpperCase();
   } catch { return null; }
 }
 
@@ -1967,9 +1981,9 @@ function analyzeLocalNarrativeMoments(duration, rawCues, limit = 3) {
     const end = cues.length ? cues[cues.length - 1].end : start;
     if (cues.length >= 3 && end - start >= 12) {
       const text = cues.map(c => c.text).join(' ').toLowerCase();
-      const hook = /\b(why|how|what if|here's why|kyun|kaise|socho|guess what|wait|imagine|secret|never|biggest|shocking|mistake|real reason|truth|bataun|dekho|sun|story|listen)\b/i.test(text);
-      const turn = /\b(but|however|until|turns out|suddenly|actually|lekin|phir|magar|sach|plot twist|badal gaya)\b/i.test(text);
-      const payoff = /[.!?]/.test(cues.at(-1)?.text || '') || /\b(because|therefore|that's why|isliye|result|finally|end mein|pata chala|asliyat|outcome|proof)\b/i.test(text);
+      const hook = /क्यों|कैसे|सोचो|क्या होगा|सच बात/.test(text) || /\b(why|how|what if|here's why|kyun|kaise|socho|guess what|wait|imagine|secret|never|biggest|shocking|mistake|real reason|truth|bataun|dekho|sun|story|listen)\b/i.test(text);
+      const turn = /लेकिन|मगर|अचानक|दरअसल|फिर भी/.test(text) || /\b(but|however|until|turns out|suddenly|actually|lekin|phir|magar|sach|plot twist|badal gaya)\b/i.test(text);
+      const payoff = /[.!?।]/.test(cues.at(-1)?.text || '') || /\b(because|therefore|that's why|isliye|result|finally|end mein|pata chala|asliyat|outcome|proof)\b/i.test(text);
       const reaction = /\[(laugh|applause|cheer|music)|laughing|laughter|applause|cheering|हंसी|हँस|तालिय/.test(text);
       const excitement = Math.min(1, ((text.match(/!/g) || []).length) / 3);
       const words = text.match(/[\p{L}\p{N}']+/gu) || [];
@@ -2282,7 +2296,7 @@ function resolveAsrCacheConfig(env = process.env) {
 async function transcribeCachedSource(file, language) {
   const stat = await fs.promises.stat(file);
   const { backendComponent, fallbackComponent } = resolveAsrCacheConfig();
-  const identity = ['caption-v4', stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3', backendComponent, fallbackComponent].join('|');
+  const identity = ['caption-v4', 'filtered-words-2', stat.size, stat.mtimeMs, language, process.env.CLIPSTREAM_ASR_MODEL || 'large-v3', backendComponent, fallbackComponent].join('|');
   const sidecar = file + '.' + language + '.asr.json';
   const saved = readJsonFile(sidecar, null);
   if (saved?.identity === identity && saved.result?.segments?.length) return saved.result;
@@ -2541,7 +2555,7 @@ async function fetchRealVideoAndCaptions(inputUrl, captionLang = 'english', opti
       const asr = await transcribeCachedSource(finalVideo, captionLang);
       if (asr.segments?.length) {
         rawCues = asr.segments;
-        transcriptSource = 'local Whisper word timestamps';
+        transcriptSource = asr.model?.startsWith('groq/') ? 'Groq Whisper Large V3 word timestamps' : 'local Whisper word timestamps';
       }
     } catch (error) {
       if (!rawCues.length) throw error;
@@ -3307,12 +3321,16 @@ async function handleRequest(req, res) {
     (async () => {
       const cookiesPath = path.join(DATA_DIR, 'cookies.txt');
       const hasCookies = fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 20;
-      const groqActive = Boolean(process.env.GROQ_API_KEY);
+      const backend=(process.env.CLIPSTREAM_ASR_BACKEND||'auto').toLowerCase();
+      const groqActive = Boolean(process.env.GROQ_API_KEY?.trim());
+      const cloudSpeech=groqActive && backend!=='local';
       sendJson(res, 200, {
         ok: true,
         brand: 'Clipvoro',
         cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
-        asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
+        asr: cloudSpeech ? 'Groq Whisper Large V3' : backend==='groq' ? 'Not configured' : 'Local Whisper (unverified)',
+        transcriptionStatus: Date.now()<asrRetryAt ? 'backoff' : cloudSpeech ? 'configured' : backend==='groq' ? 'missing-key' : 'unverified',
+        transcriptionRetrySeconds: Math.max(0,Math.ceil((asrRetryAt-Date.now())/1000)),
         ai: groqActive ? (process.env.CLIPSTREAM_AI_MODEL === 'openai/gpt-oss-120b' ? 'Groq GPT-OSS 120B' : 'Groq') : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
         driveConnected: googleVerified && fs.existsSync(DRIVE_TOKEN_FILE),
         cookiesConfigured: hasCookies,
@@ -4751,7 +4769,7 @@ function appendWatermarkToAss(assText, durationSec) {
           err.code === ERROR_CODES.UNSUPPORTED
         );
         const clientError = isAcqClientErr || /public HTTPS|usable transcript|captions|duration/i.test(err.message);
-        res.writeHead(clientError ? 422 : 500, { 'Content-Type': 'application/json' });
+        res.writeHead(err.code==='ASR_UNAVAILABLE' ? 503 : clientError ? 422 : 500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: publicErrorMessage(err) }));
       }
     });
@@ -4862,9 +4880,12 @@ function appendWatermarkToAss(assText, durationSec) {
       }, { walletId: uploadUser ? null : (url.searchParams.get('walletId') || null), jobId: uploadId })));
     } catch (err) {
       await fs.promises.rm(savedPath,{force:true}).catch(()=>{});
+      if (err.code==='ASR_UNAVAILABLE') sendJson(res,503,{error:err.message,code:err.code});
+      else {
       const error = /empty or unreadable|Could not read that video file|could not detect speech/i.test(err.message)
         ? err.message : 'Could not process this upload. Check the video and audio tracks or try again later. No credits were spent.';
       sendJson(res,422,{error});
+      }
     }
     if (uploadSlotHeld) {
       releaseHeavySlot();
@@ -4921,7 +4942,7 @@ function appendWatermarkToAss(assText, durationSec) {
         });
       } catch (err) {
         const status = err instanceof AcquisitionError && (err.code === ERROR_CODES.SSRF_BLOCKED || err.code === ERROR_CODES.INVALID_URL) ? 400 : 422;
-        sendJson(res, status, { error: publicErrorMessage(err) });
+        sendJson(res, err.code==='ASR_UNAVAILABLE'?503:status, { error: publicErrorMessage(err) });
       } finally {
         if (acqResult?.jobId) await acquisitionService.cleanup(acqResult.jobId).catch(() => {});
         if (slotHeld) releaseHeavySlot();
@@ -4964,7 +4985,7 @@ function appendWatermarkToAss(assText, durationSec) {
         sendJson(res, 200, { success: true, segmentUrl: signedUrl, bytes: acqResult.sizeBytes, durationSec: acqResult.durationSec });
       } catch (err) {
         const status = err instanceof AcquisitionError && (err.code === ERROR_CODES.SSRF_BLOCKED || err.code === ERROR_CODES.INVALID_URL) ? 400 : 422;
-        sendJson(res, status, { error: publicErrorMessage(err) });
+        sendJson(res, err.code==='ASR_UNAVAILABLE'?503:status, { error: publicErrorMessage(err) });
       } finally {
         if (acqResult?.jobId) await acquisitionService.cleanup(acqResult.jobId).catch(() => {});
       }
@@ -5028,7 +5049,7 @@ function appendWatermarkToAss(assText, durationSec) {
           clips,
         });
       } catch (err) {
-        sendJson(res, 422, { error: err.message });
+        sendJson(res, err.code==='ASR_UNAVAILABLE'?503:422, { error: publicErrorMessage(err) });
       } finally {
         try { fs.rmSync(savedPath, { force: true }); } catch {}
         if (slotHeld) releaseHeavySlot();
@@ -5115,7 +5136,7 @@ function appendWatermarkToAss(assText, durationSec) {
     let body = '';
     req.on('data', c => body += c);
     req.on('end', async () => {
-      let hold, job, ticket, completed = false;
+      let hold, job, ticket, releaseSlot, completed = false;
       const files = [];
       try {
         const p = JSON.parse(body || '{}');
@@ -5190,13 +5211,14 @@ function appendWatermarkToAss(assText, durationSec) {
         if (!previewOnly && remoteRenderEnabled() && !bandwidth.guardForUser(sessUser2?.id || null, 'expensive').allowed) {
           return sendJson(res, 503, { error: 'HD exports are temporarily paused to protect the service. Your credits are untouched — please try again after the monthly bandwidth allowance renews.', code: 'BANDWIDTH_PAUSED' });
         }
-        if (hdExportActive) {
+        releaseSlot = tryAcquireRender();
+        if (!releaseSlot) {
           return sendJson(res, 429, { error: 'Another HD export is running. Try again shortly.' });
         }
         if (!previewOnly) hold = sessUser2?.isAdmin ? { release() {}, commit: () => ({ credits: 999999 }) } : await billing.reserveExport(effectiveWalletId, 'VOD clip export');
         if (!previewOnly && !hold) {
           res.writeHead(402, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'You have 0 export credits remaining. Buy a Credit Pack to export this clip.', code: 'INSUFFICIENT_CREDITS' }));
+          res.end(JSON.stringify({ error: 'You have no export credits remaining.', code: 'INSUFFICIENT_CREDITS' }));
           return;
         }
 
@@ -5204,7 +5226,6 @@ function appendWatermarkToAss(assText, durationSec) {
         const jobToken = sessUser2 ? null : randomBytes(32).toString('hex');
         job = { id: jobId, token: jobToken, owner: sessUser2?.id || null, state: { status: 'running', progress: 0 } };
         hdExports.set(jobId, job);
-        hdExportActive = true;
         res.setHeader('Cache-Control', 'no-store');
         sendJson(res, 202, { jobId, jobToken, status: 'running' });
 
@@ -5240,7 +5261,7 @@ function appendWatermarkToAss(assText, durationSec) {
         }
         if (previewOnly) {
           const filler = await ensureFillerLoop('1080x960', framing.gameplayKey);
-          fs.writeFileSync(assPath, buildKaraokeAss(timedCaptions, false, p.captionStyle || 'podcast', p.hookTitle || '', hexToAssColor(loadBrand().color), 'podcast-heading'));
+          fs.writeFileSync(assPath, buildKaraokeAss(captionsOff ? [] : timedCaptions, false, p.captionStyle || 'podcast', captionsOff ? '' : p.hookTitle || '', hexToAssColor(loadBrand().color), 'podcast-heading'));
           const stack = podcastStack({ ...framing, fps: 24 }, 360, 320);
           await withHeavySlot(() => new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-ss', String(startTime), '-t', String(duration), '-i', inputVideo,
             '-stream_loop', '-1', '-t', String(duration), '-i', filler, '-filter_complex_threads', '1',
@@ -5520,8 +5541,8 @@ function appendWatermarkToAss(assText, durationSec) {
         for (const file of files.slice(completed ? 1 : 0)) {
           try { fs.rmSync(file, { force: true }); } catch {}
         }
+        releaseSlot?.();
         if (job) {
-          hdExportActive = false;
           setTimeout(() => hdExports.delete(job.id), 30 * 60 * 1000).unref();
         }
       }

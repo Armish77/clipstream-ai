@@ -50,7 +50,7 @@ RUN npm run build
 
 RUN mkdir -p /app/data /app/public/exports /app/downloads
 
-ENV PORT=7860
+ENV PORT=7860 CLIPSTREAM_ASR_BACKEND=groq
 EXPOSE 7860
 
 CMD ["node", "server/index.js"]

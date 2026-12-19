@@ -114,6 +114,16 @@ test('Groq quota/availability failures raise clean, bounded errors', async (t) =
   }
 });
 
+test('English quota denial never retries translation and rejected segments stay silent', async t=>{
+  const outage=await scenario(t,'outage_en');
+  if(!outage)return;
+  assert.equal(outage.request_count,1);
+  assert.match(outage.error,/HTTP 429/);
+  const silence=await scenario(t,'all_filtered');
+  assert.equal(silence.ok,true);
+  assert.deepEqual(silence.segment_texts,[]);
+});
+
 test('drop rule yields zero production-visible hallucinations on the Groq path', async (t) => {
   const r = await scenario(t, 'silence_drop');
   if (!r) return;
