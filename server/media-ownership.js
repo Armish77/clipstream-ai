@@ -214,6 +214,7 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
   function canAccess(relPath, user) {
     const rec = record(relPath);
     if (rec?.missing) return false;
+    if (rec?.ownerId && rec.kind === 'export' && exportName.test(path.basename(relPath))) return rec.ownerId === user?.id;
     if (!rec || rec.legacy || !rec.ownerId) return isFounder(user);
     if (isFounder(user)) return true;
     if (!user) return false;
@@ -231,8 +232,9 @@ export function createMediaOwnership({ dataDir, persister = null, downloadsDir, 
   // founder may share a file whose owner is unknown.
   function canMint(relPath, user) {
     if (!user) return false;
-    if (isFounder(user)) return true;
     const rec = record(relPath);
+    if (rec?.ownerId && rec.kind === 'export' && exportName.test(path.basename(relPath))) return false;
+    if (isFounder(user)) return true;
     if (!rec || rec.legacy || !rec.ownerId) return false;
     return !rec.missing && user.id === rec.ownerId;
   }

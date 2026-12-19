@@ -199,7 +199,7 @@
     } else {
       byId('vod-file').value = '';
       byId('vod-file-name').textContent = '';
-      address.placeholder = 'YouTube, Twitch or Kick URL';
+      address.placeholder = 'Direct HTTPS video link or supported public URL';
     }
   };
   byId('clear-upload').onclick = () => {

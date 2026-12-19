@@ -287,6 +287,7 @@ describe('media isolation over HTTP (real server, RENDER=true)', () => {
 
     const media = {
       '/exports/clipvoro-a-export.mp4': 'export',
+      '/exports/clipvoro-1711234567890-abc12def.mp4': 'export',
       '/exports/podcast-preview-a.mp4': 'podcast-preview',
       '/exports/liveclip-a.mp4': 'live-clip',
       '/downloads/upload-a.mp4': 'upload',
@@ -387,6 +388,22 @@ describe('media isolation over HTTP (real server, RENDER=true)', () => {
       const res = await get(p, null);
       assert.equal(res.status, 401, `${p} anonymous`);
       await res.arrayBuffer();
+    }
+  });
+
+  it('final library exports are private even for founders and cannot be turned into bearer links', async () => {
+    const p='/exports/clipvoro-1711234567890-abc12def.mp4';
+    for(const [who,status] of [[null,401],[cookies.b,403],[cookies.founder,403],[cookies.a,200]]){
+      const r=await get(p,who);
+      assert.equal(r.status,status);
+      await r.arrayBuffer();
+    }
+    assert.equal((await get('/api/media/sign?path='+encodeURIComponent(p),cookies.a)).status,403);
+    for (const [cookie,status] of [[cookies.b,403],[cookies.a,200]]) {
+      const revoke=await fetch('http://127.0.0.1:'+port+'/api/media/revoke-links',{
+        method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify({path:p})
+      });
+      assert.equal(revoke.status,status);
     }
   });
 
@@ -597,10 +614,9 @@ describe('media isolation over HTTP (real server, RENDER=true)', () => {
     assert.equal(other.status, 403);
     await other.arrayBuffer();
     const own = await post(cookies.a);
-    // Authorization passed; the request then fails only because no Google
-    // Drive is connected in this scratch deployment (400, product error).
+    // Authorization passed. Drive must remain unavailable even with old grants.
     assert.equal(own.status, 400);
     const body = await own.json();
-    assert.match(body.error, /Connect Google/i);
+    assert.match(body.error, /Google Drive sharing is disabled/i);
   });
 });

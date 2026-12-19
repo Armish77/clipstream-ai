@@ -182,6 +182,8 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
         PORT: String(childPort),
         USE_ACQUISITION_SERVICE: '1',
         ACQUISITION_PROVIDER: 'remote',
+        GOOGLE_CLIENT_ID: 'qa.example.invalid', GOOGLE_CLIENT_SECRET: 'unused-fixture',
+        CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE: '1', CLIPVORO_ADULT_ADS_ENABLED: '1',
         BOTWALL_RETRY_DELAYS_MS: '10,20', // A stale setting must never retry a refusal.
         ACQUISITION_REMOTE_URL: `http://127.0.0.1:${remotePort}`,
         ACQUISITION_REMOTE_TOKEN: 'test-token',
@@ -270,6 +272,18 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     }
   });
 
+  it('ignores stale Google and advertising flags during the limited release', async () => {
+    const get = route => fetch('http://127.0.0.1:'+childPort+route,{redirect:'manual'});
+    const cfg = await (await get('/api/billing/config')).json();
+    assert.equal(cfg.adultAdsEnabled,false);
+    assert.equal(cfg.oauthEnabled,false);
+    assert.equal((await (await get('/api/auth/me')).json()).googleEnabled,false);
+    assert.deepEqual(await (await get('/api/drive/status')).json(),{enabled:false,connected:false,youtube:false});
+    for (const route of ['/api/auth/google','/api/auth/google/callback','/drive/callback']) {
+      assert.equal((await get(route)).status,503);
+    }
+  });
+
   it('keeps credits untouched after refusal or a broken upload and refuses ad unlocks', async () => {
     const base = 'http://127.0.0.1:' + childPort;
     const post = (route,body,cookie='')=>fetch(base+route,{method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -283,6 +297,9 @@ describe('Application integration: ACQUISITION_PROVIDER=remote runs no local yt-
     };
     const credits=await balance();
     assert.equal(credits,3);
+    const opted=await post('/api/account/adult-ads-attestation',{attested:true},cookie);
+    assert.equal(opted.status,200);
+    assert.equal((await opted.json()).adEligible,false);
     for(const route of ['/api/ad-start','/api/ad-unlock','/api/ad-reward-credit']){
       assert.equal((await post(route,{},cookie)).status,503);
     }

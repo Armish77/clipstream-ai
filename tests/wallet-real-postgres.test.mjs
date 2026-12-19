@@ -661,3 +661,54 @@ test('backup limits are shared under contention and history remains available', 
   assert.equal((await client.query('SELECT count(*)::int AS n FROM clipvoro_export_parts WHERE name=$1',[archived.name])).rows[0].n,1);
   await client.query('DELETE FROM clipvoro_export_history WHERE owner_id=$1',[owner]);
 });
+
+test('private object archive with PG ledger restores only verified owner files and retries expiry cleanup', {skip:SKIP}, async t=>{
+  const client=await resetDatabase(t);
+  const {createExportArchive}=await import('../server/export-archive.js');
+  const pool=new pg.Pool(postgresOptions(PG_URL));
+  t.after(()=>pool.end());
+  const blobs=new Map();
+  let gets=0, offline=false;
+  const objects={
+    async upload(key,file){
+      const bytes=fs.readFileSync(file);
+      blobs.set(key,bytes);
+      return createHash('sha256').update(bytes).digest('hex');
+    },
+    async download(key){gets++;return [blobs.get(key)];},
+    async remove(key){if(offline)throw Error('offline');blobs.delete(key);}
+  };
+  const first=createExportArchive(pool,{objects});
+  const before=tempDir(t,'first'), after=tempDir(t,'replacement');
+  const owner='export-owner', name='clipvoro-'+Date.now()+'-fedbabcd.mp4';
+  const input=path.join(before,name);
+  fs.writeFileSync(input,'private test');
+  const ticket=await first.prepare(input,owner);
+  assert.equal(blobs.size,1);
+  assert.equal(await first.restore(name,owner,after),null);
+  await first.settle(ticket);
+  const next=createExportArchive(pool,{objects});
+  assert.equal(await next.restore(name,'other',after),null);
+  assert.equal(gets,0);
+  const saved=blobs.get(ticket.key);
+  blobs.set(ticket.key,Buffer.alloc(saved.length));
+  await assert.rejects(next.restore(name,owner,after),/integrity/);
+  assert.deepEqual(fs.readdirSync(after),[]);
+  blobs.set(ticket.key,saved);
+  await next.restore(name,owner,after);
+  assert.deepEqual(fs.readFileSync(path.join(after,name)),saved);
+  await client.query("UPDATE clipvoro_export_history SET restore_until=now()-interval '1 minute' WHERE name=$1",[name]);
+  offline=true;
+  await assert.rejects(next.cleanup(),/offline/);
+  assert.equal(await next.restore(name,owner,after),null);
+  offline=false;
+  await next.cleanup();
+  assert.equal(blobs.size,0);
+  assert.equal((await next.history(owner))[0].restoreUntil,null);
+  await assert.rejects(first.prepare(input,owner), {code:'23505'});
+  const second=path.join(before,name.replace('fedbabcd','fedb1234'));
+  fs.copyFileSync(input,second);
+  await next.cancel(await next.prepare(second,owner));
+  assert.equal(blobs.size,0);
+  assert.equal((await next.history(owner)).length,1);
+});

@@ -533,13 +533,13 @@ html[data-sidebar="collapsed"] .cv-navbtn{justify-content:center;padding:9px 0}
   <section id="vod-dropzone" class="cv3-composer-wrap" aria-labelledby="new-project-title">
     <div class="composer-inner">
       <h1 id="new-project-title">Turn long videos into shorts</h1>
-      <p class="composer-description">Find the highlights, reframe for vertical and add captions in one go.</p>
+      <p class="composer-description">Upload a video or paste a direct link. Public platforms may restrict imports.</p>
     <!-- URL import + primary action -->
     <div class="cv3-urlrow">
       <div class="cv-input" style="display:flex;align-items:center;gap:10px;height:56px;flex:1;min-width:200px;background:var(--surface-2)">
         <i data-lucide="link" class="w-4 h-4 shrink-0" style="color:var(--ink-2)"></i>
         <span id="vod-file-name" class="hidden" aria-live="polite"></span>
-        <input id="vod-url" type="text" oninput="previewVodUrl(this.value)" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="YouTube, Twitch or Kick URL" aria-describedby="vod-input-error" class="bg-transparent focus:outline-none flex-1 min-w-0" style="font-size:16px;color:var(--ink)" aria-label="Video link">
+        <input id="vod-url" type="text" oninput="previewVodUrl(this.value)" onkeydown="if(event.key==='Enter')openCaptionModal()" placeholder="Direct HTTPS video link or supported public URL" aria-describedby="vod-input-error" class="bg-transparent focus:outline-none flex-1 min-w-0" style="font-size:16px;color:var(--ink)" aria-label="Video link">
       </div>
       <button id="start-btn" onclick="openCaptionModal()" class="cv-btn cv-btn-accent cv3-createbtn">
         <i data-lucide="sparkles" class="w-4 h-4"></i>
@@ -1369,17 +1369,17 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
-    <h2 class="text-sm font-bold text-zinc-50">Exported clips — share &amp; schedule</h2>
+    <h2 class="text-sm font-bold text-zinc-50">Exported clips — download &amp; schedule</h2>
     <div id="exports-list" class="space-y-2"><p class="text-xs text-zinc-500">Loading…</p></div>
   </section>
 
   <section class="bg-brand-card border border-brand-border rounded-2xl p-5 space-y-4">
     <h2 class="text-sm font-bold text-zinc-50">Scheduled posts</h2>
-    <p class="text-[11px] text-zinc-500">YouTube uploads automatically at the scheduled time when Google is connected with the YouTube permission — reconnect Google from the sidebar once after this update to grant it, and enable the YouTube Data API in your Google Cloud project. Until Google verifies the app, YouTube may keep its uploads private. Instagram and TikTok can't be auto-posted by any local app (their posting APIs sit behind platform app reviews — ScaleReach's own TikTok posting has never completed), so those become due reminders here. <span id="yt-status" class="font-semibold text-zinc-400"></span></p>
+    <p class="text-[11px] text-zinc-500">Scheduled posts are reminders. Download your clip to publish it. <span id="yt-status" class="font-semibold text-zinc-400"></span></p>
     <div id="sched-form" class="hidden bg-brand-bg border border-brand-border rounded-xl p-3 space-y-2">
       <div class="text-[11px] text-zinc-400">Scheduling: <span id="sched-file-label" class="font-mono font-semibold text-zinc-200"></span></div>
       <div class="grid md:grid-cols-3 gap-2">
-        <select id="sched-platform" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs"><option value="youtube">YouTube Shorts</option><option value="instagram">Instagram Reels (reminder)</option><option value="tiktok">TikTok (reminder)</option></select>
+        <select id="sched-platform" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs"><option value="youtube">YouTube Shorts (reminder)</option><option value="instagram">Instagram Reels (reminder)</option><option value="tiktok">TikTok (reminder)</option></select>
         <input id="sched-at" type="datetime-local" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs">
         <input id="sched-title" type="text" placeholder="Post title" class="bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs">
       </div>
@@ -1674,12 +1674,12 @@ document.addEventListener('DOMContentLoaded',()=>{ const v=document.getElementBy
         <button type="button" onclick="closeAuthModal()" aria-label="Close sign in modal" class="cv-btn" style="padding:5px 10px">✕</button>
       </div>
 
-      <a id="auth-google-btn" href="/api/auth/google" class="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl bg-white hover:bg-[#FBF6EA] border border-[#E7D9BE] hover:border-[#D3B078] text-[#2E2115] text-xs font-bold transition shadow-sm">
+      <a id="auth-google-btn" href="/api/auth/google" class="hidden w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl bg-white hover:bg-[#FBF6EA] border border-[#E7D9BE] hover:border-[#D3B078] text-[#2E2115] text-xs font-bold transition shadow-sm">
         <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.5 14.6 2.6 12 2.6 6.8 2.6 2.6 6.8 2.6 12s4.2 9.4 9.4 9.4c5.4 0 9-3.8 9-9.1 0-.6-.1-1.1-.2-1.6H12z"/></svg>
         <span>Continue with Google</span>
       </a>
 
-      <div id="auth-google-divider" class="auth-divider flex items-center gap-2.5 text-[11px] font-medium">
+      <div id="auth-google-divider" class="hidden auth-divider flex items-center gap-2.5 text-[11px] font-medium">
         <div class="flex-1 h-px"></div><span>or with email</span><div class="flex-1 h-px"></div>
       </div>
 
@@ -3858,6 +3858,14 @@ async function refreshDriveStatus() {
   try {
     const response = await fetch('/api/drive/status');
     const data = await response.json();
+    if (data.enabled === false) {
+      const link = label.closest('a');
+      link?.removeAttribute('href');
+      link?.setAttribute('aria-disabled','true');
+      link?.setAttribute('title','Drive sync is disabled for this release');
+      label.textContent = 'Drive unavailable';
+      return;
+    }
     label.textContent = data.connected ? 'Drive Connected' : 'Drive Not Connected';
     if (dot) dot.className = `w-2 h-2 rounded-full ${data.connected ? 'bg-emerald-500' : 'bg-amber-400'}`;
   } catch {
@@ -5301,7 +5309,7 @@ async function renderStudio() {
   for (const id of ['brand-status','ws-status','sched-status','storage-status']) studioById(id).textContent = '';
   await Promise.all([refreshExports(), refreshSchedule(), refreshWorkspaces(), refreshStorage(), refreshBrand(),
     studioRequest('drive/status').then(st => {
-      studioById('yt-status').textContent = st.connected ? (st.youtube ? 'YouTube posting permission granted.' : 'Reconnect Google to grant YouTube posting access.') : 'Google is not connected yet.';
+      studioById('yt-status').textContent = st.enabled === false ? 'Google publishing is disabled.' : st.connected ? (st.youtube ? 'YouTube posting permission granted.' : 'Reconnect Google to grant YouTube posting access.') : 'Google is not connected yet.';
     }).catch(() => { if (!signal.aborted) studioById('yt-status').textContent = 'Could not check Google access.'; })
   ]);
 }
@@ -5396,7 +5404,7 @@ async function refreshExports() {
         <span class="text-[10px] text-zinc-500">${fmtBytes(f.size)}</span>
         <span class="ml-auto flex gap-1.5">
           <a href="/exports/${encodeURIComponent(f.name)}" download class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Download</a>
-          <button data-file="${escapeAttribute(f.name)}" onclick="shareClip(this.dataset.file)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button>
+          <button data-file="${escapeAttribute(f.name)}" hidden disabled onclick="shareClip(this.dataset.file)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Share link</button>
           <button data-file="${escapeAttribute(f.name)}" onclick="scheduleFor(this.dataset.file)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand text-brand-ink">Schedule</button>
         </span>
       </div>`).join('') : '<p class="text-xs text-zinc-500">No exported clips yet.</p>';
@@ -5449,7 +5457,7 @@ async function refreshSchedule() {
         <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${i.status === 'posted' ? 'bg-violet-500/15 text-violet-300' : i.status === 'failed' ? 'bg-red-100 text-red-700' : i.status === 'manual' ? 'bg-amber-100 text-amber-800' : 'bg-zinc-800 text-zinc-300'}">${escapeHtml(i.status)}</span>
         ${i.result ? `<span class="text-[10px] text-zinc-500 truncate max-w-[280px]">${escapeHtml(i.result)}</span>` : ''}
         <span class="ml-auto flex gap-1.5">
-          ${i.status === 'queued' || i.status === 'failed' ? `<button data-id="${escapeAttribute(i.id)}" onclick="postNow(this.dataset.id)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">${i.platform === 'youtube' ? 'Post now' : 'Remind now'}</button>` : ''}
+          ${i.status === 'queued' || i.status === 'failed' ? `<button data-id="${escapeAttribute(i.id)}" onclick="postNow(this.dataset.id)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-violet-600">Remind now</button>` : ''}
           <button data-id="${escapeAttribute(i.id)}" onclick="removeSchedule(this.dataset.id)" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-brand-border hover:border-red-400">Remove</button>
         </span>
       </div>`).join('') : '<p class="text-xs text-zinc-500">Nothing scheduled.</p>';
@@ -6054,7 +6062,7 @@ function openPolicyModal(kind) {
   const content = {
     pricing: ['Pricing & Credits', '<p><b>Starter Pack:</b> ₹99 for 25 HD vertical clip exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Creator Pack:</b> ₹299 for 100 HD exports, plus Live Studio 30 live minutes/month (15 min per session).</p><p><b>Studio Pro:</b> ₹699 for 300 HD exports, plus Live Studio 120 live minutes/month (30 min per session).</p><p>New accounts receive 3 free starter credits to test VOD, Podcast, and Live Clipping.</p>'],
     terms: ['Terms of Service', '<p>By using Clipvoro, you confirm you own or have permission to clip and repurpose the videos or streams you submit. Credits are consumed per clip generation / live session and never expire.</p>'],
-    privacy: ['Privacy Policy', '<p>We process submitted video URLs, audio transcripts, and optional Google Drive OAuth tokens solely to generate and export your clips. We do not sell user data or share uploaded media with third parties. Advertising on eligible free accounts is provided by Adsterra; its advertising scripts may process browser and device information and use cookies for ad delivery. When adult-eligible ad offers are enabled, ads are restricted to signed-in, free-tier, non-admin users who have completed server-side 18+ attestation (self-attestation does not replace applicable regional age-verification laws). Anonymous, unconfirmed, underage, paid, and admin accounts do not receive ads. See <a href="https://adsterra.com/privacy-policy/" target="_blank" rel="noopener noreferrer">Adsterra’s privacy policy</a> for details.</p>'],
+    privacy: ['Privacy Policy', '<p>Clipvoro processes video links and files to create clips. Hosting and acquisition providers handle media, and Groq processes audio and transcripts for captions and highlights. Export files are temporary. Eligible private backups are recoverable for up to 24 hours. Account, credit and export records persist separately. Download your files promptly. Google Drive sync and advertising are disabled in this release.</p>'],
     refund: ['Refund & Cancellation Policy', '<p>Unused credit packs purchased within 7 days are eligible for a full refund if no credits from the pack were consumed, or if a verified technical failure prevented clip generation. Contact support with your Razorpay Payment ID.</p>'],
     contact: ['Contact & Support', '<p>For billing, refunds, or technical support, please contact the Clipvoro team through the app.</p>'],
   }[kind] || ['Info', ''];
@@ -6891,7 +6899,9 @@ async function submitAdultAdsAttestation(attested) {
     alert(e.message || 'Sign in required to update 18+ ad eligibility.');
   }
 }
+const adServingVerified = false;
 function canLoadClipvoroAds(){
+  if (!adServingVerified) return false;
   if (isClipProcessing() && document.getElementById("progress-card").dataset.sample) return false;
   if (!isClipProcessing() && generatedClips[0]?.isStudioDemo) return false;
   if(!currentUser?.walletId || window.clipvoroAdWalletId !== currentUser.walletId || window.isPaidUser || currentUser.isAdmin) return false;

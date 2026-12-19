@@ -107,6 +107,9 @@ if (WALLET_MODE.mode === 'invalid') {
   console.error('❌ Refusing to start with an invalid wallet mode.');
   process.exit(1);
 }
+if (process.env.CLIPVORO_NEON_MEDIA === '1' && WALLET_MODE.mode !== 'transactional') {
+  throw Error('Private media storage requires transactional wallets');
+}
 const persister = createPersister(DATA_DIR);
 const billing = createBillingManager(DATA_DIR, persister);
 const auth = createAuthManager(DATA_DIR, persister);
@@ -322,6 +325,9 @@ const twitchAutoClipper = createTwitchAutoClipper({
     return made;
   },
 });
+// Limited release. Stored OAuth grants and legacy ad flags are not launch approval.
+const googleVerified = false;
+const adsVerified = false;
 const DRIVE_TOKEN_FILE = path.join(DATA_DIR, 'google-drive-token.json');
 const DRIVE_FOLDER_NAME = 'ClipStream AI';
 const authOauthStates = new Map();
@@ -571,7 +577,7 @@ function driveOAuthClient(req) {
 }
 
 async function driveAccessToken() {
-  if (!fs.existsSync(DRIVE_TOKEN_FILE)) return null;
+  if (!googleVerified || !fs.existsSync(DRIVE_TOKEN_FILE)) return null;
   const credentials = driveOAuthClient();
   const tokens = JSON.parse(fs.readFileSync(DRIVE_TOKEN_FILE, 'utf8'));
   if (tokens.access_token && Number(tokens.expires_at) > Date.now() + 60000) return tokens.access_token;
@@ -697,7 +703,7 @@ async function processSchedule() {
     const filePath = path.join(EXPORTS_DIR, path.basename(item.filename || ''));
     changed = true;
     if (!fs.existsSync(filePath)) { item.status = 'failed'; item.result = 'The clip file is missing from exports.'; continue; }
-    if (item.platform === 'youtube') {
+    if (googleVerified && item.platform === 'youtube') {
       scheduleInFlight.add(item.id);
       try {
         const r = await youtubeUpload(filePath, item);
@@ -3308,7 +3314,7 @@ async function handleRequest(req, res) {
         cloud: Boolean(process.env.RENDER || process.env.LOW_MEMORY === '1'),
         asr: groqActive ? 'Groq Whisper v3' : 'Local Whisper',
         ai: groqActive ? (process.env.CLIPSTREAM_AI_MODEL === 'openai/gpt-oss-120b' ? 'Groq GPT-OSS 120B' : 'Groq') : (process.env.GEMINI_API_KEY ? 'Gemini Flash' : 'Local Scorer'),
-        driveConnected: fs.existsSync(DRIVE_TOKEN_FILE),
+        driveConnected: googleVerified && fs.existsSync(DRIVE_TOKEN_FILE),
         cookiesConfigured: hasCookies,
         memory: memorySnapshot(),
         heavy: heavySnapshot(),
@@ -3482,7 +3488,7 @@ async function handleRequest(req, res) {
   // ── Auth & Founder/Admin Console ──────────────────────────────────────────
   if (url.pathname === '/api/auth/me' && req.method === 'GET') {
     const user = auth.getSessionUser(req);
-    const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+    const googleEnabled = Boolean(googleVerified && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
     const wallet = user ? await walletSummaryFor(user.walletId, user) : null;
     sendJson(res, 200, { user, googleEnabled, oauthEnabled: googleEnabled, wallet });
     return;
@@ -3553,7 +3559,7 @@ async function handleRequest(req, res) {
         }
         const updated = await auth.setAdultAdsAttestation(me.id, p.attested);
         const wallet = await billing.getWalletSummary(updated.walletId, updated);
-        const adEligible = Boolean(!updated.isAdmin && !wallet?.isPaid && (
+        const adEligible = adsVerified && Boolean(!updated.isAdmin && !wallet?.isPaid && (
           process.env.CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE === '1' ||
           (process.env.CLIPVORO_ADULT_ADS_ENABLED === '1' && updated.adultAdsAttested === true)
         ));
@@ -3563,6 +3569,9 @@ async function handleRequest(req, res) {
       }
     });
     return;
+  }
+  if (!googleVerified && ['/api/auth/google','/api/auth/google/callback','/drive/callback'].includes(url.pathname)) {
+    return sendJson(res,503,{error:'Google integration is disabled. Use email sign-in.'});
   }
   if (url.pathname === '/api/auth/google' && req.method === 'GET') {
     const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -3783,8 +3792,8 @@ function appendWatermarkToAss(assText, durationSec) {
       enabled,
       paymentsEnabled: enabled,
       enforced: billing.isEnforced(),
-      adultAdsEnabled: process.env.CLIPVORO_ADULT_ADS_ENABLED === '1',
-      oauthEnabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      adultAdsEnabled: adsVerified && process.env.CLIPVORO_ADULT_ADS_ENABLED === '1',
+      oauthEnabled: Boolean(googleVerified && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
       packs: billing.packs,
       paymentsMessage: enabled ? null : 'Payments are not available right now — please check back soon.',
     };
@@ -3819,7 +3828,7 @@ function appendWatermarkToAss(assText, durationSec) {
         }
       }
       const wSummary = await walletSummaryFor(walletId, sessUser);
-      const adEligible = Boolean(sessUser && !sessUser.isAdmin && !wSummary?.isPaid && (
+      const adEligible = adsVerified && Boolean(sessUser && !sessUser.isAdmin && !wSummary?.isPaid && (
         process.env.CLIPVORO_AD_INVENTORY_APPROVED_FOR_GENERAL_AUDIENCE === '1' ||
         (process.env.CLIPVORO_ADULT_ADS_ENABLED === '1' && sessUser.adultAdsAttested === true)
       ));
@@ -3933,6 +3942,7 @@ function appendWatermarkToAss(assText, durationSec) {
 
   // Google Drive uses the user's Google One/Drive quota via a narrow OAuth scope.
   if (url.pathname === '/api/drive/status' && req.method === 'GET') {
+    if (!googleVerified) return sendJson(res,200,{enabled:false,connected:false,youtube:false});
     let youtube = false;
     try { const t = JSON.parse(fs.readFileSync(DRIVE_TOKEN_FILE, 'utf8')); youtube = String(t.scope || '').includes('youtube.upload'); } catch {}
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -4092,6 +4102,7 @@ function appendWatermarkToAss(assText, durationSec) {
   if ((url.pathname === '/api/drive/connect' || url.pathname === '/api/youtube/connect') && req.method === 'GET') {
     if (!requireOwnerAccess(req, res)) return;
     try {
+      if (!googleVerified) return sendJson(res,503,{error:'Google integration is disabled.'});
       const auth = driveOAuthClient(req);
       const state = randomBytes(24).toString('hex');
       sweepExpiredStates(oauthStates, v => v);
@@ -4275,6 +4286,9 @@ function appendWatermarkToAss(assText, durationSec) {
     if (!user && !isLoopbackRequest(req)) { sendJson(res, 401, { error: 'Sign in required.' }); return; }
     const p = String(url.searchParams.get('path') || '');
     if (!/^\/(downloads|exports)\/[\w.@-]+$/.test(p) || p.includes('..')) { sendJson(res, 400, { error: 'Invalid media path.' }); return; }
+    if (p.startsWith('/exports/') && exportName.test(path.posix.basename(p)) && mediaOwnership.record(p)?.ownerId) {
+      return sendJson(res,403,{error:'Completed exports are private. Download the file from your library.'});
+    }
     if (user && !mediaOwnership.canMint(p, user)) { sendJson(res, 403, { error: 'You can only create links for your own files.' }); return; }
     const { exp, sig } = auth.signMediaAccess(p, 60 * 60 * 1000, mediaOwnership.linkBind(p));
     sendJson(res, 200, { url: `${p}?exp=${exp}&sig=${sig}`, exp });
@@ -4293,7 +4307,10 @@ function appendWatermarkToAss(assText, durationSec) {
     readJsonBody(req).then(payload => {
       const p = String(payload?.path || '');
       if (!/^\/(downloads|exports)\/[\w.@-]+$/.test(p) || p.includes('..')) { sendJson(res, 400, { error: 'Invalid media path.' }); return; }
-      if (user && !mediaOwnership.canMint(p, user)) { sendJson(res, 403, { error: 'You can only revoke links for your own files.' }); return; }
+      const owner = p.startsWith('/exports/') && exportName.test(path.posix.basename(p)) && mediaOwnership.record(p)?.ownerId;
+      if (owner ? user?.id !== owner : user && !mediaOwnership.canMint(p, user)) {
+        return sendJson(res, 403, { error: 'You can only revoke links for your own files.' });
+      }
       if (!mediaOwnership.revokeLinks(p)) { sendJson(res, 404, { error: 'Unknown media file.' }); return; }
       sendJson(res, 200, { ok: true, path: p });
     }).catch(err => sendJson(res, 400, { error: err.message }));
@@ -4318,6 +4335,7 @@ function appendWatermarkToAss(assText, durationSec) {
           sendJson(res, 403, { error: 'You can only share your own files.' });
           return;
         }
+        if (!googleVerified) return sendJson(res,400,{error:'Google Drive sharing is disabled. Download your clip instead.'});
         const link = await driveShareLink(filePath);
         if (!link) throw new Error('Connect Google in the app first — share links are created through your Drive.');
         sendJson(res, 200, { url: link });
@@ -5542,8 +5560,10 @@ function appendWatermarkToAss(assText, durationSec) {
     const signedOk = auth.verifyMediaAccess(
       safePath, url.searchParams.get('exp'), url.searchParams.get('sig'),
       mediaOwnership.linkBind(safePath));
-    const allowed = isLoopbackRequest(req) || signedOk
-      || mediaOwnership.canAccess(safePath, sessionUser);
+    const receipt = safePath.startsWith('/exports/') && exportName.test(name) && mediaOwnership.record(safePath);
+    const allowed = receipt?.ownerId
+      ? sessionUser?.id === receipt.ownerId && !receipt.missing
+      : isLoopbackRequest(req) || signedOk || mediaOwnership.canAccess(safePath, sessionUser);
     if (!allowed) {
       if (sessionUser) {
         res.writeHead(403, { 'Content-Type': 'text/plain' });
@@ -5708,7 +5728,7 @@ await persister.init([
   'workspaces.json',
   'brand.json',
   'schedule.json',
-  'google-drive-token.json',
+  ...(googleVerified ? ['google-drive-token.json'] : []),
   'twitch-tokens.json',
   'media-owners.json',
   'bandwidth-usage.json',
