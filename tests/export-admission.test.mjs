@@ -16,6 +16,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'node:url';
 import { createRenderGate, admitExport } from '../server/export-admission.js';
+import { acquireRenderSlot } from '../server/live.js';
 
 process.env.CREDIT_ENFORCEMENT = '1';
 const { createBillingManager } = await import('../server/billing.js');
@@ -172,6 +173,43 @@ test('parallel admission attempts against one gate yield exactly one winner', as
   winners[0].release();
   assert.equal(credits, 2);
   assert.equal(billing.getOrCreateWallet(wallet).credits, 2);
+  assert.equal(gate.isBusy(), false);
+});
+
+test('live clips and VOD exports share one render slot in both directions', async () => {
+  const gate = createRenderGate();
+  const liveDeps = {
+    tryAcquireRender: () => gate.tryAcquire(),
+    renderSlotWaitMs: 500,
+    renderSlotPollMs: 10,
+  };
+  const hold = { release() {}, commit: () => ({ credits: 1 }) };
+  let reserves = 0;
+
+  // VOD holds the slot: a manual live clip fails fast without reserving.
+  const vod = await admitExport(gate, async () => { reserves++; return hold; });
+  assert.equal(vod.admitted, true);
+  assert.equal(await acquireRenderSlot(liveDeps, { wait: false }), null);
+  vod.release();
+  assert.equal(gate.isBusy(), false);
+
+  // Live holds the slot: VOD admission is refused and reserves nothing.
+  const releaseLive = await acquireRenderSlot(liveDeps, { wait: false });
+  assert.equal(typeof releaseLive, 'function');
+  const blockedVod = await admitExport(gate, async () => { reserves++; return hold; });
+  assert.equal(blockedVod.admitted, false);
+  assert.equal(blockedVod.reason, 'busy');
+  assert.equal(reserves, 1, 'only the first VOD request reserved a credit');
+
+  // An automatic live clip (wait:true) waits for the VOD slot to free.
+  releaseLive();
+  const vod2 = await admitExport(gate, async () => hold);
+  assert.equal(vod2.admitted, true);
+  const waitingLive = acquireRenderSlot(liveDeps, { wait: true });
+  setTimeout(() => vod2.release(), 25);
+  const waitedRelease = await waitingLive;
+  assert.equal(typeof waitedRelease, 'function', 'waiting live clip acquires the slot after VOD releases');
+  waitedRelease();
   assert.equal(gate.isBusy(), false);
 });
 
